@@ -33,6 +33,7 @@ void main() {
             endedAt: at.add(const Duration(minutes: 10)),
             endUnknown: false,
             createdAt: at,
+            updatedAtMs: 0,
           ),
           pooper: Pooper(
             id: 'p',
@@ -44,6 +45,8 @@ void main() {
             archivedAt: null,
             sortOrder: 0,
             createdAt: DateTime(2026),
+            updatedAtMs: 0,
+            archiveUpdatedAtMs: 0,
           ),
           notes: const [],
         );

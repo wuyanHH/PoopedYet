@@ -11,6 +11,7 @@ import '../dev/demo_seeder.dart';
 import '../providers.dart';
 import '../state/calendar_data.dart';
 import '../state/calendar_view.dart';
+import '../state/sync_state.dart';
 import '../theme/tokens.dart';
 import '../widget/widget_deep_link_handler.dart';
 import 'calendar/calendar_card.dart';
@@ -19,9 +20,11 @@ import 'records/backfill_sheet.dart';
 import 'records/create_record_sheet.dart';
 import 'records/day_section.dart';
 import 'records/record_detail_sheet.dart';
+import 'settings/backup/webdav_sync_page.dart';
 import 'settings/settings_page.dart';
 import 'widgets/brand_widgets.dart';
 import 'widgets/first_run_hint.dart';
+import 'widgets/manual_sync_helper.dart';
 import 'widgets/ongoing_poop_badge.dart';
 import 'widgets/poop_button_icon.dart';
 import 'widgets/smooth_page_route.dart';
@@ -217,6 +220,7 @@ class _AppBar extends ConsumerWidget {
         ref.watch(dayRecordsProvider(today)).value ?? const [];
     final hasActive =
         dayRecords.any((d) => d.record.endedAt == null && !d.record.endUnknown);
+    final hasCloudSync = isCloudSyncConfigured(ref);
 
     return Padding(
       padding: EdgeInsets.fromLTRB(
@@ -259,6 +263,10 @@ class _AppBar extends ConsumerWidget {
           ),
           const Spacer(),
           // 右侧微质感物理按压反馈按钮组
+          if (hasCloudSync) ...[
+            const _SyncAppBarAction(),
+            const SizedBox(width: 7),
+          ],
           _AppBarAction(
             icon: LucideIcons.history,
             tooltip: '历史记录',
@@ -340,6 +348,142 @@ class _AppBar extends ConsumerWidget {
     ref.invalidate(dayRecordsProvider);
     ref.invalidate(activePoopersProvider);
     ref.invalidate(staleRecordsProvider);
+  }
+}
+
+class _SyncAppBarAction extends ConsumerStatefulWidget {
+  const _SyncAppBarAction();
+
+  @override
+  ConsumerState<_SyncAppBarAction> createState() => _SyncAppBarActionState();
+}
+
+class _SyncAppBarActionState extends ConsumerState<_SyncAppBarAction>
+    with SingleTickerProviderStateMixin {
+  bool _pressed = false;
+  late final AnimationController _spinController;
+
+  @override
+  void initState() {
+    super.initState();
+    _spinController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    );
+  }
+
+  @override
+  void dispose() {
+    _spinController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.tokens;
+    final status = ref.watch(syncStatusProvider);
+
+    // 根据同步状态控制刷新图标的平滑旋转动画
+    if (status.running) {
+      if (!_spinController.isAnimating) {
+        _spinController.repeat();
+      }
+    } else if (_spinController.isAnimating || _spinController.value != 0) {
+      _spinController.stop();
+      _spinController.reset();
+    }
+
+    final hasError = status.lastSuccess == false && !status.running;
+    final tooltipMsg = status.running
+        ? '正在同步全部记录…'
+        : hasError
+            ? '上次同步失败：${status.lastMessage ?? ''}\n点击重试 · 长按打开云同步设置'
+            : '立即同步全部记录（长按打开云同步设置）';
+
+    return Tooltip(
+      message: tooltipMsg,
+      preferBelow: true,
+      verticalOffset: 24,
+      waitDuration: const Duration(milliseconds: 200),
+      child: Semantics(
+        label: '手动同步',
+        button: true,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: (_) => setState(() => _pressed = true),
+          onTapUp: (_) => setState(() => _pressed = false),
+          onTapCancel: () => setState(() => _pressed = false),
+          onTap: () {
+            HapticFeedback.lightImpact();
+            triggerManualRefreshAndSync(context, ref);
+          },
+          onLongPress: () {
+            HapticFeedback.mediumImpact();
+            Navigator.of(context).push(
+              smoothPageRoute(const CloudSyncPage()),
+            );
+          },
+          child: AnimatedScale(
+            scale: _pressed ? 0.92 : 1.0,
+            duration: PoopMotions.pressDuration,
+            curve: PoopMotions.pressCurve,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: t.surface,
+                    borderRadius: BorderRadius.circular(11),
+                    border: Border.all(
+                      color: hasError
+                          ? t.danger.withValues(alpha: 0.45)
+                          : t.lineSoft,
+                      width: 1.0,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: t.isDark
+                            ? Colors.black.withValues(alpha: 0.25)
+                            : const Color(0x0A2D1B0D),
+                        blurRadius: 4,
+                        offset: const Offset(0, 1.5),
+                      ),
+                    ],
+                  ),
+                  alignment: Alignment.center,
+                  child: RotationTransition(
+                    turns: _spinController,
+                    child: Icon(
+                      LucideIcons.refreshCw,
+                      size: 16,
+                      color: status.running
+                          ? t.brandInk
+                          : (hasError ? t.danger : t.ink2),
+                    ),
+                  ),
+                ),
+                if (hasError)
+                  Positioned(
+                    top: -2,
+                    right: -2,
+                    child: Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: t.danger,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: t.paper, width: 1.4),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

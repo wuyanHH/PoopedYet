@@ -7,6 +7,9 @@ import 'package:uuid/uuid.dart';
 /// 引用不到本文件的私有成员，`_uuid` 会让生成代码报 undefined_identifier。
 String newId() => const Uuid().v4();
 
+/// 返回当前 UTC 毫秒时间戳，供 Drift 实体 [updatedAtMs] 默认填充与 LWW 同步使用。
+int nowEpochMs() => DateTime.now().toUtc().millisecondsSinceEpoch;
+
 /// 屙屎人。
 ///
 /// **注意 [archivedAt] 而不是真删**：删人 = 归档。
@@ -39,6 +42,13 @@ class Poopers extends Table {
   IntColumn get sortOrder => integer().withDefault(const Constant(0))();
 
   DateTimeColumn get createdAt => dateTime().clientDefault(DateTime.now)();
+
+  /// 最后一次业务修改时间戳（UTC 毫秒），用于 v2 多端增量同步 LWW 裁决。
+  IntColumn get updatedAtMs => integer().clientDefault(nowEpochMs)();
+
+  /// 最后一次归档/取消归档变更时间戳（UTC 毫秒），与资料编辑解耦，独立裁决归档状态。
+  IntColumn get archiveUpdatedAtMs =>
+      integer().withDefault(const Constant(0))();
 
   @override
   Set<Column> get primaryKey => {id};
@@ -75,6 +85,9 @@ class PoopRecords extends Table {
 
   DateTimeColumn get createdAt => dateTime().clientDefault(DateTime.now)();
 
+  /// 最后一次业务修改时间戳（UTC 毫秒），用于 v2 多端增量同步 LWW 裁决。
+  IntColumn get updatedAtMs => integer().clientDefault(nowEpochMs)();
+
   @override
   Set<Column> get primaryKey => {id};
 }
@@ -99,6 +112,9 @@ class PoopNotes extends Table {
 
   DateTimeColumn get createdAt => dateTime().clientDefault(DateTime.now)();
 
+  /// 最后一次业务修改时间戳（UTC 毫秒），用于 v2 多端增量同步 LWW 裁决。
+  IntColumn get updatedAtMs => integer().clientDefault(nowEpochMs)();
+
   @override
   Set<Column> get primaryKey => {id};
 }
@@ -117,8 +133,52 @@ class NoteTemplates extends Table {
 
   DateTimeColumn get createdAt => dateTime().clientDefault(DateTime.now)();
 
+  /// 最后一次业务修改时间戳（UTC 毫秒），用于 v2 多端增量同步 LWW 裁决。
+  IntColumn get updatedAtMs => integer().clientDefault(nowEpochMs)();
+
   @override
   Set<Column> get primaryKey => {id};
+}
+
+/// 同步实体类型常量，与云端 D1 / WebDAV v2 协议保持一致。
+abstract final class SyncEntityTypes {
+  static const String pooper = 'pooper';
+  static const String record = 'record';
+  static const String note = 'note';
+  static const String template = 'template';
+}
+
+/// 本地物理删除墓碑表。
+///
+/// 每次彻底删除成员、记录、备注或快捷标签时写入一条记录，
+/// 使删除意图能够传播给 Cloudflare D1 与 WebDAV v2，杜绝已删数据在同步后“复活”。
+@DataClassName('SyncTombstone')
+class SyncTombstones extends Table {
+  TextColumn get entityType => text()();
+
+  TextColumn get entityId => text()();
+
+  /// 删除动作发生时的 UTC 毫秒时间戳，用于与另一端修改时间做 LWW 比对。
+  IntColumn get deletedAtMs => integer()();
+
+  @override
+  Set<Column> get primaryKey => {entityType, entityId};
+}
+
+/// 本地待推送增量队列表（Outbox）。
+///
+/// 记录本端尚未确认送达 Cloudflare 的变更实体主键。
+/// 同步落库写入不进入该表，防止云端拉取的数据反过来回声重推。
+@DataClassName('SyncOutboxItem')
+class SyncOutbox extends Table {
+  TextColumn get entityType => text()();
+
+  TextColumn get entityId => text()();
+
+  IntColumn get updatedAtMs => integer()();
+
+  @override
+  Set<Column> get primaryKey => {entityType, entityId};
 }
 
 /// 中国法定节假日 / 调休上班日。打包进 APK，只读。

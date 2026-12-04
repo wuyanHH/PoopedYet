@@ -41,20 +41,20 @@ class PoopedYetApp extends ConsumerWidget {
         MediaQuery.platformBrightnessOf(context) == Brightness.dark,
     };
 
-    SystemChrome.setSystemUIOverlayStyle(
-      SystemUiOverlayStyle(
-        statusBarColor: Colors.transparent,
-        statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
-        statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
-        systemNavigationBarColor: Colors.transparent,
-        systemNavigationBarContrastEnforced: false,
-        systemNavigationBarIconBrightness:
-            isDark ? Brightness.light : Brightness.dark,
-        systemNavigationBarDividerColor: Colors.transparent,
-      ),
+    final overlayStyle = SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+      statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
+      systemNavigationBarColor: Colors.transparent,
+      systemNavigationBarContrastEnforced: false,
+      systemNavigationBarIconBrightness:
+          isDark ? Brightness.light : Brightness.dark,
+      systemNavigationBarDividerColor: Colors.transparent,
     );
 
-    return MaterialApp(
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: overlayStyle,
+      child: MaterialApp(
       title: '屙了么',
       debugShowCheckedModeBanner: false,
 
@@ -72,6 +72,7 @@ class PoopedYetApp extends ConsumerWidget {
       darkTheme: _buildTheme(darkTokens, Brightness.dark),
       themeMode: settings.themeMode.toFlutterThemeMode(),
       home: const SplashScreen(),
+      ),
     );
   }
 
@@ -91,17 +92,18 @@ class PoopedYetApp extends ConsumerWidget {
       // 设计令牌挂上 ThemeExtension，业务代码用 `context.tokens` 取。
       extensions: [t],
 
-      // 页面转场统一采用清爽流畅的水平视差滑入滑出过渡（Cupertino 动效规范）：
-      // 摒弃带有怪异透明度渐变与缩放抖动的动效，自右向左自然推入下一级页面，
-      // 上一级产生柔和视差后退；返回时向右滑出，契合页面层级空间直觉。
+      // 各平台页面转场配置：
+      // Android 采用官方 PredictiveBackPageTransitionsBuilder，完整支持系统级
+      // 预测性返回跟手缩放、圆角预览、取消回弹与提交退场，并由 SmoothPageRoute 收敛时钟；
+      // iOS / macOS 保留原汁原味的 Cupertino 水平推入过渡；桌面端使用 FadeForwards。
       pageTransitionsTheme: const PageTransitionsTheme(
         builders: {
-          TargetPlatform.android: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.android: PredictiveBackPageTransitionsBuilder(),
           TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
-          TargetPlatform.windows: CupertinoPageTransitionsBuilder(),
-          TargetPlatform.linux: CupertinoPageTransitionsBuilder(),
           TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
-          TargetPlatform.fuchsia: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.windows: FadeForwardsPageTransitionsBuilder(),
+          TargetPlatform.linux: FadeForwardsPageTransitionsBuilder(),
+          TargetPlatform.fuchsia: FadeForwardsPageTransitionsBuilder(),
         },
       ),
 

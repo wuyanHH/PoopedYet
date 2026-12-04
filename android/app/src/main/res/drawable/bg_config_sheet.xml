@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 配置向导浮层卡片底：28dp 大圆角，现代卡片风。 -->
+<!-- 贴底现代抽屉背景：顶部 26dp 圆角，底部直角无缝贴合屏幕边缘。 -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
     <solid android:color="@color/widget_paper" />
-    <corners android:radius="28dp" />
+    <corners
+        android:bottomLeftRadius="0dp"
+        android:bottomRightRadius="0dp"
+        android:topLeftRadius="26dp"
+        android:topRightRadius="26dp" />
 </shape>

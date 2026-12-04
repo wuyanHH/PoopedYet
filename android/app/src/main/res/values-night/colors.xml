@@ -29,4 +29,9 @@
 
     <!-- 暗色下遮罩要更重一点，否则白卡片在深色桌面上"浮"不起来 -->
     <color name="widget_scrim">#8A000000</color>
+
+    <!-- 实时通知专用配色（夜间） -->
+    <color name="notif_btn_finish_bg">#358858</color>
+    <color name="notif_live_pill_bg">#2E5CB37E</color>
+    <color name="notif_divider">#26928880</color>
 </resources>

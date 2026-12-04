@@ -85,7 +85,11 @@ class _PooperEditPageState extends ConsumerState<PooperEditPage> {
       if (!mounted) return;
 
       final Uint8List? croppedBytes = await Navigator.of(context).push<Uint8List>(
-        smoothPageRoute(AvatarCropperPage(initialImageBytes: rawBytes)),
+        // 头像裁剪页需要自由拖拽与缩放图片，禁用左缘右滑返回避免手势冲突
+        smoothPageRoute(
+          AvatarCropperPage(initialImageBytes: rawBytes),
+          allowSwipeBack: false,
+        ),
       );
 
       if (croppedBytes != null && mounted) {
@@ -181,6 +185,8 @@ class _PooperEditPageState extends ConsumerState<PooperEditPage> {
                           archivedAt: null,
                           sortOrder: 0,
                           createdAt: DateTime.now(),
+                          updatedAtMs: 0,
+                          archiveUpdatedAtMs: 0,
                         ),
                         size: 84,
                         radius: 28,

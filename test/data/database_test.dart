@@ -1,9 +1,12 @@
 // drift 和 matcher 都导出了顶层 `isNull`，会撞名。
 // 隐藏 drift 那个：列上的 `t.archivedAt.isNull()` 是**方法调用**，不受影响。
-import 'package:drift/drift.dart' hide isNull;
+import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pooped_yet/src/data/database.dart';
+import 'package:pooped_yet/src/data/queries.dart';
+import 'package:pooped_yet/src/data/record_actions.dart';
+import 'package:pooped_yet/src/data/tables.dart';
 
 /// 数据层的护栏。
 ///
@@ -255,8 +258,25 @@ void main() {
       final deleted = await db.purgePooper(a.id);
 
       expect(deleted, 2);
-      expect(await db.select(db.poopers).get(), isEmpty);
+      // 物理删除最后一个成员后，系统会自动兜底补建一个默认成员「我」，确保至少存在一名可归属人员
+      final remainingPoopers = await db.select(db.poopers).get();
+      expect(remainingPoopers.length, 1);
+      expect(remainingPoopers.first.id, isNot(a.id));
+      expect(remainingPoopers.first.isDefault, isTrue);
       expect(await db.select(db.poopRecords).get(), isEmpty);
+
+      // 物理删除成员应同步记录成员墓碑与关联记录墓碑，防止多端同步时复活已删除数据
+      final tombstones = await db.select(db.syncTombstones).get();
+      expect(
+        tombstones.any(
+          (t) => t.entityType == SyncEntityTypes.pooper && t.entityId == a.id,
+        ),
+        isTrue,
+      );
+      expect(
+        tombstones.where((t) => t.entityType == SyncEntityTypes.record).length,
+        2,
+      );
     });
 
     test('删记录会级联删掉它的备注', () async {
@@ -273,6 +293,49 @@ void main() {
       await (db.delete(db.poopRecords)..where((t) => t.id.equals(rid))).go();
 
       expect(await db.select(db.poopNotes).get(), isEmpty);
+    });
+
+    test('deleteRecord 写入记录与备注墓碑，restoreRecord 撤销删除会清除旧墓碑', () async {
+      final a = await newPooper('阿狗', isDefault: true);
+      final rid = await newRecord(
+        a.id,
+        startedAt: DateTime(2026, 3, 1, 10, 0),
+        endedAt: DateTime(2026, 3, 1, 10, 12),
+      );
+      await db.addNote(rid, '带纸');
+      final detailBefore = await db.recordById(rid);
+      expect(detailBefore, isNotNull);
+      final noteId = detailBefore!.notes.single.id;
+
+      await db.deleteRecord(rid);
+
+      expect(await db.select(db.poopRecords).get(), isEmpty);
+      expect(await db.select(db.poopNotes).get(), isEmpty);
+      final tombstonesAfterDelete = await db.select(db.syncTombstones).get();
+      expect(
+        tombstonesAfterDelete.any(
+          (t) => t.entityType == SyncEntityTypes.record && t.entityId == rid,
+        ),
+        isTrue,
+      );
+      expect(
+        tombstonesAfterDelete.any(
+          (t) => t.entityType == SyncEntityTypes.note && t.entityId == noteId,
+        ),
+        isTrue,
+      );
+
+      // 撤销恢复后，实体复活且对应墓碑应被移除
+      await db.restoreRecord(detailBefore);
+      expect((await db.select(db.poopRecords).get()).length, 1);
+      expect((await db.select(db.poopNotes).get()).length, 1);
+      final tombstonesAfterRestore = await db.select(db.syncTombstones).get();
+      expect(
+        tombstonesAfterRestore.any(
+          (t) => t.entityId == rid || t.entityId == noteId,
+        ),
+        isFalse,
+      );
     });
   });
 }

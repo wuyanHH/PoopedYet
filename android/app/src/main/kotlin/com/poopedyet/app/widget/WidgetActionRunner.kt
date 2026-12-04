@@ -1,6 +1,7 @@
 package com.poopedyet.app.widget
 
 import android.content.Context
+import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -52,6 +53,9 @@ object WidgetActionRunner {
     private const val TAG = "WidgetAction"
     private const val CHANNEL = "com.poopedyet.app/widget_action"
     private const val ENTRYPOINT = "widgetActionMain"
+
+    /** 后台引擎写库完成后发出的应用内数据变更通知（用于前台主界面无感刷新）。 */
+    const val ACTION_WIDGET_DATA_CHANGED = "com.poopedyet.app.ACTION_WIDGET_DATA_CHANGED"
 
     /**
      * 单次动作的兜底超时。
@@ -180,6 +184,8 @@ object WidgetActionRunner {
             Log.i(TAG, "忽略过期的动作回调 (token=$token, current=$roundToken)")
             return
         }
+        // 立即使当前 token 失效，防止超时收尾后旧引擎迟到回调误删后续入队动作
+        roundToken++
         cancelWatchdog()
 
         val onDone: (() -> Unit)?
@@ -207,6 +213,12 @@ object WidgetActionRunner {
         runCatching { onDone?.invoke() }
 
         WidgetDataProvider.triggerUpdateAll(context)
+        // 通知存活的主界面（例如用户在前台下拉通知栏点击完成打卡）立即刷新数据流
+        runCatching {
+            context.sendBroadcast(
+                Intent(ACTION_WIDGET_DATA_CHANGED).setPackage(context.packageName),
+            )
+        }
 
         if (hasMore) {
             mainHandler.post { bootEngine(context) }

@@ -78,7 +78,9 @@ class CalendarView extends Notifier<CalendarViewState> {
   @override
   CalendarViewState build() {
     final today = ref.watch(todayProvider);
-    final settings = ref.watch(settingsProvider);
+    final defaultMode = ref.watch(
+      settingsProvider.select((s) => s.defaultCalendarMode),
+    );
 
     // 每次状态变化打一行日志。**只在 debug 构建里**。
     //
@@ -94,7 +96,7 @@ class CalendarView extends Notifier<CalendarViewState> {
     return CalendarViewState(
       selectedDate: today,
       visibleMonth: normalizeMonth(today),
-      mode: settings.defaultCalendarMode,
+      mode: defaultMode,
     );
   }
 

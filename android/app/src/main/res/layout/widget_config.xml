@@ -1,31 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- ═══════════════════════════════════════════════════════════════════
-     桌面小组件 · 「选择屙屎人」浮层
+     桌面小组件 · 「选择屙屎人」现代贴底抽屉 (Bottom Sheet)
      ───────────────────────────────────────────────────────────────────
-     两个入口共用同一套界面：
-       ① 添加到桌面时的系统配置流程（android:configure）
-       ② 点击已放置小组件的成员区（独立任务里的别名 Activity，原地换人）
-
      结构说明：
-       · 最外层 FrameLayout 铺满窗口；窗口背景已经是半透明遮罩，
-         这里再放一层透明可点的 View 专门负责「点空白处关闭」；
-       · 卡片贴底居中，四周留 12dp；底部真实边距由 Activity 叠加导航栏 inset，
-         否则三键导航机型上「取消」会被压在手势条下面；
-       · 成员列表用 MaxHeightScrollView：它在 onMeasure 里就把高度封顶，
-         一次布局到位。旧实现是 post 一个 runnable 回填高度，
-         那一帧会先铺满再缩回去，视觉上就是「弹出来还抖一下」。
+       · 窗口本身背景完全透明，避免系统第 0 帧先闪现死板灰底；
+       · config_scrim_touch 负责全屏遮罩（初始 alpha=0），与下方抽屉同步淡入/淡出；
+       · config_card 贴底全宽（顶部 26dp 圆角，底部无缝延伸至导航栏下方），
+         带顶部拖拽指示条，与 App 内 SheetShell 保持统一视觉语言。
      ═══════════════════════════════════════════════════════════════════ -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/config_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
-    <!-- 点遮罩空白处 = 取消换人 -->
+    <!-- 全屏半透明遮罩（初始透明，动画同步淡入）：点击空白处关闭抽屉 -->
     <View
         android:id="@+id/config_scrim_touch"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@android:color/transparent"
+        android:alpha="0"
+        android:background="@color/widget_scrim"
         android:clickable="true"
         android:focusable="true" />
 
@@ -33,42 +27,55 @@
         android:id="@+id/config_card"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_gravity="bottom|center_horizontal"
-        android:layout_marginStart="12dp"
-        android:layout_marginEnd="12dp"
-        android:layout_marginBottom="12dp"
+        android:layout_gravity="bottom"
         android:background="@drawable/bg_config_sheet"
         android:clickable="true"
+        android:elevation="18dp"
         android:focusable="true"
         android:orientation="vertical"
         android:paddingStart="20dp"
         android:paddingEnd="20dp"
-        android:paddingTop="22dp"
+        android:paddingTop="10dp"
         android:paddingBottom="18dp">
 
-        <TextView
+        <!-- 顶部拖拽区（把手 + 标题区）：支持下拉手势收起抽屉 -->
+        <LinearLayout
+            android:id="@+id/config_drag_area"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:fontFamily="sans-serif-medium"
-            android:text="选择屙屎人"
-            android:textColor="@color/widget_ink"
-            android:textSize="19sp"
-            android:textStyle="bold" />
+            android:orientation="vertical"
+            android:paddingBottom="12dp">
 
-        <TextView
-            android:id="@+id/config_subtitle"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="5dp"
-            android:text="这个小组件只显示 TA 的记录与数据"
-            android:textColor="@color/widget_ink_3"
-            android:textSize="12.5sp" />
+            <View
+                android:layout_width="36dp"
+                android:layout_height="4dp"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginBottom="14dp"
+                android:background="@drawable/bg_sheet_handle" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium"
+                android:text="选择屙屎人"
+                android:textColor="@color/widget_ink"
+                android:textSize="19sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/config_subtitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="这个小组件只显示 TA 的记录与数据"
+                android:textColor="@color/widget_ink_3"
+                android:textSize="12.5sp" />
+        </LinearLayout>
 
         <com.poopedyet.app.widget.MaxHeightScrollView
             android:id="@+id/config_scroll"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
             android:overScrollMode="never"
             android:scrollbars="none">
 
@@ -92,13 +99,13 @@
             android:id="@+id/config_btn_cancel"
             android:layout_width="match_parent"
             android:layout_height="46dp"
-            android:layout_marginTop="16dp"
+            android:layout_marginTop="14dp"
             android:background="@drawable/bg_btn_ghost"
             android:fontFamily="sans-serif-medium"
             android:gravity="center"
             android:text="取消"
             android:textColor="@color/widget_ink"
-            android:textSize="13.5sp"
+            android:textSize="14sp"
             android:textStyle="bold" />
     </LinearLayout>
 </FrameLayout>

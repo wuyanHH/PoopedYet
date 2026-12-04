@@ -27,11 +27,13 @@
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
+        android:allowBackup="false"
         android:enableOnBackInvokedCallback="true">
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
+            android:enableOnBackInvokedCallback="true"
             android:theme="@style/LaunchTheme"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
             android:hardwareAccelerated="true"
@@ -43,6 +45,13 @@
             <meta-data
               android:name="io.flutter.embedding.android.NormalTheme"
               android:resource="@style/NormalTheme"
+              />
+            <!-- 本应用由 MainActivity + WidgetDeepLinkHandler 自行接管 poopedyet:// Deep Link，
+                 必须关闭 Flutter 默认的路由自动压栈，避免从小组件回到前台时把 poopedyet://main
+                 解析为 "/" 并在当前主页之上重复压入一层页面，导致需要返回两次才能退出。 -->
+            <meta-data
+              android:name="flutter_deeplinking_enabled"
+              android:value="false"
               />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
@@ -79,24 +88,22 @@
             </intent-filter>
         </activity>
 
-        <!-- 「点击小组件成员区」专用的换人浮层别名。
+        <!-- 「点击小组件成员区」专用的换人浮层独立 Activity。
              ─────────────────────────────────────────────────────────────
-             它指向同一个 WidgetConfigActivity，但跑在**自己的空 affinity 任务**里。
-             为什么要绕这一下：不带隔离时，PendingIntent 的
-             FLAG_ACTIVITY_NEW_TASK 会复用 App 自己的任务栈，于是「点组件换人」
-             会把整个 App 一起拽到前台，浮层关掉之后 App 还留在屏幕上 ——
-             用户看到的就是「切换人员怎么把软件打开了」。
-             隔离之后浮层只是桌面上方的一张卡片，关掉即回到桌面，App 原地不动。
-
-             singleInstance 保证全局只有一张换人卡片：连点两个组件的成员区
-             不会叠出一摞浮层，第二次点击走 onNewIntent 重渲染。 -->
-        <activity-alias
-            android:name=".widget.WidgetConfigFloatActivity"
-            android:targetActivity=".widget.WidgetConfigActivity"
+             与 WidgetConfigActivity 继承自同一份实现，但显式声明为独立 <activity>
+             并配置非空专属 taskAffinity（${applicationId}.widget_float）与 singleInstance：
+               1. 避免 <activity-alias> + taskAffinity="" 在 Android 12+ / 定制 ROM 上
+                  仍被系统调度进主应用任务栈，导致“软件在后台时点换人会跳入 App 内”；
+               2. 无论主 App 是否在后台，浮层只作为独立桌面抽屉出现，关闭即回到桌面；
+               3. singleInstance 保证连续点击多个小组件时不会叠出多层浮层，走 onNewIntent 刷新。 -->
+        <activity
+            android:name=".widget.WidgetFloatConfigActivity"
+            android:allowTaskReparenting="false"
             android:excludeFromRecents="true"
             android:exported="false"
+            android:finishOnTaskLaunch="true"
             android:launchMode="singleInstance"
-            android:taskAffinity=""
+            android:taskAffinity="${applicationId}.widget_float"
             android:theme="@style/Theme.PoopedYet.WidgetConfig" />
 
         <!-- 小号桌面小组件 (2×2) 撕历打卡 -->

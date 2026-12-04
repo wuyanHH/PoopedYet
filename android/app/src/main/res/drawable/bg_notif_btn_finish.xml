@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 通知内一键完成按钮：实心抹茶绿圆角胶囊，确保在任何亮暗/毛玻璃通知栏背景下均清晰锐利 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/notif_btn_finish_bg" />
+    <corners android:radius="99dp" />
+</shape>

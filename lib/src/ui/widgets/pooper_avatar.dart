@@ -35,20 +35,24 @@ class _CachedAvatarEntry {
   static int _calcFingerprint(Uint8List blob) {
     if (blob.isEmpty) return 0;
     final len = blob.length;
-    final b0 = blob[0];
-    final bMid = blob[len ~/ 2];
-    final bEnd = blob[len - 1];
-    return Object.hash(len, b0, bMid, bEnd);
+    return Object.hashAll([
+      len,
+      for (var i = 0; i < 8; i++) blob[(len - 1) * i ~/ 7],
+    ]);
   }
 }
 
 class _AvatarImageCache {
+  static const int _maxEntries = 64;
   static final Map<String, _CachedAvatarEntry> _entries = {};
 
   static MemoryImage resolve(String pooperId, Uint8List blob) {
     final cached = _entries[pooperId];
     if (cached != null && cached.matches(blob)) {
       return cached.image;
+    }
+    if (_entries.length >= _maxEntries && !_entries.containsKey(pooperId)) {
+      _entries.remove(_entries.keys.first);
     }
     final image = MemoryImage(blob);
     _entries[pooperId] = _CachedAvatarEntry(

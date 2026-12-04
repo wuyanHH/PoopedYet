@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../calendar/calendar_math.dart';
 import '../../data/database.dart';
 import '../../domain/history_filter.dart';
 import '../../state/calendar_data.dart';
 import '../../state/history.dart';
+import '../../state/settings.dart';
 import '../../theme/tokens.dart';
 import '../widgets/pooper_avatar.dart';
 import '../widgets/settings_widgets.dart';
@@ -222,20 +224,21 @@ class _HistoryFilterPageState extends ConsumerState<HistoryFilterPage> {
 ///
 /// 用回调而不是伸手去改父组件的 state —— 那种写法看着省事，
 /// 但父子耦合在一起，父组件改个字段名子组件就悄悄坏了。
-class _QuickRanges extends StatelessWidget {
+class _QuickRanges extends ConsumerWidget {
   const _QuickRanges({required this.onPick});
 
   final void Function(DateTime? from, DateTime? to) onPick;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final today = DateTime.now();
-    final monday = today.subtract(Duration(days: today.weekday - 1));
+    final weekStart = ref.watch(settingsProvider).weekStart;
+    final thisWeekFirstDay = weekDaysOf(today, weekStart).first;
 
     final options = <(String, DateTime?, DateTime?)>[
       ('今天', today, today),
       ('最近 7 天', today.subtract(const Duration(days: 6)), today),
-      ('本周', monday, today),
+      ('本周', thisWeekFirstDay, today),
       ('本月', DateTime(today.year, today.month, 1), today),
       ('不限', null, null),
     ];

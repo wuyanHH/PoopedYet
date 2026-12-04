@@ -56,3 +56,9 @@ __pycache__/
 # Lucide SVG 生成；小组件绘制成员头像时按 iconKey 查找这些资源。
 !.design/build-widget-avatar-icons.py
 
+# ---- Cloudflare Workers 同步后端本地依赖与临时缓存 ----
+cloudflare/node_modules/
+cloudflare/.wrangler/
+cloudflare/.dev.vars
+
+

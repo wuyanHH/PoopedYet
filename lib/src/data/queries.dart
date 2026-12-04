@@ -5,6 +5,7 @@ import '../domain/history_filter.dart';
 import '../domain/record_state.dart';
 import '../state/settings.dart';
 import 'database.dart';
+import 'tables.dart';
 
 /// 某一天、某个屙屎人的次数。
 class PooperCount {
@@ -220,15 +221,20 @@ extension CalendarQueries on AppDatabase {
   /// 和 [searchRecords] 分开，是因为后者有 limit ——
   /// 拿 limit 后的条数当总数会显示成"共 500 条"，是错的。
   Future<int> countRecords(HistoryFilter filter) async {
-    final ids = await _matchingRecordIds(filter, limit: null);
-    return ids.length;
+    final (:whereSql, :vars) = _buildFilterClause(filter);
+    final row = await customSelect(
+      'SELECT COUNT(r.id) AS cnt FROM poop_records r '
+      'JOIN poopers p ON p.id = r.pooper_id '
+      '$whereSql',
+      variables: vars,
+    ).getSingle();
+    return row.read<int>('cnt');
   }
 
-  /// 命中的记录 id。筛选条件全在这里。
-  Future<List<String>> _matchingRecordIds(
-    HistoryFilter filter, {
-    required int? limit,
-  }) async {
+  /// 构造历史筛选条件子句，供 [countRecords] 与 [_matchingRecordIds] 复用。
+  ({String whereSql, List<Variable<Object>> vars}) _buildFilterClause(
+    HistoryFilter filter,
+  ) {
     final where = <String>[];
     final vars = <Variable<Object>>[];
 
@@ -274,6 +280,15 @@ extension CalendarQueries on AppDatabase {
     }
 
     final whereSql = where.isEmpty ? '' : 'WHERE ${where.join(' AND ')}';
+    return (whereSql: whereSql, vars: vars);
+  }
+
+  /// 命中的记录 id。筛选条件全在这里。
+  Future<List<String>> _matchingRecordIds(
+    HistoryFilter filter, {
+    required int? limit,
+  }) async {
+    final (:whereSql, :vars) = _buildFilterClause(filter);
     final limitSql = limit == null ? '' : 'LIMIT $limit';
 
     final rows = await customSelect(
@@ -332,13 +347,20 @@ extension CalendarQueries on AppDatabase {
           ))
         .get();
 
-    final toConverge = stale
-        .where((r) => shouldAutoConverge(r, now: at))
-        .map((r) => r.id)
-        .toList();
+    final toConverge = stale.where((r) => shouldAutoConverge(r, now: at)).toList();
     if (toConverge.isNotEmpty) {
-      await (update(poopRecords)..where((t) => t.id.isIn(toConverge)))
-          .write(const PoopRecordsCompanion(endUnknown: Value(true)));
+      await transaction(() async {
+        for (final rec in toConverge) {
+          final ts = nextUpdatedAtMs(rec.updatedAtMs);
+          await (update(poopRecords)..where((t) => t.id.equals(rec.id))).write(
+            PoopRecordsCompanion(
+              endUnknown: const Value(true),
+              updatedAtMs: Value(ts),
+            ),
+          );
+          await markSyncOutbox(SyncEntityTypes.record, rec.id, atMs: ts);
+        }
+      });
     }
 
     final ids = stale.map((r) => r.id).toSet();
@@ -346,7 +368,10 @@ extension CalendarQueries on AppDatabase {
 
     final recs = await (select(poopRecords)..where((t) => t.id.isIn(ids)))
         .get();
-    final people = await select(poopers).get();
+    final pooperIds = recs.map((r) => r.pooperId).toSet();
+    final people = pooperIds.isEmpty
+        ? const <Pooper>[]
+        : await (select(poopers)..where((t) => t.id.isIn(pooperIds))).get();
     final byId = {for (final p in people) p.id: p};
 
     return [

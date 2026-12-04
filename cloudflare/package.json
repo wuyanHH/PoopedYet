@@ -1,0 +1,21 @@
+{
+  "name": "poopedyet-sync-worker",
+  "version": "2.0.0",
+  "private": true,
+  "description": "PoopedYet（屙了么）Cloudflare Workers + D1 多端增量同步服务",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:init:local": "wrangler d1 execute poopedyet-sync-db --local --file=./schema.sql",
+    "db:init:remote": "wrangler d1 execute poopedyet-sync-db --remote --file=./schema.sql",
+    "types": "wrangler types",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/sync.test.ts"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261125.1",
+    "typescript": "^5.8.0",
+    "wrangler": "^4.168.0"
+  }
+}

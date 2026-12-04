@@ -13,16 +13,16 @@
         <item name="android:windowBackground">@color/splash_background</item>
     </style>
 
-    <!-- 深色系统模式下的「选择屙屎人」浮层：结构完全同浅色，只换暗色父主题 -->
+    <!-- 深色系统模式下的「选择屙屎人」底部抽屉：窗口完全透明，遮罩与抽屉动效由内部统一驱动 -->
     <style name="Theme.PoopedYet.WidgetConfig" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>
-        <item name="android:windowBackground">@color/widget_scrim</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowIsFloating">false</item>
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowContentOverlay">@null</item>
         <item name="android:backgroundDimEnabled">false</item>
         <item name="android:windowCloseOnTouchOutside">false</item>
-        <item name="android:windowAnimationStyle">@style/Animation.PoopedYet.Sheet</item>
+        <item name="android:windowAnimationStyle">@style/WidgetFloatWindowAnimation</item>
         <item name="android:colorAccent">@color/widget_brand_fill</item>
         <item name="android:windowDrawsSystemBarBackgrounds">true</item>
         <item name="android:statusBarColor">@android:color/transparent</item>

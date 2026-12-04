@@ -67,10 +67,17 @@ final List<int> _lunarInfo = [
   0x0d520
 ];
 
-/// 公历转农历核心计算
+/// 公历转农历核心计算（覆盖 1900-01-31 ~ 2100-12-31，超出范围自动钳位）。
+///
+/// 采用 UTC 零点对齐计算天数差，彻底消除夏令时 (DST) 23 小时日造成的 1 天偏移。
 LunarDate solarToLunar(DateTime date) {
-  final baseDate = DateTime(1900, 1, 31);
-  var offset = date.difference(baseDate).inDays;
+  final utcDate = DateTime.utc(date.year, date.month, date.day);
+  final minUtc = DateTime.utc(1900, 1, 31);
+  final maxUtc = DateTime.utc(2100, 12, 31);
+  final clampedUtc = utcDate.isBefore(minUtc)
+      ? minUtc
+      : (utcDate.isAfter(maxUtc) ? maxUtc : utcDate);
+  var offset = clampedUtc.difference(minUtc).inDays;
 
   var year = 1900;
   var daysInYear = 0;
@@ -84,47 +91,50 @@ LunarDate solarToLunar(DateTime date) {
 
   final leapMonth = _leapMonth(year);
   var isLeap = false;
+  // 标记本农历年是否已经处理过闰月，防止离开闰月后 month == leapMonth + 1 再次重入死循环
+  var leapDone = false;
   var month = 1;
   var daysInMonth = 0;
 
   for (month = 1; month <= 12; month++) {
-    // 闰月在前一个月之后
-    if (leapMonth > 0 && month == (leapMonth + 1) && !isLeap) {
+    // 闰月紧接在对应的普通正月初月之后
+    if (leapMonth > 0 && month == (leapMonth + 1) && !leapDone) {
       isLeap = true;
+      leapDone = true;
       month--;
       daysInMonth = _leapDays(year);
     } else {
+      isLeap = false;
       daysInMonth = _monthDays(year, month);
     }
 
     if (offset < daysInMonth) break;
     offset -= daysInMonth;
-
-    if (isLeap && month == leapMonth) {
-      isLeap = false;
-    }
   }
 
-  final day = offset + 1;
+  final safeMonth = month.clamp(1, 12);
+  final safeDay = (offset + 1).clamp(1, 30);
 
   // 判定传统大节
   String? festival;
   if (!isLeap) {
-    if (month == 1 && day == 1) festival = '春节';
-    if (month == 1 && day == 15) festival = '元宵节';
-    if (month == 5 && day == 5) festival = '端午节';
-    if (month == 7 && day == 7) festival = '七夕节';
-    if (month == 8 && day == 15) festival = '中秋节';
-    if (month == 9 && day == 9) festival = '重阳节';
-    if (month == 12 && (day == 30 || (day == 29 && _monthDays(year, 12) == 29))) {
+    if (safeMonth == 1 && safeDay == 1) festival = '春节';
+    if (safeMonth == 1 && safeDay == 15) festival = '元宵节';
+    if (safeMonth == 5 && safeDay == 5) festival = '端午节';
+    if (safeMonth == 7 && safeDay == 7) festival = '七夕节';
+    if (safeMonth == 8 && safeDay == 15) festival = '中秋节';
+    if (safeMonth == 9 && safeDay == 9) festival = '重阳节';
+    if (safeMonth == 12 &&
+        (safeDay == 30 ||
+            (safeDay == 29 && _monthDays(year, 12) == 29))) {
       festival = '除夕';
     }
   }
 
   return LunarDate(
     year: year,
-    month: month,
-    day: day,
+    month: safeMonth,
+    day: safeDay,
     isLeap: isLeap,
     lunarFestival: festival,
   );

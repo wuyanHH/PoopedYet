@@ -86,14 +86,19 @@ object WidgetChannelHandler {
             val recordId = liveSession?.optString("recordId", "") ?: ""
             val startedAt = liveSession?.optLong("startedAtMillis", System.currentTimeMillis())
                 ?: System.currentTimeMillis()
+            val defaultPooper = json.optJSONObject("defaultPooper")
+            val pooperId = WidgetDataProvider.optNullableString(liveSession, "pooperId")
+                ?: WidgetDataProvider.optNullableString(defaultPooper, "id")
+                ?: ""
             val pooperName = WidgetDataProvider.optNullableString(liveSession, "pooperName")
-                ?: WidgetDataProvider.optNullableString(json.optJSONObject("defaultPooper"), "name")
+                ?: WidgetDataProvider.optNullableString(defaultPooper, "name")
                 ?: "我"
             val isIncognito = json.optBoolean("isIncognito", false)
 
-            PoopLiveService.start(context, recordId, pooperName, startedAt, isIncognito)
-        } catch (_: Exception) {
-            // 快照已经落库了，前台服务起不来不影响数据。
+            PoopLiveService.start(context, recordId, pooperName, startedAt, isIncognito, pooperId)
+        } catch (e: Exception) {
+            // 快照已经落库了，前台服务起不来不影响数据，仅记录告警便于排障。
+            android.util.Log.w("WidgetChannelHandler", "同步前台实时服务状态失败", e)
         }
     }
 }

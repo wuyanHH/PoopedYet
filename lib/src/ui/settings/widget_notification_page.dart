@@ -10,8 +10,6 @@ import '../../state/settings.dart';
 import '../../theme/tokens.dart';
 import '../../widget/widget_snapshot_service.dart';
 import '../widgets/settings_widgets.dart';
-import '../widgets/smooth_page_route.dart';
-import 'widget_manager_page.dart';
 
 /// 实时灵动胶囊通知设置页。
 ///
@@ -92,11 +90,25 @@ class _WidgetNotificationPageState extends ConsumerState<WidgetNotificationPage>
     await WidgetSyncManager.sync(db);
   }
 
+  Future<void> _setNotificationStyle(LiveNotificationStyle style) async {
+    unawaited(HapticFeedback.selectionClick());
+    ref.read(settingsProvider.notifier).setLiveNotificationStyle(style);
+    try {
+      await _channel.invokeMethod('setLiveNotificationStyle', {
+        'style': style.name,
+      });
+    } catch (_) {}
+
+    final db = ref.read(databaseProvider);
+    await WidgetSyncManager.sync(db);
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
     final settings = ref.watch(settingsProvider);
     final isLiveEnabled = settings.liveIslandEnabled;
+    final notifStyle = settings.liveNotificationStyle;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
 
     return SettingsScaffold(
@@ -179,7 +191,51 @@ class _WidgetNotificationPageState extends ConsumerState<WidgetNotificationPage>
             ],
           ),
 
-          // ---------------- 2. 厂商系统适配原理与常见问题 ----------------
+          // ---------------- 2. 通知卡片样式选择 ----------------
+          if (isLiveEnabled) ...[
+            const SettingsSectionLabel('通知卡片样式'),
+            SettingsCard(
+              children: [
+                SettingsRow(
+                  leading: LucideIcons.userRound,
+                  leadingColor: notifStyle == LiveNotificationStyle.messaging
+                      ? t.brandInk
+                      : t.ink4,
+                  leadingBackground:
+                      notifStyle == LiveNotificationStyle.messaging
+                          ? t.brandSoft
+                          : t.paperDeep,
+                  title: '标准计时卡片（默认）',
+                  subtitle: '标题栏展示开始时间与实时跳秒，附带成员头像与快捷完成按钮',
+                  trailing: notifStyle == LiveNotificationStyle.messaging
+                      ? Icon(LucideIcons.check, size: 18, color: t.brandInk)
+                      : null,
+                  onTap: () => unawaited(
+                    _setNotificationStyle(LiveNotificationStyle.messaging),
+                  ),
+                ),
+                SettingsRow(
+                  leading: LucideIcons.layoutPanelLeft,
+                  leadingColor: notifStyle == LiveNotificationStyle.custom
+                      ? t.brandInk
+                      : t.ink4,
+                  leadingBackground: notifStyle == LiveNotificationStyle.custom
+                      ? t.brandSoft
+                      : t.paperDeep,
+                  title: '自定义快捷卡片',
+                  subtitle: '顶栏展示状态与计时，右侧直接外露「完成打卡」按钮',
+                  trailing: notifStyle == LiveNotificationStyle.custom
+                      ? Icon(LucideIcons.check, size: 18, color: t.brandInk)
+                      : null,
+                  onTap: () => unawaited(
+                    _setNotificationStyle(LiveNotificationStyle.custom),
+                  ),
+                ),
+              ],
+            ),
+          ],
+
+          // ---------------- 3. 厂商系统适配原理与常见问题 ----------------
           const SettingsSectionLabel('各系统胶囊与原子岛适配说明'),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),

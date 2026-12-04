@@ -57,6 +57,21 @@ class BackupMetadata {
   }
 }
 
+/// 解析更新时间戳：优先读取 `updatedAtMs` 整数，否则从备选 ISO 日期推算。
+int _resolveUpdatedAtMs(
+  Map<String, dynamic> json,
+  List<DateTime?> fallbacks,
+) {
+  final raw = json['updatedAtMs'];
+  if (raw is num) return raw.toInt();
+  DateTime? best;
+  for (final d in fallbacks) {
+    if (d == null) continue;
+    if (best == null || d.isAfter(best)) best = d;
+  }
+  return (best ?? DateTime.now()).toUtc().millisecondsSinceEpoch;
+}
+
 /// 屙屎人员数据备份对象。
 class BackupPooper {
   const BackupPooper({
@@ -69,7 +84,10 @@ class BackupPooper {
     this.archivedAt,
     required this.sortOrder,
     required this.createdAt,
-  });
+    int? updatedAtMs,
+    int? archiveUpdatedAtMs,
+  })  : _customUpdatedMs = updatedAtMs,
+        _customArchiveUpdatedMs = archiveUpdatedAtMs;
 
   final String id;
   final String name;
@@ -80,10 +98,25 @@ class BackupPooper {
   final DateTime? archivedAt;
   final int sortOrder;
   final DateTime createdAt;
+  final int? _customUpdatedMs;
+  final int? _customArchiveUpdatedMs;
 
-  Uint8List? get avatarBlob => avatarBlobBase64 == null
-      ? null
-      : base64Decode(avatarBlobBase64!);
+  int get updatedAtMs =>
+      _customUpdatedMs ??
+      (archivedAt ?? createdAt).toUtc().millisecondsSinceEpoch;
+
+  int get archiveUpdatedAtMs =>
+      _customArchiveUpdatedMs ??
+      (archivedAt != null ? updatedAtMs : 0);
+
+  Uint8List? get avatarBlob {
+    if (avatarBlobBase64 == null) return null;
+    try {
+      return base64Decode(avatarBlobBase64!);
+    } catch (_) {
+      return null;
+    }
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -95,9 +128,22 @@ class BackupPooper {
         'archivedAt': archivedAt?.toIso8601String(),
         'sortOrder': sortOrder,
         'createdAt': createdAt.toIso8601String(),
+        'updatedAtMs': updatedAtMs,
+        'archiveUpdatedAtMs': archiveUpdatedAtMs,
       };
 
   factory BackupPooper.fromJson(Map<String, dynamic> json) {
+    final archivedAt = json['archivedAt'] != null
+        ? DateTime.tryParse(json['archivedAt'] as String)
+        : null;
+    final createdAt = json['createdAt'] != null
+        ? DateTime.tryParse(json['createdAt'] as String) ?? DateTime.now()
+        : DateTime.now();
+    final updatedMs = _resolveUpdatedAtMs(json, [archivedAt, createdAt]);
+    final rawArchiveMs = json['archiveUpdatedAtMs'];
+    final archiveUpdatedMs = rawArchiveMs is num
+        ? rawArchiveMs.toInt()
+        : (archivedAt != null ? updatedMs : 0);
     return BackupPooper(
       id: json['id'] as String? ?? newId(),
       name: json['name'] as String? ?? '无名',
@@ -105,13 +151,11 @@ class BackupPooper {
       avatarBlobBase64: json['avatarBlobBase64'] as String?,
       remark: json['remark'] as String?,
       isDefault: json['isDefault'] as bool? ?? false,
-      archivedAt: json['archivedAt'] != null
-          ? DateTime.tryParse(json['archivedAt'] as String)
-          : null,
+      archivedAt: archivedAt,
       sortOrder: json['sortOrder'] as int? ?? 0,
-      createdAt: json['createdAt'] != null
-          ? DateTime.tryParse(json['createdAt'] as String) ?? DateTime.now()
-          : DateTime.now(),
+      createdAt: createdAt,
+      updatedAtMs: updatedMs,
+      archiveUpdatedAtMs: archiveUpdatedMs,
     );
   }
 }
@@ -125,7 +169,8 @@ class BackupRecord {
     this.endedAt,
     required this.endUnknown,
     required this.createdAt,
-  });
+    int? updatedAtMs,
+  }) : _customUpdatedMs = updatedAtMs;
 
   final String id;
   final String pooperId;
@@ -133,6 +178,15 @@ class BackupRecord {
   final DateTime? endedAt;
   final bool endUnknown;
   final DateTime createdAt;
+  final int? _customUpdatedMs;
+
+  int get updatedAtMs {
+    if (_customUpdatedMs != null) return _customUpdatedMs;
+    var best = createdAt;
+    if (startedAt.isAfter(best)) best = startedAt;
+    if (endedAt != null && endedAt!.isAfter(best)) best = endedAt!;
+    return best.toUtc().millisecondsSinceEpoch;
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -141,21 +195,26 @@ class BackupRecord {
         'endedAt': endedAt?.toIso8601String(),
         'endUnknown': endUnknown,
         'createdAt': createdAt.toIso8601String(),
+        'updatedAtMs': updatedAtMs,
       };
 
   factory BackupRecord.fromJson(Map<String, dynamic> json) {
+    final startedAt = DateTime.tryParse(json['startedAt'] as String? ?? '') ??
+        DateTime.now();
+    final endedAt = json['endedAt'] != null
+        ? DateTime.tryParse(json['endedAt'] as String)
+        : null;
+    final createdAt = json['createdAt'] != null
+        ? DateTime.tryParse(json['createdAt'] as String) ?? DateTime.now()
+        : DateTime.now();
     return BackupRecord(
       id: json['id'] as String? ?? newId(),
       pooperId: json['pooperId'] as String? ?? '',
-      startedAt: DateTime.tryParse(json['startedAt'] as String? ?? '') ??
-          DateTime.now(),
-      endedAt: json['endedAt'] != null
-          ? DateTime.tryParse(json['endedAt'] as String)
-          : null,
+      startedAt: startedAt,
+      endedAt: endedAt,
       endUnknown: json['endUnknown'] as bool? ?? false,
-      createdAt: json['createdAt'] != null
-          ? DateTime.tryParse(json['createdAt'] as String) ?? DateTime.now()
-          : DateTime.now(),
+      createdAt: createdAt,
+      updatedAtMs: _resolveUpdatedAtMs(json, [endedAt, startedAt, createdAt]),
     );
   }
 }
@@ -168,13 +227,21 @@ class BackupNote {
     required this.content,
     required this.notedAt,
     required this.createdAt,
-  });
+    int? updatedAtMs,
+  }) : _customUpdatedMs = updatedAtMs;
 
   final String id;
   final String recordId;
   final String content;
   final DateTime notedAt;
   final DateTime createdAt;
+  final int? _customUpdatedMs;
+
+  int get updatedAtMs =>
+      _customUpdatedMs ??
+      (notedAt.isAfter(createdAt) ? notedAt : createdAt)
+          .toUtc()
+          .millisecondsSinceEpoch;
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -182,18 +249,22 @@ class BackupNote {
         'content': content,
         'notedAt': notedAt.toIso8601String(),
         'createdAt': createdAt.toIso8601String(),
+        'updatedAtMs': updatedAtMs,
       };
 
   factory BackupNote.fromJson(Map<String, dynamic> json) {
+    final notedAt =
+        DateTime.tryParse(json['notedAt'] as String? ?? '') ?? DateTime.now();
+    final createdAt = json['createdAt'] != null
+        ? DateTime.tryParse(json['createdAt'] as String) ?? DateTime.now()
+        : DateTime.now();
     return BackupNote(
       id: json['id'] as String? ?? newId(),
       recordId: json['recordId'] as String? ?? '',
       content: json['content'] as String? ?? '',
-      notedAt: DateTime.tryParse(json['notedAt'] as String? ?? '') ??
-          DateTime.now(),
-      createdAt: json['createdAt'] != null
-          ? DateTime.tryParse(json['createdAt'] as String) ?? DateTime.now()
-          : DateTime.now(),
+      notedAt: notedAt,
+      createdAt: createdAt,
+      updatedAtMs: _resolveUpdatedAtMs(json, [notedAt, createdAt]),
     );
   }
 }
@@ -206,13 +277,18 @@ class BackupNoteTemplate {
     required this.useCount,
     required this.sortOrder,
     required this.createdAt,
-  });
+    int? updatedAtMs,
+  }) : _customUpdatedMs = updatedAtMs;
 
   final String id;
   final String content;
   final int useCount;
   final int sortOrder;
   final DateTime createdAt;
+  final int? _customUpdatedMs;
+
+  int get updatedAtMs =>
+      _customUpdatedMs ?? createdAt.toUtc().millisecondsSinceEpoch;
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -220,17 +296,47 @@ class BackupNoteTemplate {
         'useCount': useCount,
         'sortOrder': sortOrder,
         'createdAt': createdAt.toIso8601String(),
+        'updatedAtMs': updatedAtMs,
       };
 
   factory BackupNoteTemplate.fromJson(Map<String, dynamic> json) {
+    final createdAt = json['createdAt'] != null
+        ? DateTime.tryParse(json['createdAt'] as String) ?? DateTime.now()
+        : DateTime.now();
     return BackupNoteTemplate(
       id: json['id'] as String? ?? newId(),
       content: json['content'] as String? ?? '',
       useCount: json['useCount'] as int? ?? 0,
       sortOrder: json['sortOrder'] as int? ?? 0,
-      createdAt: json['createdAt'] != null
-          ? DateTime.tryParse(json['createdAt'] as String) ?? DateTime.now()
-          : DateTime.now(),
+      createdAt: createdAt,
+      updatedAtMs: _resolveUpdatedAtMs(json, [createdAt]),
+    );
+  }
+}
+
+/// 物理删除墓碑对象（v2 同步与备份通用）。
+class BackupTombstone {
+  const BackupTombstone({
+    required this.entityType,
+    required this.entityId,
+    required this.deletedAtMs,
+  });
+
+  final String entityType;
+  final String entityId;
+  final int deletedAtMs;
+
+  Map<String, dynamic> toJson() => {
+        'entityType': entityType,
+        'entityId': entityId,
+        'deletedAtMs': deletedAtMs,
+      };
+
+  factory BackupTombstone.fromJson(Map<String, dynamic> json) {
+    return BackupTombstone(
+      entityType: json['entityType'] as String? ?? '',
+      entityId: json['entityId'] as String? ?? '',
+      deletedAtMs: (json['deletedAtMs'] as num?)?.toInt() ?? 0,
     );
   }
 }
@@ -280,22 +386,26 @@ class BackupData {
           );
 
     final poopersList = (json['poopers'] as List?)
-            ?.map((e) => BackupPooper.fromJson(e as Map<String, dynamic>))
+            ?.whereType<Map<String, dynamic>>()
+            .map(BackupPooper.fromJson)
             .toList() ??
         <BackupPooper>[];
 
     final recordsList = (json['records'] as List?)
-            ?.map((e) => BackupRecord.fromJson(e as Map<String, dynamic>))
+            ?.whereType<Map<String, dynamic>>()
+            .map(BackupRecord.fromJson)
             .toList() ??
         <BackupRecord>[];
 
     final notesList = (json['notes'] as List?)
-            ?.map((e) => BackupNote.fromJson(e as Map<String, dynamic>))
+            ?.whereType<Map<String, dynamic>>()
+            .map(BackupNote.fromJson)
             .toList() ??
         <BackupNote>[];
 
     final templatesList = (json['templates'] as List?)
-            ?.map((e) => BackupNoteTemplate.fromJson(e as Map<String, dynamic>))
+            ?.whereType<Map<String, dynamic>>()
+            .map(BackupNoteTemplate.fromJson)
             .toList() ??
         <BackupNoteTemplate>[];
 

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' as drift;
@@ -5,23 +6,28 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../state/settings.dart';
+import '../../widget/widget_binding.dart';
+import '../../widget/widget_snapshot_service.dart';
+import '../backup/backup_model.dart';
 import '../backup/backup_service.dart';
 import '../backup/webdav_client.dart';
 import '../backup/webdav_config.dart';
 import '../database.dart';
+import '../tables.dart';
+import 'cloudflare_sync_client.dart';
+import 'cloudflare_sync_config.dart';
 import 'sync_merger.dart';
 import 'sync_model.dart';
 
 /// 一次同步为什么没干活。
 enum SyncSkipReason {
-  /// 还没配 WebDAV。用户没启用云同步，不该报错。
+  /// 还没配同步服务。用户没启用云同步，不该报错。
   notConfigured,
 
   /// 配了，但用户把自动同步关掉了（手动同步不会走到这里）。
   disabled,
 
-  /// 上一次同步还没跑完。静默跳过，不排队 ——
-  /// 排队的话用户连点五次会产生五次上传，那是纯粹的流量浪费。
+  /// 上一次同步还没跑完。静默跳过，不排队。
   alreadyRunning,
 
   /// 数据库是空的、云端也没有文件，没什么可同步的。
@@ -38,7 +44,11 @@ class SyncOutcome {
     this.stats,
     this.remoteExisted = false,
     this.uploaded = false,
+    this.localChanged = false,
     this.finishedAt,
+    this.newServerSeq,
+    this.newGeneration,
+    this.newLastTombstoneSyncMs,
   });
 
   final bool success;
@@ -46,19 +56,24 @@ class SyncOutcome {
   final bool skipped;
   final SyncSkipReason? skipReason;
 
-  /// 本次合并动了多少数据。跳过时为空。
+  /// 本次合并/增量拉取动了多少数据。跳过时为空。
   final SyncMergeStats? stats;
 
-  /// 云端是否已经存在同步文件（false = 这次是首同步的开局）。
+  /// 云端是否已经存在数据。
   final bool remoteExisted;
 
-  /// 本次是否把合并结果写回了云端。
-  ///
-  /// 为 false 且 [success] 为 true 时，说明两端本来就一致 ——
-  /// 这是最常见的情况，也是"不重复上传"的体现。
+  /// 本次是否向云端回写了数据。
   final bool uploaded;
 
+  /// 本次是否实际修改了本地 SQLite 数据（用于决定是否刷新小组件快照和页面缓存）。
+  final bool localChanged;
+
   final DateTime? finishedAt;
+
+  /// Cloudflare 模式成功后的最新服务端游标与代次。
+  final int? newServerSeq;
+  final int? newGeneration;
+  final int? newLastTombstoneSyncMs;
 
   factory SyncOutcome.skipped(SyncSkipReason reason, String message) =>
       SyncOutcome(
@@ -68,8 +83,12 @@ class SyncOutcome {
         skipReason: reason,
       );
 
-  factory SyncOutcome.failure(String message) =>
-      SyncOutcome(success: false, message: message);
+  factory SyncOutcome.failure(String message, {bool localChanged = false}) =>
+      SyncOutcome(
+        success: false,
+        message: message,
+        localChanged: localChanged,
+      );
 
   /// 给状态行用的一句话。
   String get statusLine {
@@ -81,31 +100,25 @@ class SyncOutcome {
   }
 }
 
-/// 双向同步的编排层。
-///
-/// 分工很清楚：**合并怎么算**在 [SyncMerger]（纯函数），
-/// **什么时候算、算完怎么落库**在这里。
+/// 同步合流写库期间的自我写入抑制包装器类型。
+typedef LocalWriteGuard = Future<R> Function<R>(Future<R> Function() action);
+
+/// 双向同步编排层（支持 Cloudflare Workers + D1 v2 增量与 WebDAV v2 乐观锁）。
 class SyncService {
   SyncService();
 
-  /// 同一时刻只允许一个同步在跑。
-  ///
-  /// 自动同步有三条触发路径（启动、回前台、写完防抖），它们完全可能重叠；
-  /// 两个同步并行跑到最后会各传一份文件，后传的把先传的盖掉。
   bool _running = false;
-
   bool get isRunning => _running;
 
   static const String _kDeviceIdKey = 'sync.deviceId';
+  static const int _maxWebDavConflictRetries = 3;
 
-  /// 执行一次完整的双向同步：**先拉取合并，再把合并结果推回去**。
-  ///
-  /// 顺序不能反。先推后拉的话，本地会把云端另一台设备刚写的数据覆盖掉，
-  /// 那次数据就永远找不回来了。
+  /// 执行 WebDAV v2 双向同步（含墓碑、LWW 与 ETag 乐观锁自动并发重试）。
   Future<SyncOutcome> syncNow({
     required AppDatabase db,
     required SharedPreferences prefs,
     required WebDavConfig config,
+    LocalWriteGuard? runLocalWrite,
   }) async {
     if (!config.isConfigured) {
       return SyncOutcome.skipped(
@@ -122,7 +135,12 @@ class SyncService {
 
     _running = true;
     try {
-      return await _run(db: db, prefs: prefs, config: config);
+      return await _runWebDav(
+        db: db,
+        prefs: prefs,
+        config: config,
+        runLocalWrite: runLocalWrite,
+      );
     } catch (e) {
       return SyncOutcome.failure('同步失败：$e');
     } finally {
@@ -130,136 +148,411 @@ class SyncService {
     }
   }
 
-  Future<SyncOutcome> _run({
+  /// 执行 Cloudflare Workers + D1 v2 多端增量同步。
+  Future<SyncOutcome> syncCloudflareNow({
+    required AppDatabase db,
+    required SharedPreferences prefs,
+    required CloudflareSyncConfig config,
+    LocalWriteGuard? runLocalWrite,
+  }) async {
+    if (!config.isConfigured) {
+      return SyncOutcome.skipped(
+        SyncSkipReason.notConfigured,
+        '尚未配置 Cloudflare 同步服务',
+      );
+    }
+    if (_running) {
+      return SyncOutcome.skipped(
+        SyncSkipReason.alreadyRunning,
+        '上一次同步还在进行中',
+      );
+    }
+
+    _running = true;
+    try {
+      return await _runCloudflare(
+        db: db,
+        prefs: prefs,
+        config: config,
+        runLocalWrite: runLocalWrite,
+      );
+    } catch (e) {
+      return SyncOutcome.failure('Cloudflare 同步失败：$e');
+    } finally {
+      _running = false;
+    }
+  }
+
+  Future<T> _withLocalWriteGuard<T>(
+    Future<T> Function() action,
+    LocalWriteGuard? guard,
+  ) =>
+      guard != null ? guard<T>(action) : action();
+
+  // ==========================================================================
+  //  通道 1：WebDAV v2（全量合并 + ETag If-Match 重试）
+  // ==========================================================================
+
+  Future<SyncOutcome> _runWebDav({
     required AppDatabase db,
     required SharedPreferences prefs,
     required WebDavConfig config,
+    LocalWriteGuard? runLocalWrite,
   }) async {
     final client = WebDavClient(config: config);
     const backupService = BackupService();
 
-    // ------------------------------------------------------------------
-    //  1. 取云端那一份
-    // ------------------------------------------------------------------
-    String? remoteRaw;
-    try {
-      remoteRaw = await client.downloadFileIfExists(fileName: kSyncFileName);
-    } on HttpException catch (e) {
-      return SyncOutcome.failure('读取云端同步文件失败：${e.message}');
-    }
-
-    SyncEnvelope? remoteEnvelope;
-    if (remoteRaw != null) {
+    for (var attempt = 0; attempt < _maxWebDavConflictRetries; attempt++) {
+      WebDavDownloadResult? downloadRes;
       try {
-        remoteEnvelope = SyncEnvelope.decode(remoteRaw);
-      } catch (e) {
-        // 云端文件损坏时**绝不能**当成"云端是空的"继续往下走 ——
-        // 那等于拿本地数据把它覆盖掉，另一台设备的数据就没了。
-        // 宁可这次同步失败，让用户先去看一眼云端到底怎么了。
-        return SyncOutcome.failure(
-          '云端同步文件无法解析，已中止本次同步以免把云端覆盖成空：$e',
-        );
-      }
-    }
-
-    final remoteSnapshot = remoteEnvelope?.snapshot ?? SyncSnapshot.empty;
-    final remoteExisted = remoteEnvelope != null;
-
-    // 协议版本比本机高：本次**只拉不推**。
-    // 更高版本可能带了本机不认识的字段，把合并结果写回去会把它们吃掉。
-    final remoteProtocolNewer = remoteEnvelope != null &&
-        remoteEnvelope.meta.protocol > kSyncProtocolVersion;
-
-    // ------------------------------------------------------------------
-    //  2. 事务内：读本地 → 合并 → 落库
-    // ------------------------------------------------------------------
-    //
-    // 三件事必须在**同一个事务**里做完。拆开的话，用户正好在中间点了一次
-    // "开屙"，就会以一份过期的本地快照为依据算出合并结果，
-    // 把那条刚写进去的记录盖掉 —— 而这种丢数据是无声的，最难查。
-    late SyncMergeResult mergeResult;
-    await db.transaction(() async {
-      final localBackup = await backupService.createBackupData(
-        db: db,
-        // 设置项不参与同步：主题、字号、周起始日是本机偏好，
-        // 跟着云走会让两台设备互相改对方的界面。
-        settings: const Settings(),
-        includeSettings: false,
-      );
-
-      mergeResult = SyncMerger.merge(
-        local: SyncSnapshot.fromBackupData(localBackup),
-        remote: remoteSnapshot,
-      );
-
-      await _applyToDatabase(db, mergeResult);
-    });
-
-    // ------------------------------------------------------------------
-    //  3. 决定要不要回写云端
-    // ------------------------------------------------------------------
-    var uploaded = false;
-
-    if (!remoteProtocolNewer) {
-      // 只有在"合并结果与云端现存那份在业务上确实不同"时才上传。
-      //
-      // 这是防同步风暴的最后一道闸门：自动同步会被启动、回前台、
-      // 写完防抖反复触发，每次都无条件上传的话，同一个文件一天会被
-      // 重写几十次，流量和云端配额都白烧。
-      final alreadyEquivalent = remoteExisted &&
-          SyncMerger.isEquivalent(mergeResult.snapshot, remoteSnapshot);
-
-      if (!alreadyEquivalent) {
-        final deviceId = await _ensureDeviceId(prefs);
-        final envelope = SyncEnvelope(
-          snapshot: mergeResult.snapshot,
-          meta: SyncMeta(
-            protocol: kSyncProtocolVersion,
-            // 修订号只增不减，用来在云端文件里回溯"最后一次是谁写的"。
-            revision: (remoteEnvelope?.meta.revision ?? 0) + 1,
-            deviceId: deviceId,
-            deviceName: _deviceName(deviceId),
-            syncedAt: DateTime.now(),
-          ),
-        );
-
-        await client.uploadFile(
+        downloadRes = await client.downloadFileIfExistsWithEtag(
           fileName: kSyncFileName,
-          content: envelope.toPrettyJson(),
         );
-        uploaded = true;
+      } on HttpException catch (e) {
+        return SyncOutcome.failure('读取云端同步文件失败：${e.message}');
       }
+
+      SyncEnvelope? remoteEnvelope;
+      if (downloadRes != null) {
+        try {
+          remoteEnvelope = SyncEnvelope.decode(downloadRes.content);
+        } catch (e) {
+          return SyncOutcome.failure(
+            '云端同步文件无法解析，已中止本次同步以免把云端覆盖成空：$e',
+          );
+        }
+      }
+
+      final remoteSnapshot = remoteEnvelope?.snapshot ?? SyncSnapshot.empty;
+      final remoteExisted = remoteEnvelope != null;
+      final remoteProtocolNewer = remoteEnvelope != null &&
+          remoteEnvelope.meta.protocol > kSyncProtocolVersion;
+
+      late SyncMergeResult mergeResult;
+      await _withLocalWriteGuard(
+        () => db.transaction(() async {
+          final localSnapshot = await _readLocalSnapshot(db, backupService);
+          mergeResult = SyncMerger.merge(
+            local: localSnapshot,
+            remote: remoteSnapshot,
+          );
+          if (mergeResult.hasAnyLocalChange) {
+            await _applyToDatabase(db, mergeResult);
+          }
+        }),
+        runLocalWrite,
+      );
+
+      if (mergeResult.hasAnyLocalChange) {
+        await WidgetSyncManager.sync(db);
+      }
+
+      var uploaded = false;
+      if (!remoteProtocolNewer) {
+        final alreadyEquivalent = remoteExisted &&
+            SyncMerger.isEquivalent(mergeResult.snapshot, remoteSnapshot);
+
+        if (!alreadyEquivalent) {
+          final deviceId = await _ensureDeviceId(prefs);
+          final envelope = SyncEnvelope(
+            snapshot: mergeResult.snapshot,
+            meta: SyncMeta(
+              protocol: kSyncProtocolVersion,
+              revision: (remoteEnvelope?.meta.revision ?? 0) + 1,
+              deviceId: deviceId,
+              deviceName: _deviceName(deviceId),
+              syncedAt: DateTime.now(),
+            ),
+          );
+
+          try {
+            await client.uploadFile(
+              fileName: kSyncFileName,
+              content: envelope.toPrettyJson(),
+              expectedEtag: downloadRes?.etag,
+            );
+            uploaded = true;
+          } on WebDavPreconditionFailedException {
+            // 另一台设备抢先修改了云端文件：进入下一轮重拉最新数据合并再上传
+            if (attempt == _maxWebDavConflictRetries - 1) {
+              if (mergeResult.hasAnyLocalChange) {
+                await WidgetSyncManager.sync(db);
+              }
+              return SyncOutcome.failure(
+                '云端并发写入频繁，多次冲突重试后仍未能落盘，请稍后再试',
+                localChanged: mergeResult.hasAnyLocalChange,
+              );
+            }
+            continue;
+          }
+        }
+      }
+
+      final stats = mergeResult.stats;
+      final message = remoteProtocolNewer
+          ? '云端文件来自更新版本，本次只拉取未回写'
+          : (stats.isNoop && !uploaded ? '两端已完全一致' : stats.summary);
+
+      return SyncOutcome(
+        success: true,
+        message: message,
+        stats: stats,
+        remoteExisted: remoteExisted,
+        uploaded: uploaded,
+        localChanged: mergeResult.hasAnyLocalChange,
+        finishedAt: DateTime.now(),
+      );
     }
 
-    final stats = mergeResult.stats;
-    final message = remoteProtocolNewer
-        ? '云端文件来自更新版本，本次只拉取未回写'
-        : (stats.isNoop && !uploaded ? '两端已完全一致' : stats.summary);
-
-    return SyncOutcome(
-      success: true,
-      message: message,
-      stats: stats,
-      remoteExisted: remoteExisted,
-      uploaded: uploaded,
-      finishedAt: DateTime.now(),
-    );
+    return SyncOutcome.failure('WebDAV 同步未能完成');
   }
 
   // ==========================================================================
-  //  落库
+  //  通道 2：Cloudflare Workers + D1 v2（真·增量推拉 + 墓碑传播）
   // ==========================================================================
 
+  Future<SyncOutcome> _runCloudflare({
+    required AppDatabase db,
+    required SharedPreferences prefs,
+    required CloudflareSyncConfig config,
+    LocalWriteGuard? runLocalWrite,
+  }) async {
+    final client = CloudflareSyncClient(config: config);
+    const backupService = BackupService();
+    final deviceId = await _ensureDeviceId(prefs);
+
+    var localChanged = false;
+    try {
+      // 1. 拉取服务端增量（首次或重置时 since=0）
+      final initialPull = await client.pull(
+        since: config.lastServerSeq,
+        generation: config.serverGeneration,
+      );
+
+      final isInitialFullSync =
+          config.lastServerSeq == 0 || initialPull.resetRequired;
+      final remoteDelta = _payloadToSnapshot(initialPull);
+
+      late SyncMergeStats pullStats;
+      SyncSnapshot? initialLocalSnapshot;
+
+      if (isInitialFullSync) {
+        // 首次接入或云端重置：走全量同源合并（带同姓名/指纹去重，避免两台独立设备各出一个"我"）
+        late SyncMergeResult mergeResult;
+        await _withLocalWriteGuard(
+          () => db.transaction(() async {
+            final localSnapshot = await _readLocalSnapshot(db, backupService);
+            mergeResult = SyncMerger.merge(
+              local: localSnapshot,
+              remote: remoteDelta,
+            );
+            if (mergeResult.hasAnyLocalChange) {
+              await _applyToDatabase(db, mergeResult);
+            }
+            initialLocalSnapshot = mergeResult.snapshot;
+          }),
+          runLocalWrite,
+        );
+        localChanged = mergeResult.hasAnyLocalChange;
+        pullStats = mergeResult.stats;
+      } else if (remoteDelta.isNotEmpty) {
+        // 常规增量拉取：只把 seq > lastServerSeq 的服务端变更在事务内 LWW 合流落库
+        final deltaStats = await _withLocalWriteGuard(
+          () => db.transaction(
+            () => _applyCloudflareDelta(db, remoteDelta),
+          ),
+          runLocalWrite,
+        );
+        localChanged = !deltaStats.isNoop;
+        pullStats = deltaStats;
+      } else {
+        pullStats = const SyncMergeStats();
+      }
+
+      // 2. 准备推送到 Cloudflare D1 的本地变更与墓碑
+      final outboxRows = await db.select(db.syncOutbox).get();
+      final tombstoneRows = await (db.select(db.syncTombstones)
+            ..where(
+              (t) => isInitialFullSync
+                  ? const drift.Constant(true)
+                  : t.deletedAtMs.isBiggerThanValue(config.lastTombstoneSyncMs),
+            ))
+          .get();
+
+      final pushPayload = await _buildPushPayload(
+        db: db,
+        fullSnapshot: isInitialFullSync ? initialLocalSnapshot : null,
+        outboxRows: outboxRows,
+        tombstones: tombstoneRows,
+        isInitialFullSync: isInitialFullSync,
+        remoteSnapshotIfInitial: isInitialFullSync ? remoteDelta : null,
+      );
+
+      var latestSeq = initialPull.serverSeq;
+      var latestGen = initialPull.generation;
+      var latestTombstoneMs = config.lastTombstoneSyncMs;
+      var uploaded = false;
+
+      if (pushPayload.totalCount > 0) {
+        final pushRes = await client.push(
+          clientId: deviceId,
+          changes: pushPayload.body,
+        );
+        uploaded = true;
+        latestSeq = pushRes.serverSeq;
+
+        // 精准清除本次快照内已确认送达的 Outbox 条目（推送窗口期间新增的更晚改动保留）
+        if (outboxRows.isNotEmpty) {
+          await _pruneOutboxSnapshot(db, outboxRows);
+        }
+
+        if (tombstoneRows.isNotEmpty) {
+          final maxTs = tombstoneRows
+              .map((e) => e.deletedAtMs)
+              .reduce((a, b) => a > b ? a : b);
+          if (maxTs > latestTombstoneMs) latestTombstoneMs = maxTs;
+        }
+
+        // 若在 pull 与 push 之间服务端 seq 被另一台设备先步推高，顺手补拉一次中间增量保证严格齐平
+        if (pushRes.serverSeq > initialPull.serverSeq + 1) {
+          final catchUp = await client.pull(
+            since: initialPull.serverSeq,
+            generation: latestGen,
+          );
+          if (catchUp.generation > latestGen) {
+            latestGen = catchUp.generation;
+          }
+          if (catchUp.resetRequired) {
+            final fullSnap = await client.pull(since: 0, generation: latestGen);
+            final fullDelta = _payloadToSnapshot(fullSnap);
+            if (fullDelta.isNotEmpty) {
+              final fullStats = await _withLocalWriteGuard(
+                () => db.transaction(
+                  () => _applyCloudflareDelta(db, fullDelta),
+                ),
+                runLocalWrite,
+              );
+              if (!fullStats.isNoop) localChanged = true;
+            }
+            latestSeq = fullSnap.serverSeq;
+            latestGen = fullSnap.generation;
+          } else {
+            final catchUpDelta = _payloadToSnapshot(catchUp);
+            if (catchUpDelta.isNotEmpty) {
+              final catchUpStats = await _withLocalWriteGuard(
+                () => db.transaction(
+                  () => _applyCloudflareDelta(db, catchUpDelta),
+                ),
+                runLocalWrite,
+              );
+              if (!catchUpStats.isNoop) localChanged = true;
+            }
+            latestSeq = catchUp.serverSeq;
+          }
+        }
+      } else if (isInitialFullSync &&
+          initialLocalSnapshot != null &&
+          outboxRows.isNotEmpty) {
+        // 初次对齐且无需补推时，仅精准清理本次快照期间的旧 outbox（防止误删推送窗口内新写入）
+        await _pruneOutboxSnapshot(db, outboxRows);
+      }
+
+      if (localChanged) {
+        await WidgetSyncManager.sync(db);
+      }
+
+      final summaryParts = <String>[];
+      if (!pullStats.isNoop) summaryParts.add(pullStats.summary);
+      if (uploaded) summaryParts.add('推送 ${pushPayload.totalCount} 项变更');
+      final statusMsg = summaryParts.isEmpty
+          ? '云端与本机已完全一致 (#$latestSeq)'
+          : '${summaryParts.join(' · ')} (#$latestSeq)';
+
+      return SyncOutcome(
+        success: true,
+        message: statusMsg,
+        stats: pullStats,
+        remoteExisted: initialPull.serverSeq > 0,
+        uploaded: uploaded,
+        localChanged: localChanged,
+        finishedAt: DateTime.now(),
+        newServerSeq: latestSeq,
+        newGeneration: latestGen,
+        newLastTombstoneSyncMs: latestTombstoneMs,
+      );
+    } catch (e) {
+      if (localChanged) {
+        await WidgetSyncManager.sync(db);
+      }
+      return SyncOutcome.failure(
+        'Cloudflare 同步失败：$e',
+        localChanged: localChanged,
+      );
+    }
+  }
+
+  // ==========================================================================
+  //  读取全量快照与合并落库（共用基础设施）
+  // ==========================================================================
+
+  Future<SyncSnapshot> _readLocalSnapshot(
+    AppDatabase db,
+    BackupService backupService,
+  ) async {
+    final localBackup = await backupService.createBackupData(
+      db: db,
+      settings: const Settings(),
+      includeSettings: false,
+    );
+    final localTombstones = (await db.select(db.syncTombstones).get())
+        .map(
+          (t) => BackupTombstone(
+            entityType: t.entityType,
+            entityId: t.entityId,
+            deletedAtMs: t.deletedAtMs,
+          ),
+        )
+        .toList();
+    return SyncSnapshot.fromBackupData(
+      localBackup,
+      tombstones: localTombstones,
+    );
+  }
+
   Future<void> _applyToDatabase(AppDatabase db, SyncMergeResult result) async {
+    // ---- 0. 处理被墓碑裁决需要从本地删除的人员（先清子记录与小组件绑定） ----
+    if (result.pooperIdsToDelete.isNotEmpty) {
+      for (final pid in result.pooperIdsToDelete) {
+        await const WidgetBindingService().clearBindingsFor(pid);
+      }
+      final recIds = <String>[];
+      await _forEachChunk(result.pooperIdsToDelete, (chunk) async {
+        final rows = await (db.selectOnly(db.poopRecords)
+              ..addColumns([db.poopRecords.id])
+              ..where(db.poopRecords.pooperId.isIn(chunk)))
+            .map((r) => r.read(db.poopRecords.id)!)
+            .get();
+        recIds.addAll(rows);
+      });
+      if (recIds.isNotEmpty) {
+        await _forEachChunk(recIds, (chunk) async {
+          await (db.delete(db.poopNotes)
+                ..where((t) => t.recordId.isIn(chunk)))
+              .go();
+          await (db.delete(db.poopRecords)
+                ..where((t) => t.id.isIn(chunk)))
+              .go();
+        });
+      }
+      await _forEachChunk(result.pooperIdsToDelete, (chunk) async {
+        await (db.delete(db.poopers)..where((t) => t.id.isIn(chunk))).go();
+      });
+    }
+
     // ---- 1. 人员 ----
-    //
-    // 刻意**不用** insertOnConflictUpdate：那个会连带把 is_default 一起写进去，
-    // 而 is_default 上有部分唯一索引（ux_default_pooper），
-    // 写入过程中短暂出现两个 true 就会直接报错中断整次同步。
-    // 这里改成"判断存在性后分别 insert / update"，并且完全不碰 is_default，
-    // 默认成员的收敛统一放到最后一步做。
     for (final p in result.poopersToWrite) {
-      final exists = await (db.select(db.poopers)..where((t) => t.id.equals(p.id)))
+      final exists = await (db.select(db.poopers)
+                ..where((t) => t.id.equals(p.id)))
               .getSingleOrNull() !=
           null;
 
@@ -272,6 +565,8 @@ class SyncService {
         archivedAt: drift.Value(p.archivedAt),
         sortOrder: drift.Value(p.sortOrder),
         createdAt: drift.Value(p.createdAt),
+        updatedAtMs: drift.Value(p.updatedAtMs),
+        archiveUpdatedAtMs: drift.Value(p.archiveUpdatedAtMs),
       );
 
       if (exists) {
@@ -283,9 +578,18 @@ class SyncService {
     }
 
     // ---- 2. 记录 ----
-    //
-    // 顺序讲究：**先把"从进行中变成非进行中"的落地，再插新的进行中记录**。
-    // 反过来的话，ux_active_record 会在中间态把插入挡回来，整次同步失败。
+    // 即将被删/被指纹去重淘汰的记录先释放进行中占位锁（稍后步骤 4 再物理删除，保证先改嫁备注不受 CASCADE 牵连）
+    if (result.recordIdsToDelete.isNotEmpty) {
+      await (db.update(db.poopRecords)
+            ..where(
+              (t) =>
+                  t.id.isIn(result.recordIdsToDelete) &
+                  t.endedAt.isNull() &
+                  t.endUnknown.equals(false),
+            ))
+          .write(const PoopRecordsCompanion(endUnknown: drift.Value(true)));
+    }
+
     final liveHolder = <String, String>{};
     for (final row in await (db.select(db.poopRecords)
           ..where((t) => t.endedAt.isNull() & t.endUnknown.equals(false)))
@@ -308,15 +612,12 @@ class SyncService {
       if (isLive) {
         final holder = liveHolder[r.pooperId];
         if (holder != null && holder != r.id) {
-          // 最后一道防线。合并阶段已经收敛过一次"一人只能有一条进行中"，
-          // 但用户完全可能就在刚才那几百毫秒里点了一次"开屙" ——
-          // 那时本地那条才是当下真的在屙，这条让位。
           endUnknown = true;
+          endedAt = null;
         } else {
           liveHolder[r.pooperId] = r.id;
         }
       } else if (liveHolder[r.pooperId] == r.id) {
-        // 这条不再是进行中了：把占位让出来，好让后面的记录能占上。
         liveHolder.remove(r.pooperId);
       }
 
@@ -328,14 +629,12 @@ class SyncService {
               endedAt: drift.Value(endedAt),
               endUnknown: drift.Value(endUnknown),
               createdAt: drift.Value(r.createdAt),
+              updatedAtMs: drift.Value(r.updatedAtMs),
             ),
           );
     }
 
     // ---- 3. 备注 ----
-    //
-    // 必须排在记录之后：备注的 record_id 是外键，记录还没落地就写备注
-    // 会被外键约束挡回来。
     for (final n in result.notesToWrite) {
       await db.into(db.poopNotes).insertOnConflictUpdate(
             PoopNotesCompanion.insert(
@@ -344,15 +643,12 @@ class SyncService {
               content: n.content,
               notedAt: n.notedAt,
               createdAt: drift.Value(n.createdAt),
+              updatedAtMs: drift.Value(n.updatedAtMs),
             ),
           );
     }
 
-    // ---- 4. 清掉重复 ----
-    //
-    // 顺序不能反：**必须先写完备注**（把它们改嫁到保留下来的那条记录上），
-    // 再删记录。反过来的话，删记录时外键的 CASCADE 会把刚改嫁好的备注
-    // 一起带走，用户写的字就没了。
+    // ---- 4. 删除无效或去重淘汰项（必须在写完改嫁备注后执行） ----
     if (result.noteIdsToDelete.isNotEmpty) {
       await (db.delete(db.poopNotes)
             ..where((t) => t.id.isIn(result.noteIdsToDelete)))
@@ -378,25 +674,42 @@ class SyncService {
               useCount: drift.Value(t.useCount),
               sortOrder: drift.Value(t.sortOrder),
               createdAt: drift.Value(t.createdAt),
+              updatedAtMs: drift.Value(t.updatedAtMs),
             ),
           );
     }
 
-    // ---- 6. 默认成员收敛 ----
-    //
-    // 只在"确实要换人"时才动，避免每次同步都全表写一遍 is_default
-    //（那会触发一轮没必要的表更新事件，进而拉起下一轮防抖同步）。
-    final targetDefaultId = _firstOrNull(
-      result.snapshot.poopers.where((p) => p.isDefault).map((p) => p.id),
-    );
+    // ---- 6. 同步墓碑表 ----
+    for (final tomb in result.tombstonesToWrite) {
+      await db.into(db.syncTombstones).insert(
+            SyncTombstonesCompanion.insert(
+              entityType: tomb.entityType,
+              entityId: tomb.entityId,
+              deletedAtMs: tomb.deletedAtMs,
+            ),
+            mode: drift.InsertMode.insertOrReplace,
+          );
+    }
+    for (final key in result.tombstoneKeysToDelete) {
+      await (db.delete(db.syncTombstones)
+            ..where(
+              (t) =>
+                  t.entityType.equals(key.$1) & t.entityId.equals(key.$2),
+            ))
+          .go();
+    }
 
+    // ---- 7. 收敛全局默认成员 ----
+    final targetDefaultId = result.snapshot.poopers
+        .where((p) => p.isDefault)
+        .map((p) => p.id)
+        .firstOrNull;
     if (targetDefaultId != null) {
       final currentDefault = await (db.select(db.poopers)
             ..where((t) => t.isDefault.equals(true)))
           .getSingleOrNull();
 
       if (currentDefault?.id != targetDefaultId) {
-        // 先清空再设置，中间态不违反唯一索引。
         await db.update(db.poopers).write(
               const PoopersCompanion(isDefault: drift.Value(false)),
             );
@@ -405,19 +718,865 @@ class SyncService {
       }
     }
 
-    // 万一合并结果里一个可用默认都没有（两边都没标记），补一个，
-    // 不然主页那个"一键开屙"不知道该记给谁。
     await db.ensureDefaultPooper();
+  }
+
+  // ==========================================================================
+  //  Cloudflare D1 增量合流与打包推送工具
+  // ==========================================================================
+
+  Future<SyncMergeStats> _applyCloudflareDelta(
+    AppDatabase db,
+    SyncSnapshot delta,
+  ) async {
+    var poopersAdded = 0;
+    var poopersUpdated = 0;
+    var poopersDeleted = 0;
+    var recordsAdded = 0;
+    var recordsUpdated = 0;
+    var recordsDeleted = 0;
+    var notesAdded = 0;
+    var notesUpdated = 0;
+    var notesDeleted = 0;
+    var templatesAdded = 0;
+    var templatesUpdated = 0;
+    var templatesDeleted = 0;
+
+    // 1. 应用远端墓碑（严格与本地当前 updatedAtMs 比对，本地有更晚操作时保留本地不删）
+    for (final tomb in delta.tombstones) {
+      final localTomb = await (db.select(db.syncTombstones)
+            ..where(
+              (t) =>
+                  t.entityType.equals(tomb.entityType) &
+                  t.entityId.equals(tomb.entityId),
+            ))
+          .getSingleOrNull();
+
+      if (localTomb == null || tomb.deletedAtMs > localTomb.deletedAtMs) {
+        await db.into(db.syncTombstones).insert(
+              SyncTombstonesCompanion.insert(
+                entityType: tomb.entityType,
+                entityId: tomb.entityId,
+                deletedAtMs: tomb.deletedAtMs,
+              ),
+              mode: drift.InsertMode.insertOrReplace,
+            );
+      }
+
+      switch (tomb.entityType) {
+        case SyncEntityTypes.pooper:
+          final existing = await (db.select(db.poopers)
+                ..where((t) => t.id.equals(tomb.entityId)))
+              .getSingleOrNull();
+          if (existing != null && existing.updatedAtMs <= tomb.deletedAtMs) {
+            await const WidgetBindingService().clearBindingsFor(existing.id);
+            final recIds = await (db.selectOnly(db.poopRecords)
+                  ..addColumns([db.poopRecords.id])
+                  ..where(db.poopRecords.pooperId.equals(existing.id)))
+                .map((r) => r.read(db.poopRecords.id)!)
+                .get();
+            if (recIds.isNotEmpty) {
+              await _forEachChunk(recIds, (chunk) async {
+                await (db.delete(db.poopNotes)
+                      ..where((t) => t.recordId.isIn(chunk)))
+                    .go();
+                await (db.delete(db.poopRecords)
+                      ..where((t) => t.id.isIn(chunk)))
+                    .go();
+              });
+            }
+            await (db.delete(db.poopers)
+                  ..where((t) => t.id.equals(existing.id)))
+                .go();
+            await (db.delete(db.syncOutbox)
+                  ..where(
+                    (t) =>
+                        t.entityType.equals(SyncEntityTypes.pooper) &
+                        t.entityId.equals(existing.id),
+                  ))
+                .go();
+            poopersDeleted++;
+          }
+        case SyncEntityTypes.record:
+          final existing = await (db.select(db.poopRecords)
+                ..where((t) => t.id.equals(tomb.entityId)))
+              .getSingleOrNull();
+          if (existing != null && existing.updatedAtMs <= tomb.deletedAtMs) {
+            await (db.delete(db.poopRecords)
+                  ..where((t) => t.id.equals(existing.id)))
+                .go();
+            await (db.delete(db.syncOutbox)
+                  ..where(
+                    (t) =>
+                        t.entityType.equals(SyncEntityTypes.record) &
+                        t.entityId.equals(existing.id),
+                  ))
+                .go();
+            recordsDeleted++;
+          }
+        case SyncEntityTypes.note:
+          final existing = await (db.select(db.poopNotes)
+                ..where((t) => t.id.equals(tomb.entityId)))
+              .getSingleOrNull();
+          if (existing != null && existing.updatedAtMs <= tomb.deletedAtMs) {
+            await (db.delete(db.poopNotes)
+                  ..where((t) => t.id.equals(existing.id)))
+                .go();
+            await (db.delete(db.syncOutbox)
+                  ..where(
+                    (t) =>
+                        t.entityType.equals(SyncEntityTypes.note) &
+                        t.entityId.equals(existing.id),
+                  ))
+                .go();
+            notesDeleted++;
+          }
+        case SyncEntityTypes.template:
+          final existing = await (db.select(db.noteTemplates)
+                ..where((t) => t.id.equals(tomb.entityId)))
+              .getSingleOrNull();
+          if (existing != null && existing.updatedAtMs <= tomb.deletedAtMs) {
+            await (db.delete(db.noteTemplates)
+                  ..where((t) => t.id.equals(existing.id)))
+                .go();
+            await (db.delete(db.syncOutbox)
+                  ..where(
+                    (t) =>
+                        t.entityType.equals(SyncEntityTypes.template) &
+                        t.entityId.equals(existing.id),
+                  ))
+                .go();
+            templatesDeleted++;
+          }
+      }
+    }
+
+    // 2. 应用远端成员变更
+    for (final p in delta.poopers) {
+      final tomb = await (db.select(db.syncTombstones)
+            ..where(
+              (t) =>
+                  t.entityType.equals(SyncEntityTypes.pooper) &
+                  t.entityId.equals(p.id),
+            ))
+          .getSingleOrNull();
+      if (tomb != null && tomb.deletedAtMs >= p.updatedAtMs) continue;
+      if (tomb != null) {
+        await (db.delete(db.syncTombstones)
+              ..where(
+                (t) =>
+                    t.entityType.equals(SyncEntityTypes.pooper) &
+                    t.entityId.equals(p.id),
+              ))
+            .go();
+      }
+
+      final existing = await (db.select(db.poopers)
+            ..where((t) => t.id.equals(p.id)))
+          .getSingleOrNull();
+      if (existing == null) {
+        // 默认成员与成员排序为纯本地偏好：远端新增成员不抢占本机默认，排序顺延至末尾
+        final maxSortRow = await (db.selectOnly(db.poopers)
+              ..addColumns([db.poopers.sortOrder.max()]))
+            .getSingleOrNull();
+        final nextSort =
+            (maxSortRow?.read(db.poopers.sortOrder.max()) ?? -1) + 1;
+        await db.into(db.poopers).insert(
+              PoopersCompanion.insert(
+                id: drift.Value(p.id),
+                name: p.name,
+                iconKey: drift.Value(p.iconKey),
+                avatarBlob: drift.Value(p.avatarBlob),
+                remark: drift.Value(p.remark),
+                isDefault: const drift.Value(false),
+                archivedAt: drift.Value(p.archivedAt),
+                sortOrder: drift.Value(nextSort),
+                createdAt: drift.Value(p.createdAt),
+                updatedAtMs: drift.Value(p.updatedAtMs),
+                archiveUpdatedAtMs: drift.Value(p.archiveUpdatedAtMs),
+              ),
+            );
+        poopersAdded++;
+      } else {
+        final updateProfile = p.updatedAtMs > existing.updatedAtMs;
+        final updateArchive =
+            p.archiveUpdatedAtMs > existing.archiveUpdatedAtMs;
+        if (updateProfile || updateArchive) {
+          final nextArchivedAt =
+              updateArchive ? p.archivedAt : existing.archivedAt;
+          final nextArchiveMs = updateArchive
+              ? p.archiveUpdatedAtMs
+              : existing.archiveUpdatedAtMs;
+          // 若当前本地默认成员被远端新归档，先释放默认标记，末尾由 ensureDefaultPooper 顺延
+          final keepDefault = existing.isDefault && nextArchivedAt == null;
+          await (db.update(db.poopers)..where((t) => t.id.equals(p.id))).write(
+            PoopersCompanion(
+              name: drift.Value(updateProfile ? p.name : existing.name),
+              iconKey:
+                  drift.Value(updateProfile ? p.iconKey : existing.iconKey),
+              avatarBlob: drift.Value(
+                updateProfile ? p.avatarBlob : existing.avatarBlob,
+              ),
+              remark: drift.Value(updateProfile ? p.remark : existing.remark),
+              isDefault: drift.Value(keepDefault),
+              archivedAt: drift.Value(nextArchivedAt),
+              updatedAtMs: drift.Value(
+                updateProfile ? p.updatedAtMs : existing.updatedAtMs,
+              ),
+              archiveUpdatedAtMs: drift.Value(nextArchiveMs),
+            ),
+          );
+          poopersUpdated++;
+        }
+      }
+    }
+
+    // 3. 应用远端记录变更
+    final liveHolder = <String, String>{};
+    for (final row in await (db.select(db.poopRecords)
+          ..where((t) => t.endedAt.isNull() & t.endUnknown.equals(false)))
+        .get()) {
+      liveHolder[row.pooperId] = row.id;
+    }
+
+    final sortedRecords = [...delta.records]
+      ..sort((a, b) => b.startedAt.compareTo(a.startedAt));
+    for (final r in sortedRecords) {
+      final tomb = await (db.select(db.syncTombstones)
+            ..where(
+              (t) =>
+                  t.entityType.equals(SyncEntityTypes.record) &
+                  t.entityId.equals(r.id),
+            ))
+          .getSingleOrNull();
+      if (tomb != null && tomb.deletedAtMs >= r.updatedAtMs) continue;
+
+      final owner = await (db.select(db.poopers)
+            ..where((t) => t.id.equals(r.pooperId)))
+          .getSingleOrNull();
+      if (owner == null) continue;
+
+      // 归档保护：成员归档后远端新增更晚记录时唤醒成员
+      if (owner.archivedAt != null &&
+          r.updatedAtMs > owner.archivedAt!.toUtc().millisecondsSinceEpoch) {
+        await (db.update(db.poopers)..where((t) => t.id.equals(owner.id))).write(
+          PoopersCompanion(
+            archivedAt: const drift.Value(null),
+            updatedAtMs: drift.Value(
+              r.updatedAtMs > owner.updatedAtMs ? r.updatedAtMs : owner.updatedAtMs,
+            ),
+          ),
+        );
+      }
+
+      if (tomb != null) {
+        await (db.delete(db.syncTombstones)
+              ..where(
+                (t) =>
+                    t.entityType.equals(SyncEntityTypes.record) &
+                    t.entityId.equals(r.id),
+              ))
+            .go();
+      }
+
+      final existing = await (db.select(db.poopRecords)
+            ..where((t) => t.id.equals(r.id)))
+          .getSingleOrNull();
+
+      if (existing != null && r.updatedAtMs <= existing.updatedAtMs) {
+        continue;
+      }
+
+      var endedAt = r.endedAt;
+      var endUnknown = endedAt != null ? false : r.endUnknown;
+      final isLive = endedAt == null && !endUnknown;
+
+      if (isLive) {
+        final holderId = liveHolder[r.pooperId];
+        if (holderId != null && holderId != r.id) {
+          final holderRow = await (db.select(db.poopRecords)
+                ..where((t) => t.id.equals(holderId)))
+              .getSingleOrNull();
+          if (holderRow != null && r.startedAt.isAfter(holderRow.startedAt)) {
+            // 新拉来的记录开始更晚：将原有本地进行中转为未记结束
+            await (db.update(db.poopRecords)
+                  ..where((t) => t.id.equals(holderId)))
+                .write(
+              PoopRecordsCompanion(
+                endedAt: const drift.Value(null),
+                endUnknown: const drift.Value(true),
+                updatedAtMs: drift.Value(db.nextUpdatedAtMs(holderRow.updatedAtMs)),
+              ),
+            );
+            liveHolder[r.pooperId] = r.id;
+          } else {
+            endUnknown = true;
+            endedAt = null;
+          }
+        } else {
+          liveHolder[r.pooperId] = r.id;
+        }
+      } else if (liveHolder[r.pooperId] == r.id) {
+        liveHolder.remove(r.pooperId);
+      }
+
+      await db.into(db.poopRecords).insertOnConflictUpdate(
+            PoopRecordsCompanion.insert(
+              id: drift.Value(r.id),
+              pooperId: r.pooperId,
+              startedAt: r.startedAt,
+              endedAt: drift.Value(endedAt),
+              endUnknown: drift.Value(endUnknown),
+              createdAt: drift.Value(r.createdAt),
+              updatedAtMs: drift.Value(r.updatedAtMs),
+            ),
+          );
+      if (existing == null) {
+        recordsAdded++;
+      } else {
+        recordsUpdated++;
+      }
+    }
+
+    // 4. 应用远端备注变更
+    for (final n in delta.notes) {
+      final tomb = await (db.select(db.syncTombstones)
+            ..where(
+              (t) =>
+                  t.entityType.equals(SyncEntityTypes.note) &
+                  t.entityId.equals(n.id),
+            ))
+          .getSingleOrNull();
+      if (tomb != null && tomb.deletedAtMs >= n.updatedAtMs) continue;
+
+      final recExists = await (db.select(db.poopRecords)
+                ..where((t) => t.id.equals(n.recordId)))
+              .getSingleOrNull() !=
+          null;
+      if (!recExists) continue;
+
+      if (tomb != null) {
+        await (db.delete(db.syncTombstones)
+              ..where(
+                (t) =>
+                    t.entityType.equals(SyncEntityTypes.note) &
+                    t.entityId.equals(n.id),
+              ))
+            .go();
+      }
+
+      final existing = await (db.select(db.poopNotes)
+            ..where((t) => t.id.equals(n.id)))
+          .getSingleOrNull();
+      if (existing != null && n.updatedAtMs <= existing.updatedAtMs) {
+        continue;
+      }
+
+      await db.into(db.poopNotes).insertOnConflictUpdate(
+            PoopNotesCompanion.insert(
+              id: drift.Value(n.id),
+              recordId: n.recordId,
+              content: n.content,
+              notedAt: n.notedAt,
+              createdAt: drift.Value(n.createdAt),
+              updatedAtMs: drift.Value(n.updatedAtMs),
+            ),
+          );
+      if (existing == null) {
+        notesAdded++;
+      } else {
+        notesUpdated++;
+      }
+    }
+
+    // 5. 应用远端快捷模板变更
+    for (final tpl in delta.templates) {
+      final tomb = await (db.select(db.syncTombstones)
+            ..where(
+              (t) =>
+                  t.entityType.equals(SyncEntityTypes.template) &
+                  t.entityId.equals(tpl.id),
+            ))
+          .getSingleOrNull();
+      if (tomb != null && tomb.deletedAtMs >= tpl.updatedAtMs) continue;
+
+      if (tomb != null) {
+        await (db.delete(db.syncTombstones)
+              ..where(
+                (t) =>
+                    t.entityType.equals(SyncEntityTypes.template) &
+                    t.entityId.equals(tpl.id),
+              ))
+            .go();
+      }
+
+      final existing = await (db.select(db.noteTemplates)
+            ..where((t) => t.id.equals(tpl.id)))
+          .getSingleOrNull();
+      if (existing != null && tpl.updatedAtMs <= existing.updatedAtMs) {
+        continue;
+      }
+
+      // 若按 ID 没找到但已有同文字不同 ID 的模板，直接跳过（useCount 为本地统计，不再合并覆盖）
+      if (existing == null) {
+        final byContent = await (db.select(db.noteTemplates)
+              ..where((t) => t.content.equals(tpl.content)))
+            .getSingleOrNull();
+        if (byContent != null) {
+          continue;
+        }
+        final maxSortRow = await (db.selectOnly(db.noteTemplates)
+              ..addColumns([db.noteTemplates.sortOrder.max()]))
+            .getSingleOrNull();
+        final nextSort =
+            (maxSortRow?.read(db.noteTemplates.sortOrder.max()) ?? -1) + 1;
+        await db.into(db.noteTemplates).insert(
+              NoteTemplatesCompanion.insert(
+                id: drift.Value(tpl.id),
+                content: tpl.content,
+                useCount: const drift.Value(0),
+                sortOrder: drift.Value(nextSort),
+                createdAt: drift.Value(tpl.createdAt),
+                updatedAtMs: drift.Value(tpl.updatedAtMs),
+              ),
+            );
+        templatesAdded++;
+      } else {
+        await (db.update(db.noteTemplates)..where((t) => t.id.equals(tpl.id)))
+            .write(
+          NoteTemplatesCompanion(
+            content: drift.Value(tpl.content),
+            updatedAtMs: drift.Value(tpl.updatedAtMs),
+          ),
+        );
+        templatesUpdated++;
+      }
+    }
+
+    await db.ensureDefaultPooper();
+
+    return SyncMergeStats(
+      poopersAdded: poopersAdded,
+      poopersUpdated: poopersUpdated,
+      poopersDeleted: poopersDeleted,
+      recordsAdded: recordsAdded,
+      recordsUpdated: recordsUpdated,
+      recordsDeleted: recordsDeleted,
+      notesAdded: notesAdded,
+      notesUpdated: notesUpdated,
+      notesDeleted: notesDeleted,
+      templatesAdded: templatesAdded,
+      templatesUpdated: templatesUpdated,
+      templatesDeleted: templatesDeleted,
+    );
+  }
+
+  SyncSnapshot _payloadToSnapshot(CloudflarePullPayload payload) {
+    DateTime fromMs(int ms) =>
+        DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true).toLocal();
+    DateTime? optFromMs(dynamic v) => v is num ? fromMs(v.toInt()) : null;
+    String? nonEmptyStr(dynamic v) =>
+        v is String && v.trim().isNotEmpty ? v : null;
+    int? reqInt(dynamic v) => v is num && v.isFinite ? v.toInt() : null;
+
+    final poopers = <BackupPooper>[];
+    for (final m in payload.poopers) {
+      final id = nonEmptyStr(m['id']);
+      final name = nonEmptyStr(m['name']);
+      final createdMs = reqInt(m['createdAtMs']);
+      final updatedMs = reqInt(m['updatedAtMs']);
+      if (id == null || name == null || createdMs == null || updatedMs == null) {
+        continue;
+      }
+      final archivedAt = optFromMs(m['archivedAtMs']);
+      final rawArchMs = reqInt(m['archiveUpdatedAtMs']);
+      poopers.add(
+        BackupPooper(
+          id: id,
+          name: name,
+          iconKey: m['iconKey'] is String ? m['iconKey'] as String : null,
+          avatarBlobBase64: m['avatarBlobBase64'] is String
+              ? m['avatarBlobBase64'] as String
+              : null,
+          remark: m['remark'] is String ? m['remark'] as String : null,
+          isDefault: m['isDefault'] == true,
+          archivedAt: archivedAt,
+          sortOrder: (m['sortOrder'] as num?)?.toInt() ?? 0,
+          createdAt: fromMs(createdMs),
+          updatedAtMs: updatedMs,
+          archiveUpdatedAtMs: rawArchMs ?? (archivedAt != null ? updatedMs : 0),
+        ),
+      );
+    }
+
+    final records = <BackupRecord>[];
+    for (final m in payload.records) {
+      final id = nonEmptyStr(m['id']);
+      final pooperId = nonEmptyStr(m['pooperId']);
+      final startedMs = reqInt(m['startedAtMs']);
+      final createdMs = reqInt(m['createdAtMs']);
+      final updatedMs = reqInt(m['updatedAtMs']);
+      if (id == null ||
+          pooperId == null ||
+          startedMs == null ||
+          createdMs == null ||
+          updatedMs == null) {
+        continue;
+      }
+      records.add(
+        BackupRecord(
+          id: id,
+          pooperId: pooperId,
+          startedAt: fromMs(startedMs),
+          endedAt: optFromMs(m['endedAtMs']),
+          endUnknown: m['endUnknown'] == true,
+          createdAt: fromMs(createdMs),
+          updatedAtMs: updatedMs,
+        ),
+      );
+    }
+
+    final notes = <BackupNote>[];
+    for (final m in payload.notes) {
+      final id = nonEmptyStr(m['id']);
+      final recordId = nonEmptyStr(m['recordId']);
+      final content = m['content'] is String ? m['content'] as String : null;
+      final notedMs = reqInt(m['notedAtMs']);
+      final createdMs = reqInt(m['createdAtMs']);
+      final updatedMs = reqInt(m['updatedAtMs']);
+      if (id == null ||
+          recordId == null ||
+          content == null ||
+          notedMs == null ||
+          createdMs == null ||
+          updatedMs == null) {
+        continue;
+      }
+      notes.add(
+        BackupNote(
+          id: id,
+          recordId: recordId,
+          content: content,
+          notedAt: fromMs(notedMs),
+          createdAt: fromMs(createdMs),
+          updatedAtMs: updatedMs,
+        ),
+      );
+    }
+
+    final templates = <BackupNoteTemplate>[];
+    for (final m in payload.templates) {
+      final id = nonEmptyStr(m['id']);
+      final content = nonEmptyStr(m['content']);
+      final createdMs = reqInt(m['createdAtMs']);
+      final updatedMs = reqInt(m['updatedAtMs']);
+      if (id == null ||
+          content == null ||
+          createdMs == null ||
+          updatedMs == null) {
+        continue;
+      }
+      templates.add(
+        BackupNoteTemplate(
+          id: id,
+          content: content,
+          useCount: (m['useCount'] as num?)?.toInt() ?? 0,
+          sortOrder: (m['sortOrder'] as num?)?.toInt() ?? 0,
+          createdAt: fromMs(createdMs),
+          updatedAtMs: updatedMs,
+        ),
+      );
+    }
+
+    final tombstones = <BackupTombstone>[];
+    for (final m in payload.tombstones) {
+      final entityType = nonEmptyStr(m['entityType']);
+      final entityId = nonEmptyStr(m['entityId']);
+      final deletedMs = reqInt(m['deletedAtMs']);
+      if (entityType == null || entityId == null || deletedMs == null) {
+        continue;
+      }
+      tombstones.add(
+        BackupTombstone(
+          entityType: entityType,
+          entityId: entityId,
+          deletedAtMs: deletedMs,
+        ),
+      );
+    }
+
+    return SyncSnapshot(
+      poopers: poopers,
+      records: records,
+      notes: notes,
+      templates: templates,
+      tombstones: tombstones,
+    );
+  }
+
+  Future<({Map<String, dynamic> body, int totalCount})> _buildPushPayload({
+    required AppDatabase db,
+    SyncSnapshot? fullSnapshot,
+    required List<SyncOutboxItem> outboxRows,
+    required List<SyncTombstone> tombstones,
+    required bool isInitialFullSync,
+    SyncSnapshot? remoteSnapshotIfInitial,
+  }) async {
+    final poopersJson = <Map<String, dynamic>>[];
+    final recordsJson = <Map<String, dynamic>>[];
+    final notesJson = <Map<String, dynamic>>[];
+    final templatesJson = <Map<String, dynamic>>[];
+    final tombstonesJson = <Map<String, dynamic>>[
+      for (final t in tombstones)
+        {
+          'entityType': t.entityType,
+          'entityId': t.entityId,
+          'deletedAtMs': t.deletedAtMs,
+        },
+    ];
+
+    Map<String, dynamic> pooperToCfMap(BackupPooper p) => {
+          'id': p.id,
+          'name': p.name,
+          'iconKey': p.iconKey,
+          'avatarBlobBase64': p.avatarBlobBase64,
+          'remark': p.remark,
+          'isDefault': p.isDefault,
+          'archivedAtMs': p.archivedAt?.toUtc().millisecondsSinceEpoch,
+          'sortOrder': p.sortOrder,
+          'createdAtMs': p.createdAt.toUtc().millisecondsSinceEpoch,
+          'updatedAtMs': p.updatedAtMs,
+          'archiveUpdatedAtMs': p.archiveUpdatedAtMs,
+        };
+
+    Map<String, dynamic> recordToCfMap(BackupRecord r) => {
+          'id': r.id,
+          'pooperId': r.pooperId,
+          'startedAtMs': r.startedAt.toUtc().millisecondsSinceEpoch,
+          'endedAtMs': r.endedAt?.toUtc().millisecondsSinceEpoch,
+          'endUnknown': r.endUnknown,
+          'createdAtMs': r.createdAt.toUtc().millisecondsSinceEpoch,
+          'updatedAtMs': r.updatedAtMs,
+        };
+
+    Map<String, dynamic> noteToCfMap(BackupNote n) => {
+          'id': n.id,
+          'recordId': n.recordId,
+          'content': n.content,
+          'notedAtMs': n.notedAt.toUtc().millisecondsSinceEpoch,
+          'createdAtMs': n.createdAt.toUtc().millisecondsSinceEpoch,
+          'updatedAtMs': n.updatedAtMs,
+        };
+
+    Map<String, dynamic> templateToCfMap(BackupNoteTemplate t) => {
+          'id': t.id,
+          'content': t.content,
+          'useCount': t.useCount,
+          'sortOrder': t.sortOrder,
+          'createdAtMs': t.createdAt.toUtc().millisecondsSinceEpoch,
+          'updatedAtMs': t.updatedAtMs,
+        };
+
+    if (isInitialFullSync && fullSnapshot != null) {
+      // 首次接入仅推送云端尚未齐平的条目，节省带宽与不必要的 seq 跳动
+      final remote = remoteSnapshotIfInitial ?? SyncSnapshot.empty;
+      final remotePoopers = {for (final p in remote.poopers) p.id: p};
+      final remoteRecords = {for (final r in remote.records) r.id: r};
+      final remoteNotes = {for (final n in remote.notes) n.id: n};
+      final remoteTemplates = {for (final t in remote.templates) t.id: t};
+
+      for (final p in fullSnapshot.poopers) {
+        final rp = remotePoopers[p.id];
+        if (rp == null ||
+            p.updatedAtMs > rp.updatedAtMs ||
+            p.archiveUpdatedAtMs > rp.archiveUpdatedAtMs) {
+          poopersJson.add(pooperToCfMap(p));
+        }
+      }
+      for (final r in fullSnapshot.records) {
+        final rr = remoteRecords[r.id];
+        if (rr == null || r.updatedAtMs > rr.updatedAtMs) {
+          recordsJson.add(recordToCfMap(r));
+        }
+      }
+      for (final n in fullSnapshot.notes) {
+        final rn = remoteNotes[n.id];
+        if (rn == null || n.updatedAtMs > rn.updatedAtMs) {
+          notesJson.add(noteToCfMap(n));
+        }
+      }
+      for (final t in fullSnapshot.templates) {
+        final rt = remoteTemplates[t.id];
+        if (rt == null || t.updatedAtMs > rt.updatedAtMs) {
+          templatesJson.add(templateToCfMap(t));
+        }
+      }
+    } else if (outboxRows.isNotEmpty) {
+      final pooperIds = outboxRows
+          .where((e) => e.entityType == SyncEntityTypes.pooper)
+          .map((e) => e.entityId)
+          .toList();
+      final recordIds = outboxRows
+          .where((e) => e.entityType == SyncEntityTypes.record)
+          .map((e) => e.entityId)
+          .toList();
+      final noteIds = outboxRows
+          .where((e) => e.entityType == SyncEntityTypes.note)
+          .map((e) => e.entityId)
+          .toList();
+      final tplIds = outboxRows
+          .where((e) => e.entityType == SyncEntityTypes.template)
+          .map((e) => e.entityId)
+          .toList();
+
+      if (pooperIds.isNotEmpty) {
+        await _forEachChunk(pooperIds, (chunk) async {
+          final rows = await (db.select(db.poopers)
+                ..where((t) => t.id.isIn(chunk)))
+              .get();
+          for (final p in rows) {
+            poopersJson.add(
+              pooperToCfMap(
+                BackupPooper(
+                  id: p.id,
+                  name: p.name,
+                  iconKey: p.iconKey,
+                  avatarBlobBase64:
+                      p.avatarBlob != null ? base64Encode(p.avatarBlob!) : null,
+                  remark: p.remark,
+                  isDefault: p.isDefault,
+                  archivedAt: p.archivedAt,
+                  sortOrder: p.sortOrder,
+                  createdAt: p.createdAt,
+                  updatedAtMs: p.updatedAtMs,
+                  archiveUpdatedAtMs: p.archiveUpdatedAtMs,
+                ),
+              ),
+            );
+          }
+        });
+      }
+
+      if (recordIds.isNotEmpty) {
+        await _forEachChunk(recordIds, (chunk) async {
+          final rows = await (db.select(db.poopRecords)
+                ..where((t) => t.id.isIn(chunk)))
+              .get();
+          for (final r in rows) {
+            recordsJson.add(
+              recordToCfMap(
+                BackupRecord(
+                  id: r.id,
+                  pooperId: r.pooperId,
+                  startedAt: r.startedAt,
+                  endedAt: r.endedAt,
+                  endUnknown: r.endUnknown,
+                  createdAt: r.createdAt,
+                  updatedAtMs: r.updatedAtMs,
+                ),
+              ),
+            );
+          }
+        });
+      }
+
+      if (noteIds.isNotEmpty) {
+        await _forEachChunk(noteIds, (chunk) async {
+          final rows = await (db.select(db.poopNotes)
+                ..where((t) => t.id.isIn(chunk)))
+              .get();
+          for (final n in rows) {
+            notesJson.add(
+              noteToCfMap(
+                BackupNote(
+                  id: n.id,
+                  recordId: n.recordId,
+                  content: n.content,
+                  notedAt: n.notedAt,
+                  createdAt: n.createdAt,
+                  updatedAtMs: n.updatedAtMs,
+                ),
+              ),
+            );
+          }
+        });
+      }
+
+      if (tplIds.isNotEmpty) {
+        await _forEachChunk(tplIds, (chunk) async {
+          final rows = await (db.select(db.noteTemplates)
+                ..where((t) => t.id.isIn(chunk)))
+              .get();
+          for (final t in rows) {
+            templatesJson.add(
+              templateToCfMap(
+                BackupNoteTemplate(
+                  id: t.id,
+                  content: t.content,
+                  useCount: t.useCount,
+                  sortOrder: t.sortOrder,
+                  createdAt: t.createdAt,
+                  updatedAtMs: t.updatedAtMs,
+                ),
+              ),
+            );
+          }
+        });
+      }
+    }
+
+    final totalCount = poopersJson.length +
+        recordsJson.length +
+        notesJson.length +
+        templatesJson.length +
+        tombstonesJson.length;
+
+    return (
+      body: {
+        'poopers': poopersJson,
+        'records': recordsJson,
+        'notes': notesJson,
+        'templates': templatesJson,
+        'tombstones': tombstonesJson,
+      },
+      totalCount: totalCount,
+    );
   }
 
   // ==========================================================================
   //  设备标识
   // ==========================================================================
 
-  /// 本机设备 id，首次同步时生成一次并长期保留。
-  ///
-  /// 它不参与合并判断（合并完全靠内容），只写进云端文件供排查 ——
-  /// 将来要是同步出了问题，看一眼云端文件就知道最后是谁写的。
+  Future<void> _pruneOutboxSnapshot(
+    AppDatabase db,
+    List<SyncOutboxItem> outboxRows,
+  ) async {
+    await db.transaction(() async {
+      for (final item in outboxRows) {
+        await (db.delete(db.syncOutbox)
+              ..where(
+                (t) =>
+                    t.entityType.equals(item.entityType) &
+                    t.entityId.equals(item.entityId) &
+                    t.updatedAtMs.isSmallerOrEqualValue(item.updatedAtMs),
+              ))
+            .go();
+      }
+    });
+  }
+
+  /// 按 SQLite 安全批次上限（500 < 999）分批执行 `isIn` 查询或删除，避免触发变量上限异常。
+  Future<void> _forEachChunk<T>(
+    List<T> items,
+    Future<void> Function(List<T> chunk) action, {
+    int chunkSize = 500,
+  }) async {
+    for (var i = 0; i < items.length; i += chunkSize) {
+      final end = (i + chunkSize < items.length) ? i + chunkSize : items.length;
+      await action(items.sublist(i, end));
+    }
+  }
+
   Future<String> _ensureDeviceId(SharedPreferences prefs) async {
     final existing = prefs.getString(_kDeviceIdKey);
     if (existing != null && existing.isNotEmpty) return existing;
@@ -432,5 +1591,3 @@ class SyncService {
     return '${Platform.operatingSystem}·$short';
   }
 }
-
-T? _firstOrNull<T>(Iterable<T> items) => items.isEmpty ? null : items.first;

@@ -68,11 +68,12 @@ Future<void> _performAction(Map<dynamic, dynamic> args) async {
         final pooperId = (args['pooperId'] as String?)?.trim();
         await db.startPoop(
           pooperId: (pooperId == null || pooperId.isEmpty) ? null : pooperId,
+          syncWidget: false,
         );
       case 'finish':
         final recordId = (args['recordId'] as String?)?.trim();
         if (recordId == null || recordId.isEmpty) return;
-        await db.endPoop(recordId);
+        await db.endPoop(recordId, syncWidget: false);
       default:
         return;
     }

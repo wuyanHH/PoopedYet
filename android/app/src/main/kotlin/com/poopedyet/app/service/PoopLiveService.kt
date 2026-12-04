@@ -15,17 +15,32 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
-import android.os.SystemClock
+import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.poopedyet.app.MainActivity
 import com.poopedyet.app.R
+import com.poopedyet.app.widget.WidgetActionReceiver
+import com.poopedyet.app.widget.WidgetAvatarHelper
+import com.poopedyet.app.widget.WidgetDataProvider
+import com.poopedyet.app.widget.findMember
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * 屙了么 · 如厕实时灵动胶囊 & 前台计时通知服务
  *
- * 兼容各厂商挖孔屏灵动胶囊（小米 HyperOS 焦点通知 / OPPO 流体云 / vivo 原生通知胶囊 / 华为实况窗）
- * 并为锁屏提供一键完事的快捷操作面板。
+ * 特点：
+ * 1. 采用折叠态 + 展开态双自定义视图（DecoratedCustomViewStyle），
+ *    在默认收缩态右侧直接外露「完成打卡 / 放空达成」绿色胶囊按钮，无需先展开即可一键结束；
+ * 2. 展示当前成员真实头像、呼吸绿点、实时跳秒 Chronometer 与开始时间，
+ *    整体视觉与主 App 及桌面小组件卡片体系保持同源；
+ * 3. 点击通知内的完成按钮直接走后台广播（WidgetActionReceiver），不强行拽起主 App，
+ *    锁屏界面亦可一触即成；
+ * 4. 完整保留标准语义字段、CATEGORY_STOPWATCH 与厂商 extras，
+ *    持续兼容小米 HyperOS / vivo OriginOS / OPPO ColorOS / 华为实况窗胶囊识别。
  */
 class PoopLiveService : Service {
 
@@ -40,6 +55,7 @@ class PoopLiveService : Service {
         const val ACTION_STOP_LIVE = "com.poopedyet.app.STOP_LIVE"
 
         const val EXTRA_RECORD_ID = "extra_record_id"
+        const val EXTRA_POOPER_ID = "extra_pooper_id"
         const val EXTRA_POOPER_NAME = "extra_pooper_name"
         const val EXTRA_STARTED_AT = "extra_started_at"
         const val EXTRA_IS_INCOGNITO = "extra_is_incognito"
@@ -49,27 +65,33 @@ class PoopLiveService : Service {
             recordId: String,
             pooperName: String,
             startedAtMillis: Long,
-            isIncognito: Boolean
+            isIncognito: Boolean,
+            pooperId: String = ""
         ) {
             val intent = Intent(context, PoopLiveService::class.java).apply {
                 action = ACTION_START_LIVE
                 putExtra(EXTRA_RECORD_ID, recordId)
+                putExtra(EXTRA_POOPER_ID, pooperId)
                 putExtra(EXTRA_POOPER_NAME, pooperName)
                 putExtra(EXTRA_STARTED_AT, startedAtMillis)
                 putExtra(EXTRA_IS_INCOGNITO, isIncognito)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("PoopLiveService", "无法启动前台通知服务: ${e.message}")
             }
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, PoopLiveService::class.java).apply {
-                action = ACTION_STOP_LIVE
+            // 使用 stopService 直接停止：服务未运行时为空操作，且在 Android 8+ 后台环境下不会抛出 startService 限制异常
+            runCatching {
+                context.stopService(Intent(context, PoopLiveService::class.java))
             }
-            context.startService(intent)
         }
 
         fun createNotificationChannel(context: Context) {
@@ -98,13 +120,12 @@ class PoopLiveService : Service {
         }
 
         /**
-         * 动态生成全新品牌「落叶黄表盘卷纸时钟」圆形大图标。
-         *
-         * 彻底告别老旧的闹钟便便图标，与 App 主页 Header、开屙 FAB 及桌面小组件规范 100% 同源。
+         * 兜底生成品牌「落叶黄表盘卷纸时钟」圆形图标，
+         * 当快照尚未包含成员头像数据时作为视觉保底。
          */
         private fun getLiveLargeIcon(context: Context): Bitmap {
             val density = context.resources.displayMetrics.density
-            val size = (64 * density).toInt().coerceAtLeast(128)
+            val size = (48 * density).toInt().coerceAtLeast(96)
             val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
 
@@ -150,12 +171,19 @@ class PoopLiveService : Service {
 
         if (intent.action == ACTION_START_LIVE) {
             val recordId = intent.getStringExtra(EXTRA_RECORD_ID) ?: ""
+            val pooperId = intent.getStringExtra(EXTRA_POOPER_ID) ?: ""
             val pooperName = intent.getStringExtra(EXTRA_POOPER_NAME) ?: "我"
             val startedAt = intent.getLongExtra(EXTRA_STARTED_AT, System.currentTimeMillis())
             val isIncognito = intent.getBooleanExtra(EXTRA_IS_INCOGNITO, false)
 
-            val notification = buildLiveNotification(recordId, pooperName, startedAt, isIncognito)
-            
+            val notification = buildLiveNotification(
+                recordId = recordId,
+                pooperId = pooperId,
+                pooperName = pooperName,
+                startedAtMillis = startedAt,
+                isIncognito = isIncognito,
+            )
+
             try {
                 // 兼容 Android 14+ 必须显式声明前台服务类型的要求，防止抛出 MissingForegroundServiceTypeException 崩溃
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -168,15 +196,14 @@ class PoopLiveService : Service {
                     startForeground(NOTIFICATION_ID, notification)
                 }
             } catch (e: Exception) {
-                try {
-                    startForeground(NOTIFICATION_ID, notification)
-                } catch (ex: Exception) {
-                    // 兜底防止后台启动前台服务受限异常
-                }
+                // 若系统限制未能进入前台，记录异常并立即 stopSelf 防止触发 ForegroundServiceDidNotStartInTimeException 崩溃
+                android.util.Log.e("PoopLiveService", "启动前台实时服务失败", e)
+                stopSelf()
+                return START_NOT_STICKY
             }
         }
 
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -188,38 +215,81 @@ class PoopLiveService : Service {
 
     private fun buildLiveNotification(
         recordId: String,
+        pooperId: String,
         pooperName: String,
         startedAtMillis: Long,
         isIncognito: Boolean
     ): Notification {
-        // 挂钟开始时间（毫秒级 Epoch 时间戳），Notification.when 与 Chronometer 基准均基于真实挂钟时间
+        // 挂钟开始时间（毫秒级 Epoch 时间戳），Notification.when 基于真实挂钟时间
         val validStartedAt = if (startedAtMillis > 0L) startedAtMillis else System.currentTimeMillis()
+        val startClockText = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(validStartedAt))
 
-        // 点击通知主体：打开主页
+        // 从最新快照查找当前成员信息，用于渲染真实圆角头像与今日次数
+        val snapshot = WidgetDataProvider.getSnapshot(this)
+        val memberJson = resolveMemberJson(snapshot, pooperId)
+        val avatarBitmap = if (memberJson != null) {
+            WidgetAvatarHelper.createAvatarBitmap(this, memberJson, 48)
+        } else {
+            getLiveLargeIcon(this)
+        }
+        val todayCount = memberJson?.optInt("todayCount", 0) ?: 0
+
+        // 点击通知卡片主体：打开主 App（清栈复用唯一 MainActivity 实例）
         val openIntent = Intent(this, MainActivity::class.java).apply {
             action = Intent.ACTION_VIEW
             data = Uri.parse("poopedyet://main")
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
         val openPendingIntent = PendingIntent.getActivity(
-            this, 5001, openIntent,
+            this, -5001, openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        // 点击操作按钮：一键完成并记录
-        val finishIntent = Intent(this, MainActivity::class.java).apply {
-            action = Intent.ACTION_VIEW
-            data = Uri.parse("poopedyet://action/finish?recordId=$recordId")
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        // 点击通知右侧「完成打卡 / 放空达成」按钮：
+        // 优先走后台广播（WidgetActionReceiver）直接写库并关闭通知，不打断用户当前界面或锁屏；
+        // 仅当 recordId 意外缺失时兜底拉起 MainActivity 统一结束挂起记录。
+        val finishPendingIntent = if (recordId.isNotEmpty()) {
+            val finishBroadcastIntent = Intent(this, WidgetActionReceiver::class.java).apply {
+                action = WidgetActionReceiver.ACTION_FINISH
+                putExtra(WidgetActionReceiver.EXTRA_RECORD_ID, recordId)
+            }
+            PendingIntent.getBroadcast(
+                this, -5002, finishBroadcastIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        } else {
+            val fallbackIntent = Intent(this, MainActivity::class.java).apply {
+                action = Intent.ACTION_VIEW
+                data = Uri.parse("poopedyet://action/finish")
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+            PendingIntent.getActivity(
+                this, -5002, fallbackIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
         }
-        val finishPendingIntent = PendingIntent.getActivity(
-            this, 5002, finishIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
 
-        val title = if (isIncognito) "$pooperName 正在放空身心" else "$pooperName 正在如厕"
-        val contentText = if (isIncognito) "放空减负中 · 完事可点击下方达成" else "计时进行中 · 完事可直接点击打卡"
+        val stateLabel = if (isIncognito) "正在放空" else "正在如厕"
         val finishBtnText = if (isIncognito) "放空达成" else "完成打卡"
+        val title = "$pooperName · $stateLabel"
+        val defaultTitle = "$pooperName · $stateLabel · $startClockText"
+        val startTimeLabel = "$startClockText 开始"
+        val metaText = if (todayCount > 0) {
+            "$startTimeLabel · 今日第 $todayCount 次"
+        } else {
+            "$startTimeLabel · 实时计时"
+        }
+        val defaultSubText = if (todayCount > 0) "今日第 $todayCount 次" else "实时计时"
+        val defaultBodyText = if (todayCount > 0) {
+            "今日第 $todayCount 次 · 完事可直接点击$finishBtnText"
+        } else {
+            "计时进行中 · 完事可直接点击$finishBtnText"
+        }
+        val notifStyle = WidgetDataProvider.getLiveNotificationStyle(this)
 
         val extras = Bundle().apply {
             // vivo OriginOS 4 / 5 / 6 原子岛与悬浮横幅识别
@@ -248,11 +318,43 @@ class PoopLiveService : Service {
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_live_notification)
-            .setLargeIcon(getLiveLargeIcon(this))
-            .setContentTitle(title)
-            .setContentText(contentText)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
             .setContentIntent(openPendingIntent)
+
+        if (notifStyle == WidgetDataProvider.STYLE_CUSTOM) {
+            // 自定义视图模式：
+            // 1. 通过 setSubText(stateLabel) 将「正在如厕/正在放空」放到系统通知标题栏，与系统计时并排展示；
+            // 2. 内部自定义视图去掉重复的计时器和状态标签，仅保留成员头像、姓名、开始时间/次数与绿色「完成打卡」按钮。
+            val customView = RemoteViews(packageName, R.layout.notification_live_collapsed).apply {
+                setImageViewBitmap(R.id.iv_notif_avatar, avatarBitmap)
+                setTextViewText(R.id.tv_notif_name, pooperName)
+                setTextViewText(R.id.tv_notif_subtitle, metaText)
+                setTextViewText(R.id.tv_notif_btn_text, finishBtnText)
+                setOnClickPendingIntent(R.id.btn_notif_finish, finishPendingIntent)
+            }
+            builder
+                .setContentTitle(pooperName)
+                .setContentText(metaText)
+                .setSubText(stateLabel)
+                .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+                .setCustomContentView(customView)
+        } else {
+            // 默认标准计时卡片样式：
+            // 1. 主标题直接展示「成员名 · 正在如厕/放空 · HH:mm」，折叠态第一眼即可看到开始时间；
+            // 2. 顶栏通过 setSubText 展示今日次数/状态，与系统 Chronometer 实时跳秒并排；
+            // 3. 正文保持精简，大图标展示成员圆角头像，底部提供「完成打卡」操作按钮。
+            builder
+                .setLargeIcon(avatarBitmap)
+                .setSubText(defaultSubText)
+                .setContentTitle(defaultTitle)
+                .setContentText(defaultBodyText)
+                .addAction(
+                    R.drawable.ic_notif_check,
+                    finishBtnText,
+                    finishPendingIntent
+                )
+        }
+
+        builder
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setAutoCancel(false)
@@ -262,7 +364,7 @@ class PoopLiveService : Service {
             // 必须设置 PRIORITY_MAX 才能触发 vivo OriginOS 的横幅通知/状态栏胶囊与锁屏浮窗
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setTicker(title)
-            // 启用系统级秒表计时器（精准跳秒、极其省电）
+            // 保留系统级秒表计时语义（供各厂商状态栏灵动胶囊读取并跳秒）
             .setUsesChronometer(true)
             .setChronometerCountDown(false)
             .setWhen(validStartedAt)
@@ -273,12 +375,25 @@ class PoopLiveService : Service {
             .setBadgeIconType(NotificationCompat.BADGE_ICON_NONE)
             .setNumber(0)
             .setExtras(extras)
-            // 添加一键完成 Action 按钮：统一使用鼠尾草绿对勾卷纸完成图标 (ic_widget_action_finish)
-            .addAction(R.drawable.ic_widget_action_finish, finishBtnText, finishPendingIntent)
 
         val notification = builder.build()
         // 显式标记 ONGOING 状态
         notification.flags = notification.flags or Notification.FLAG_ONGOING_EVENT
         return notification
+    }
+
+    /** 从小组件缓存快照中解析当前正在如厕的成员 JSON（查不到则回退 defaultPooper）。 */
+    private fun resolveMemberJson(snapshot: JSONObject?, pooperId: String): JSONObject? {
+        if (snapshot == null) return null
+        val familyMembers = snapshot.optJSONArray("familyMembers")
+        if (pooperId.isNotEmpty()) {
+            findMember(familyMembers, pooperId)?.let { return it }
+        }
+        val defaultPooper = snapshot.optJSONObject("defaultPooper")
+        val defaultId = defaultPooper?.optString("id", "").orEmpty()
+        if (defaultId.isNotEmpty()) {
+            findMember(familyMembers, defaultId)?.let { return it }
+        }
+        return defaultPooper
     }
 }

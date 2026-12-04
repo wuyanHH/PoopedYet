@@ -124,24 +124,28 @@ class _TimeCardState extends State<TimeCard> {
                 height: 32,
                 child: Align(
                   alignment: Alignment.centerLeft,
-                  child: isDone
-                      ? Text(
-                          widget.value,
-                          style: displayStyle(
-                            size: 23,
-                            letterSpacing: 0.5,
-                            color: t.ink,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: isDone
+                        ? Text(
+                            widget.value,
+                            style: displayStyle(
+                              size: 23,
+                              letterSpacing: 0.5,
+                              color: t.ink,
+                            ),
+                          )
+                        : Text(
+                            widget.value,
+                            style: TextStyle(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w700,
+                              color: t.ink3,
+                              letterSpacing: 0.2,
+                            ),
                           ),
-                        )
-                      : Text(
-                          widget.value,
-                          style: TextStyle(
-                            fontSize: 15.5,
-                            fontWeight: FontWeight.w700,
-                            color: t.ink3,
-                            letterSpacing: 0.2,
-                          ),
-                        ),
+                  ),
                 ),
               ),
             ],

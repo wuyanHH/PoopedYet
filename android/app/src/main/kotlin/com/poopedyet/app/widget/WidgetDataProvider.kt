@@ -4,8 +4,10 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.SharedPreferences
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.Executors
 
 /**
  * 桌面小组件跨进程数据与持久化管理（带内存级高速快照缓存）。
@@ -17,9 +19,16 @@ import org.json.JSONObject
 object WidgetDataProvider {
     private const val PREFS_NAME = "pooped_yet_widget_pref"
     private const val KEY_SNAPSHOT = "key_snapshot"
+    private const val KEY_LIVE_NOTIFICATION_STYLE = "key_live_notification_style"
+
+    const val STYLE_MESSAGING = "messaging"
+    const val STYLE_CUSTOM = "custom"
 
     /** 单个小组件实例的成员绑定键前缀，后接 appWidgetId。 */
     private const val KEY_PREFIX_WIDGET_POOPER = "widget_pooper_"
+
+    private val snapshotLock = Any()
+    private val widgetUpdateExecutor = Executors.newSingleThreadExecutor()
 
     @Volatile
     private var cachedSnapshot: JSONObject? = null
@@ -27,37 +36,65 @@ object WidgetDataProvider {
     @Volatile
     private var cachedRawJson: String? = null
 
+    // ───────────────────────────── 通知样式配置 ─────────────────────────────
+
+    fun setLiveNotificationStyle(context: Context, style: String) {
+        val normalized = if (style == STYLE_CUSTOM) STYLE_CUSTOM else STYLE_MESSAGING
+        val sp: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        sp.edit().putString(KEY_LIVE_NOTIFICATION_STYLE, normalized).apply()
+    }
+
+    fun getLiveNotificationStyle(context: Context): String {
+        val sp: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return sp.getString(KEY_LIVE_NOTIFICATION_STYLE, STYLE_MESSAGING) ?: STYLE_MESSAGING
+    }
+
     // ───────────────────────────── 快照 ─────────────────────────────
 
     fun saveSnapshot(context: Context, jsonStr: String) {
-        // 先快速更新内存缓存，消除多组件并发读取时的 I/O 与反序列化开销
-        try {
-            cachedSnapshot = JSONObject(jsonStr)
+        val parsed = try {
+            JSONObject(jsonStr)
+        } catch (e: Exception) {
+            Log.e("WidgetDataProvider", "快照 JSON 解析失败，中止落盘", e)
+            return
+        }
+
+        synchronized(snapshotLock) {
+            cachedSnapshot = parsed
             cachedRawJson = jsonStr
-        } catch (_: Exception) {
         }
 
         val sp: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         sp.edit().putString(KEY_SNAPSHOT, jsonStr).apply()
 
-        // 触发所有已安装小组件的主动刷新
-        triggerUpdateAll(context)
+        // 异步触发所有已安装小组件的主动刷新，避免主线程同步解码头像 Bitmap 引起掉帧
+        val appContext = context.applicationContext
+        widgetUpdateExecutor.execute {
+            runCatching { triggerUpdateAll(appContext) }
+                .onFailure { Log.e("WidgetDataProvider", "异步刷新小组件失败", it) }
+        }
     }
 
     fun getSnapshot(context: Context): JSONObject? {
-        val memoryCache = cachedSnapshot
-        if (memoryCache != null) {
-            return memoryCache
+        synchronized(snapshotLock) {
+            val memoryCache = cachedSnapshot
+            if (memoryCache != null) {
+                return memoryCache
+            }
         }
 
         val sp: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val raw = sp.getString(KEY_SNAPSHOT, null) ?: return null
         return try {
             val parsed = JSONObject(raw)
-            cachedSnapshot = parsed
-            cachedRawJson = raw
+            synchronized(snapshotLock) {
+                cachedSnapshot = parsed
+                cachedRawJson = raw
+            }
             parsed
         } catch (e: Exception) {
+            Log.w("WidgetDataProvider", "读取持久化快照损坏，已清理", e)
+            sp.edit().remove(KEY_SNAPSHOT).apply()
             null
         }
     }
@@ -81,6 +118,22 @@ object WidgetDataProvider {
         val largeIds = appWidgetManager.getAppWidgetIds(largeComponent)
         if (largeIds.isNotEmpty()) {
             LargeWidgetProvider.updateWidgets(context, appWidgetManager, largeIds)
+        }
+    }
+
+    /** 仅精准刷新指定小组件实例，避免桌面其他小组件无谓重绘引起闪烁。 */
+    fun triggerUpdateWidget(context: Context, appWidgetId: Int) {
+        val appWidgetManager = AppWidgetManager.getInstance(context)
+        val info = appWidgetManager.getAppWidgetInfo(appWidgetId)
+        val className = info?.provider?.className
+        when (className) {
+            SmallWidgetProvider::class.java.name ->
+                SmallWidgetProvider.updateWidgets(context, appWidgetManager, intArrayOf(appWidgetId))
+            MediumWidgetProvider::class.java.name ->
+                MediumWidgetProvider.updateWidgets(context, appWidgetManager, intArrayOf(appWidgetId))
+            LargeWidgetProvider::class.java.name ->
+                LargeWidgetProvider.updateWidgets(context, appWidgetManager, intArrayOf(appWidgetId))
+            else -> triggerUpdateAll(context)
         }
     }
 

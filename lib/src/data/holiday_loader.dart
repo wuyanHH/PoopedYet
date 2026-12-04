@@ -55,6 +55,20 @@ List<HolidaysCompanion> parseHolidayJson(String raw) {
 ///
 /// 幂等，可以每次启动都调 —— 总共 300 多行，upsert 一次是毫秒级。
 Future<int> loadHolidaysFromAssets(AppDatabase db) async {
+  // 若库内已包含最新打包年份数据且条目充足，跳过冷启动期全量 JSON 解析与写库
+  final latestYearPrefix = '${kBundledHolidayYears.last}-';
+  final hasLatest = await (db.selectOnly(db.holidays)
+        ..addColumns([db.holidays.date])
+        ..where(db.holidays.date.like('$latestYearPrefix%'))
+        ..limit(1))
+      .getSingleOrNull() != null;
+  if (hasLatest) {
+    final cntRow = await db
+        .customSelect('SELECT COUNT(*) AS cnt FROM holidays')
+        .getSingle();
+    if (cntRow.read<int>('cnt') >= 200) return 0;
+  }
+
   final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
   final paths = manifest
       .listAssets()
@@ -173,13 +187,20 @@ Future<String?> _httpGet(String url) async {
   HttpClient? client;
   try {
     client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
-    final request = await client.getUrl(Uri.parse(url));
+    final request =
+        await client.getUrl(Uri.parse(url)).timeout(const Duration(seconds: 8));
     final response = await request.close().timeout(const Duration(seconds: 8));
-    if (response.statusCode != 200) return null;
-    return await response.transform(utf8.decoder).join();
+    if (response.statusCode != 200) {
+      await response.drain<void>();
+      return null;
+    }
+    return await response
+        .transform(utf8.decoder)
+        .join()
+        .timeout(const Duration(seconds: 8));
   } catch (_) {
     return null;
   } finally {
-    client?.close();
+    client?.close(force: true);
   }
 }

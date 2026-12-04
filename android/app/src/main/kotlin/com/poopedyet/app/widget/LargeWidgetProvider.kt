@@ -40,6 +40,13 @@ class LargeWidgetProvider : AppWidgetProvider() {
         updateWidgets(context, appWidgetManager, appWidgetIds)
     }
 
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        super.onDeleted(context, appWidgetIds)
+        for (id in appWidgetIds) {
+            WidgetDataProvider.clearWidgetPooperId(context, id)
+        }
+    }
+
     companion object {
 
         /** 大号组件最多直排展示的成员数，超出部分在第 3 行汇总。 */
@@ -59,8 +66,17 @@ class LargeWidgetProvider : AppWidgetProvider() {
             val isIncognito = snapshot?.optBoolean("isIncognito", false) ?: false
             val todaySummary = snapshot?.optJSONObject("todaySummary")
             val familyMembers = snapshot?.optJSONArray("familyMembers")
-            val weekdayName = todaySummary?.optString("weekdayName", "周一") ?: "周一"
-            val dateLabel = "${SimpleDateFormat("M月d日", Locale.CHINA).format(Date())} $weekdayName"
+            val now = Date()
+            val todayDateStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now)
+            val snapDateStr = todaySummary?.optString("dateStr", "") ?: ""
+            val isSameDay = snapDateStr.isEmpty() || snapDateStr == todayDateStr
+            val weekdayName = if (isSameDay) {
+                todaySummary?.optString("weekdayName", "")?.takeIf { it.isNotEmpty() }
+                    ?: SimpleDateFormat("EEE", Locale.CHINA).format(now)
+            } else {
+                SimpleDateFormat("EEE", Locale.CHINA).format(now)
+            }
+            val dateLabel = "${SimpleDateFormat("M月d日", Locale.CHINA).format(now)} $weekdayName"
 
             val liveColor = ContextCompat.getColor(context, R.color.widget_live)
             val mutedColor = ContextCompat.getColor(context, R.color.widget_ink_3)
@@ -90,14 +106,18 @@ class LargeWidgetProvider : AppWidgetProvider() {
                 capsuleMember?.optString("name", "我") ?: "我",
             )
 
-            val switchPendingIntent = SmallWidgetProvider.buildConfigPendingIntent(context, widgetId, 4500)
+            val switchPendingIntent = SmallWidgetProvider.buildConfigPendingIntent(context, widgetId, 1)
             views.setOnClickPendingIntent(R.id.btn_large_switch_pooper, switchPendingIntent)
             views.setOnClickPendingIntent(R.id.iv_large_chevron, switchPendingIntent)
 
             // ③ 卡片整体点击（打开主页）—— 只有这一处是有意进 App 的
             views.setOnClickPendingIntent(
                 R.id.widget_large_root,
-                SmallWidgetProvider.buildOpenAppPendingIntent(context, "poopedyet://main", 4000),
+                SmallWidgetProvider.buildOpenAppPendingIntent(
+                    context,
+                    "poopedyet://main",
+                    SmallWidgetProvider.widgetRequestCode(widgetId, 0),
+                ),
             )
 
             // ④ 家庭成员行（绑定的那位已置顶）
@@ -132,18 +152,26 @@ class LargeWidgetProvider : AppWidgetProvider() {
                     views.setTextViewText(buttonIds[i], "查看全部")
                     views.setOnClickPendingIntent(
                         rowIds[i],
-                        SmallWidgetProvider.buildOpenAppPendingIntent(context, "poopedyet://main", 4100 + i),
+                        SmallWidgetProvider.buildOpenAppPendingIntent(
+                            context,
+                            "poopedyet://main",
+                            SmallWidgetProvider.widgetRequestCode(widgetId, 50 + i),
+                        ),
                     )
                     views.setOnClickPendingIntent(
                         buttonIds[i],
-                        SmallWidgetProvider.buildOpenAppPendingIntent(context, "poopedyet://main", 4200 + i),
+                        SmallWidgetProvider.buildOpenAppPendingIntent(
+                            context,
+                            "poopedyet://main",
+                            SmallWidgetProvider.widgetRequestCode(widgetId, 60 + i),
+                        ),
                     )
                     continue
                 }
 
                 val id = member!!.optString("id", "")
                 val name = member.optString("name", "我")
-                val todayCount = member.optInt("todayCount", 0)
+                val todayCount = if (isSameDay) member.optInt("todayCount", 0) else 0
                 val lastTimeDesc = WidgetDataProvider.optNullableString(member, "lastTimeDesc")
                 val lastTimeStr = WidgetDataProvider.optNullableString(member, "lastTimeStr")
 
@@ -165,7 +193,7 @@ class LargeWidgetProvider : AppWidgetProvider() {
                     views.setTextViewText(buttonIds[i], if (isIncognito) "结束" else "完成")
 
                     val finishIntent = SmallWidgetProvider.buildFinishPendingIntent(
-                        context, memberLive.recordId, widgetId, 4400 + i,
+                        context, memberLive.recordId, widgetId, 10 + i,
                     )
                     views.setOnClickPendingIntent(rowIds[i], finishIntent)
                     views.setOnClickPendingIntent(buttonIds[i], finishIntent)
@@ -182,7 +210,7 @@ class LargeWidgetProvider : AppWidgetProvider() {
 
                     // 行点击与按钮点击都落到「为这位成员开屙」，一次点击即达。
                     val startIntent = SmallWidgetProvider.buildStartPendingIntent(
-                        context, id, widgetId, 4300 + i,
+                        context, id, widgetId, 20 + i,
                     )
                     views.setOnClickPendingIntent(rowIds[i], startIntent)
                     views.setOnClickPendingIntent(buttonIds[i], startIntent)
@@ -265,7 +293,7 @@ class LargeWidgetProvider : AppWidgetProvider() {
                 views.setOnClickPendingIntent(
                     R.id.btn_large_start,
                     SmallWidgetProvider.buildFinishPendingIntent(
-                        context, primaryLive.recordId, widgetId, 4001,
+                        context, primaryLive.recordId, widgetId, 2,
                     ),
                 )
             } else {
@@ -278,18 +306,26 @@ class LargeWidgetProvider : AppWidgetProvider() {
 
                 views.setOnClickPendingIntent(
                     R.id.btn_large_start,
-                    SmallWidgetProvider.buildStartPendingIntent(context, primaryId, widgetId, 4002),
+                    SmallWidgetProvider.buildStartPendingIntent(context, primaryId, widgetId, 3),
                 )
             }
 
             // 补录便签与打开月历都需要见到完整界面，这两处保留进 App。
             views.setOnClickPendingIntent(
                 R.id.btn_large_backfill,
-                SmallWidgetProvider.buildOpenAppPendingIntent(context, "poopedyet://action/create_manual", 4003),
+                SmallWidgetProvider.buildOpenAppPendingIntent(
+                    context,
+                    "poopedyet://action/create_manual",
+                    SmallWidgetProvider.widgetRequestCode(widgetId, 40),
+                ),
             )
             views.setOnClickPendingIntent(
                 R.id.btn_large_calendar,
-                SmallWidgetProvider.buildOpenAppPendingIntent(context, "poopedyet://calendar", 4004),
+                SmallWidgetProvider.buildOpenAppPendingIntent(
+                    context,
+                    "poopedyet://calendar",
+                    SmallWidgetProvider.widgetRequestCode(widgetId, 41),
+                ),
             )
 
             return views

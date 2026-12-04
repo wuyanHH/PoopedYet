@@ -293,15 +293,6 @@ class UpdateDownloadController extends Notifier<UpdateDownloadState> {
     }
   }
 
-  /// 磁盘上是否已经躺着上次下到一半的同一个包（用于把文案区分成「下载」与「继续」）。
-  Future<int> pendingBytesFor(ReleaseAssetInfo asset) async {
-    try {
-      final part = await _partFileFor(asset);
-      if (await part.exists()) return await part.length();
-    } catch (_) {}
-    return 0;
-  }
-
   // ---------------- 内部实现 ----------------
 
   Future<void> _run({
@@ -357,79 +348,101 @@ class UpdateDownloadController extends Notifier<UpdateDownloadState> {
         append = received > 0;
       }
 
+      if (taskId != _taskSeq) return; // 在异步文件准备阶段已被取消或覆盖
+
       final client = HttpClient()
         ..connectionTimeout = const Duration(seconds: 15)
         ..idleTimeout = const Duration(seconds: 30);
       _client = client;
 
-      final request = await client.getUrl(Uri.parse(asset.downloadUrl));
-      request.headers.set('User-Agent', 'PoopedYet-App');
-      // 让服务端别做内容压缩：Range 续传和压缩叠在一起会让字节数对不上。
-      request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
-      if (append) {
-        request.headers.set(HttpHeaders.rangeHeader, 'bytes=$received-');
-      }
-
-      final response = await request.close();
-
-      // 服务端不支持 Range 时会老老实实回 200 + 全量内容，这时必须从头写。
-      if (append && response.statusCode == HttpStatus.ok) {
-        append = false;
-        received = 0;
-      }
-      if (response.statusCode != HttpStatus.ok &&
-          response.statusCode != HttpStatus.partialContent) {
-        throw HttpException('HTTP ${response.statusCode}');
-      }
-
-      final contentLength = response.contentLength;
-      final total = contentLength > 0
-          ? (append ? received + contentLength : contentLength)
-          : asset.sizeBytes;
-      _emitFor(taskId, state.copyWith(totalBytes: total, clearError: true));
-
-      final sink = part.openWrite(
-        mode: append ? FileMode.append : FileMode.write,
-      );
-      var lastBytes = received;
-      var lastAt = DateTime.now();
-
       try {
-        await for (final chunk in response) {
-          if (taskId != _taskSeq) break; // 已被取消或被新任务顶掉
-          sink.add(chunk);
-          received += chunk.length;
+        final request = await client
+            .getUrl(Uri.parse(asset.downloadUrl))
+            .timeout(const Duration(seconds: 15));
+        request.headers.set('User-Agent', 'PoopedYet-App');
+        // 让服务端别做内容压缩：Range 续传和压缩叠在一起会让字节数对不上。
+        request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+        if (append) {
+          request.headers.set(HttpHeaders.rangeHeader, 'bytes=$received-');
+        }
 
-          final now = DateTime.now();
-          final elapsed = now.difference(lastAt).inMicroseconds;
-          if (elapsed > 0) {
-            final instant = (received - lastBytes) * 1000000 / elapsed;
-            _speed = _speed <= 0 ? instant : _speed * 0.7 + instant * 0.3;
-            lastBytes = received;
-            lastAt = now;
+        final response =
+            await request.close().timeout(const Duration(seconds: 20));
+        if (taskId != _taskSeq) return;
+
+        // 服务端不支持 Range 时会老老实实回 200 + 全量内容，这时必须从头写。
+        if (append && response.statusCode == HttpStatus.ok) {
+          append = false;
+          received = 0;
+        }
+        if (response.statusCode != HttpStatus.ok &&
+            response.statusCode != HttpStatus.partialContent) {
+          await response.drain<void>();
+          throw HttpException('HTTP ${response.statusCode}');
+        }
+
+        final contentLength = response.contentLength;
+        final total = contentLength > 0
+            ? (append ? received + contentLength : contentLength)
+            : asset.sizeBytes;
+        _emitFor(taskId, state.copyWith(totalBytes: total, clearError: true));
+
+        final sink = part.openWrite(
+          mode: append ? FileMode.append : FileMode.write,
+        );
+        var lastBytes = received;
+        var lastAt = DateTime.now();
+
+        try {
+          await for (final chunk
+              in response.timeout(const Duration(seconds: 30))) {
+            if (taskId != _taskSeq) break; // 已被取消或被新任务顶掉
+            sink.add(chunk);
+            received += chunk.length;
+
+            final now = DateTime.now();
+            final elapsed = now.difference(lastAt).inMicroseconds;
+            if (elapsed > 0) {
+              final instant = (received - lastBytes) * 1000000 / elapsed;
+              _speed = _speed <= 0 ? instant : _speed * 0.7 + instant * 0.3;
+              lastBytes = received;
+              lastAt = now;
+            }
+            // 每 ~120ms 刷一次 UI：再密就是白白重建，再疏进度条会一顿一顿。
+            final nowMs = now.millisecondsSinceEpoch;
+            if (nowMs - _lastEmitMs >= 120) {
+              _lastEmitMs = nowMs;
+              _emitFor(
+                taskId,
+                state.copyWith(
+                  receivedBytes: received,
+                  totalBytes: total,
+                  speedBytesPerSec: _speed,
+                ),
+              );
+            }
           }
-          // 每 ~120ms 刷一次 UI：再密就是白白重建，再疏进度条会一顿一顿。
-          final nowMs = now.millisecondsSinceEpoch;
-          if (nowMs - _lastEmitMs >= 120) {
-            _lastEmitMs = nowMs;
-            _emitFor(
-              taskId,
-              state.copyWith(
-                receivedBytes: received,
-                totalBytes: total,
-                speedBytesPerSec: _speed,
-              ),
-            );
+        } finally {
+          try {
+            await sink.close();
+          } catch (_) {
+            // 避免关闭文件句柄时的次生异常吞掉主异常或阻断 client.close
           }
         }
       } finally {
-        await sink.flush();
-        await sink.close();
         client.close(force: true);
         if (identical(_client, client)) _client = null;
       }
 
       if (taskId != _taskSeq) return; // 收尾的写入交给取消方/新任务
+
+      // 校验下载完整性：若服务端声明了明确大小且字节数不符，删掉残缺包并报错
+      if (asset.sizeBytes > 0 && received != asset.sizeBytes) {
+        if (await part.exists()) await part.delete();
+        throw HttpException(
+          '安装包大小不符（已接收 ${formatBytes(received)}，预期 ${formatBytes(asset.sizeBytes)}），请重试',
+        );
+      }
 
       // 落盘改名：先删掉可能存在的同名旧文件，避免 rename 在某些 ROM 上失败。
       if (await target.exists()) await target.delete();

@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -24,7 +27,10 @@ Future<void> main() async {
   // 业务代码里就能**同步**读设置 —— 否则每个用到设置的 widget 都得处理 loading 态，
   // 而设置项（每周起始日、字号）是日历布局的直接输入，不能等。
   WidgetsFlutterBinding.ensureInitialized();
-  await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  // 开启高刷屏幕触控重采样：对齐触控采样率与 120Hz VSync，消除慢速上下滑动时的阶梯微颤抖动
+  GestureBinding.instance.resamplingEnabled = true;
+  // 不阻塞 runApp()，尽快渲染首帧
+  unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
 
   // 把得意黑的 OFL 许可证注册进 Flutter 的许可系统，
   // 设置页的「开源许可」才能列出来（OFL 要求随分发附上）。

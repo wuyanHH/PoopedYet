@@ -4,11 +4,13 @@ import 'package:drift/drift.dart' show TableUpdate, TableUpdateQuery;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../data/sync/cloudflare_sync_config.dart';
 import '../data/sync/sync_merger.dart';
 import '../data/sync/sync_service.dart';
 import '../providers.dart';
 import 'backup_state.dart';
 import 'calendar_data.dart';
+import 'data_refresh.dart';
 import 'settings.dart';
 
 /// 双向同步服务。
@@ -53,12 +55,15 @@ class SyncStatus {
 class SyncStatusNotifier extends Notifier<SyncStatus> {
   @override
   SyncStatus build() {
-    // 刻意只 **read** 一次快照，不 watch。
-    //
-    // 同步过程本身会写回 `lastSyncAt`，如果这里 watch 了 webDavConfigProvider，
-    // 写状态就会反过来触发本 Provider 重建，把 running 之类的运行时状态冲掉 ——
-    // 同一个坑在 autoUpdateCheckProvider 那边已经踩过一次。
-    final cfg = ref.read(webDavConfigProvider);
+    final mode = ref.watch(syncBackendModeProvider);
+    if (mode == SyncBackendMode.cloudflare) {
+      final cfg = ref.watch(cloudflareSyncConfigProvider);
+      return SyncStatus(
+        lastSyncAt: cfg.lastSyncAt,
+        lastMessage: cfg.lastSyncStatus,
+      );
+    }
+    final cfg = ref.watch(webDavConfigProvider);
     return SyncStatus(
       lastSyncAt: cfg.lastSyncAt,
       lastMessage: cfg.lastSyncStatus,
@@ -76,7 +81,9 @@ class SyncStatusNotifier extends Notifier<SyncStatus> {
     }
     state = SyncStatus(
       running: false,
-      lastSyncAt: outcome.skipped ? state.lastSyncAt : DateTime.now(),
+      lastSyncAt: (!outcome.skipped && outcome.success)
+          ? DateTime.now()
+          : state.lastSyncAt,
       lastMessage: outcome.statusLine,
       lastSuccess: outcome.success,
       lastStats: outcome.stats,
@@ -87,63 +94,43 @@ class SyncStatusNotifier extends Notifier<SyncStatus> {
 final syncStatusProvider =
     NotifierProvider<SyncStatusNotifier, SyncStatus>(SyncStatusNotifier.new);
 
-/// 自动同步协调器：决定"什么时候同步"，不负责"怎么同步"。
+/// 自动同步协调器：同时调度「Cloudflare 增量」与「WebDAV v2」激活通道。
 ///
-/// 三条触发路径：
-///
-/// 1. **冷启动** —— 延迟几秒静默跑一次，保证换设备后第一时间看到对方的数据；
-/// 2. **回到前台** —— 带节流，避免用户来回切 App 时反复打服务器；
-/// 3. **本地数据变更后防抖** —— 保证"刚记的这条"能自己上云，
-///    而不是等用户下次开 App 才想起来。
-///
-/// 三条路径都汇到同一个 [run]，而 [SyncService] 那边有单例锁兜底，
-/// 所以它们在时间上撞车也不会产生两次上传。
+/// 触发时机：
+/// 1. 冷启动延迟拉取；
+/// 2. 回到前台按模式节流拉取（Cloudflare 10s，WebDAV 3m）；
+/// 3. 本地业务表及删除墓碑表变更后防抖推送（Cloudflare 2s，WebDAV 15s）；
+/// 4. 退入后台（paused/inactive）时若仍有挂起推送，立即取消定时器并冲刷上传。
 class AutoSyncCoordinator with WidgetsBindingObserver {
   AutoSyncCoordinator(this._ref);
 
   final Ref _ref;
 
-  /// 本地数据变更后多久推送一次。
-  ///
-  /// 30 秒是有意的折中：用户连着开屙、补录、改备注、写模板，只会同步一次；
-  /// 而"刚记完就想在另一台手机看到"，30 秒的等待也完全能接受。
-  static const Duration pushDebounce = Duration(seconds: 30);
-
-  /// 回到前台时的最小同步间隔。
-  static const Duration resumeMinInterval = Duration(minutes: 3);
-
-  /// 冷启动后延迟多久开始首次同步。
-  ///
-  /// 刻意排在首屏动画和桌面小组件同步之后 —— 它们抢的是同一块带宽，
-  /// 而冷启动那几秒是用户对"卡不卡"最敏感的时刻。
-  static const Duration startupDelay = Duration(seconds: 5);
-
-  /// 同步自己写库之后，多久之内忽略表变更事件。
-  static const Duration selfWriteGrace = Duration(seconds: 3);
+  static const Duration cloudflarePushDebounce = Duration(milliseconds: 800);
+  static const Duration webdavPushDebounce = Duration(seconds: 4);
+  static const Duration cloudflareResumeMinInterval = Duration(seconds: 3);
+  static const Duration webdavResumeMinInterval = Duration(seconds: 30);
+  static const Duration startupDelay = Duration(milliseconds: 400);
 
   Timer? _debounce;
+  Timer? _guardReleaseTimer;
   StreamSubscription<Set<TableUpdate>>? _tableSub;
-  DateTime? _suppressTableEventsUntil;
+  int _activeLocalWrites = 0;
+  bool _pendingDirty = false;
   DateTime? _lastRunAt;
   bool _started = false;
 
-  /// 立刻开始监听。重复调用无副作用。
   void start() {
     if (_started) return;
     _started = true;
 
     WidgetsBinding.instance.addObserver(this);
 
-    Future<void>.delayed(startupDelay, () {
-      unawaited(run(reason: '启动'));
-    });
+    // 等待本地数据库初始化（bootstrapProvider）完成后再延迟 400ms 拉取，
+    // 既避免与本地建库/默认数据初始化并发，也错开启动页与首帧渲染高峰。
+    unawaited(_scheduleStartupSync());
 
-    // 用 Drift 的表变更流挂钩子，而不是去每个写入点手动调用一次。
-    //
-    // 写入点有十几个（开屙、结束、补录、编辑、删除、撤销删除、加备注、
-    // 删备注、归档成员、改排序、写模板…），手动挂必然漏掉一两个，
-    // 而漏掉的那一个就表现为"某些改动永远同步不上去" —— 这种 bug
-    // 还很难复现，因为你得先知道是哪个操作漏了。
+    // 监听业务表 + 墓碑表：无论新增、修改还是物理删除，都能精准感知并入队同步
     final db = _ref.read(databaseProvider);
     _tableSub = db
         .tableUpdates(
@@ -152,11 +139,12 @@ class AutoSyncCoordinator with WidgetsBindingObserver {
             db.poopRecords,
             db.poopNotes,
             db.noteTemplates,
+            db.syncTombstones,
           ]),
         )
         .listen((_) {
       if (_isSelfWrite()) return;
-      _scheduleDebouncedPush();
+      scheduleDebouncedPush();
     });
   }
 
@@ -166,93 +154,230 @@ class AutoSyncCoordinator with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _debounce?.cancel();
     _debounce = null;
+    _guardReleaseTimer?.cancel();
+    _guardReleaseTimer = null;
+    _activeLocalWrites = 0;
     _tableSub?.cancel();
     _tableSub = null;
   }
 
+  Future<void> _scheduleStartupSync() async {
+    try {
+      await _ref.read(bootstrapProvider.future);
+    } catch (_) {
+      // 本地初始化失败不阻断后续按需同步检查
+    }
+    await Future<void>.delayed(startupDelay);
+    if (!_started) return;
+    unawaited(run(reason: '启动'));
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      // 用户改完或删完数据后真正切入后台时，立即冲刷未推送的防抖队列
+      // （忽略 inactive，避免系统权限弹窗/下拉通知栏等瞬时失焦误触发同步）
+      if (_debounce?.isActive ?? false) {
+        _debounce?.cancel();
+        _debounce = null;
+        unawaited(run(reason: '切后台冲刷'));
+      }
+      return;
+    }
+
     if (state != AppLifecycleState.resumed) return;
 
+    final mode = _ref.read(syncBackendModeProvider);
+    final minInterval = mode == SyncBackendMode.cloudflare
+        ? cloudflareResumeMinInterval
+        : webdavResumeMinInterval;
+
     final last = _lastRunAt;
-    if (last != null &&
-        DateTime.now().difference(last) < resumeMinInterval) {
+    if (last != null && DateTime.now().difference(last) < minInterval) {
+      // 若处于回前台节流窗口内，且 Cloudflare 模式下本地仍有未清空的 Outbox（例如由后台小组件写库产生），
+      // 立即绕过节流补推，防止出现“切回前台却因节流窗口未同步”的情况。
+      if (mode == SyncBackendMode.cloudflare) {
+        unawaited(_flushIfOutboxPending());
+      }
       return;
     }
     unawaited(run(reason: '回到前台'));
   }
 
-  /// 执行一次同步。返回 null 表示"这次压根没跑"（没配置 / 关了 / 已在跑）。
-  Future<SyncOutcome?> run({required String reason, bool manual = false}) async {
-    final cfg = _ref.read(webDavConfigProvider);
-    if (!cfg.isConfigured) return null;
-    // 手动点「立即同步」的人必须得到真实结果，所以手动路径无视自动同步开关。
-    if (!manual && !cfg.autoSync) return null;
+  Future<void> _flushIfOutboxPending() async {
+    if (!_started) return;
+    try {
+      final db = _ref.read(databaseProvider);
+      final pending = await (db.select(db.syncOutbox)..limit(1)).get();
+      if (pending.isNotEmpty && _started) {
+        unawaited(run(reason: '回到前台补推'));
+      }
+    } catch (_) {}
+  }
 
+  /// 执行一次同步。可显式传入 [modeOverride] 用于界面内针对某个后端手动同步测试。
+  Future<SyncOutcome?> run({
+    required String reason,
+    bool manual = false,
+    SyncBackendMode? modeOverride,
+  }) async {
+    final SyncBackendMode mode =
+        modeOverride ?? _ref.read(syncBackendModeProvider);
+    if (mode == SyncBackendMode.none) return null;
+
+    if (mode == SyncBackendMode.cloudflare) {
+      final cfg = _ref.read(cloudflareSyncConfigProvider);
+      if (!cfg.isConfigured) return null;
+      if (!manual && !cfg.autoSync) return null;
+      return _executeRun(
+        runTask: (service, db, prefs) => service.syncCloudflareNow(
+          db: db,
+          prefs: prefs,
+          config: cfg,
+          runLocalWrite: _runUnderMergeWriteGuard,
+        ),
+        mode: mode,
+      );
+    } else {
+      final cfg = _ref.read(webDavConfigProvider);
+      if (!cfg.isConfigured) return null;
+      if (!manual && !cfg.autoSync) return null;
+      return _executeRun(
+        runTask: (service, db, prefs) => service.syncNow(
+          db: db,
+          prefs: prefs,
+          config: cfg,
+          runLocalWrite: _runUnderMergeWriteGuard,
+        ),
+        mode: mode,
+      );
+    }
+  }
+
+  Future<SyncOutcome?> _executeRun({
+    required Future<SyncOutcome> Function(
+      SyncService service,
+      dynamic db,
+      dynamic prefs,
+    ) runTask,
+    required SyncBackendMode mode,
+  }) async {
     final service = _ref.read(syncServiceProvider);
-    if (service.isRunning) return null;
+    if (service.isRunning) {
+      // 若同步正在进行中且此时有新写入/触发请求，标记待补推，绝不静默丢弃
+      _pendingDirty = true;
+      return null;
+    }
 
     _lastRunAt = DateTime.now();
     _ref.read(syncStatusProvider.notifier).markRunning();
 
-    // 同步自己会写库，写库又会触发表变更事件。要在这个时间窗里把它们忽略掉，
-    // 否则"同步 → 写库 → 表变更 → 再同步"会变成一个停不下来的自激循环，
-    // 表现就是流量悄悄跑光、云端文件被反复重写。
-    _suppressTableEventsUntil = DateTime.now().add(selfWriteGrace);
-
     SyncOutcome? outcome;
     try {
-      outcome = await service.syncNow(
-        db: _ref.read(databaseProvider),
-        prefs: _ref.read(sharedPrefsProvider),
-        config: cfg,
+      outcome = await runTask(
+        service,
+        _ref.read(databaseProvider),
+        _ref.read(sharedPrefsProvider),
       );
     } finally {
-      // 写库是异步派发事件的，同步返回后再顺延一个窗口才保险。
-      _suppressTableEventsUntil = DateTime.now().add(selfWriteGrace);
-      _ref.read(syncStatusProvider.notifier).recordOutcome(outcome);
+      if (_started) {
+        try {
+          _ref.read(syncStatusProvider.notifier).recordOutcome(outcome);
 
-      if (outcome != null && !outcome.skipped) {
-        await _ref.read(webDavConfigProvider.notifier).updateSyncResult(
-              success: outcome.success,
-              status: outcome.statusLine,
-            );
-        if (outcome.success) _refreshDataProviders();
+          if (outcome != null && !outcome.skipped) {
+            if (outcome.localChanged && _started) {
+              _refreshDataProviders();
+            }
+            if (outcome.success) {
+              if (mode == SyncBackendMode.cloudflare) {
+                final cfState = _ref.read(cloudflareSyncConfigProvider);
+                await _ref
+                    .read(cloudflareSyncConfigProvider.notifier)
+                    .updateSyncCursor(
+                      serverSeq: outcome.newServerSeq ?? cfState.lastServerSeq,
+                      generation:
+                          outcome.newGeneration ?? cfState.serverGeneration,
+                      lastTombstoneSyncMs: outcome.newLastTombstoneSyncMs ??
+                          cfState.lastTombstoneSyncMs,
+                      status: outcome.statusLine,
+                    );
+              } else {
+                await _ref.read(webDavConfigProvider.notifier).updateSyncResult(
+                      status: outcome.statusLine,
+                    );
+              }
+            }
+          }
+        } catch (e) {
+          debugPrint('[SYNC-AUTO] 同步收尾状态落盘异常: $e');
+        }
+
+        if (_pendingDirty && _started) {
+          _pendingDirty = false;
+          unawaited(
+            Future<void>.microtask(() => unawaited(run(reason: '并发变更补推'))),
+          );
+        }
       }
     }
     return outcome;
   }
 
-  void _scheduleDebouncedPush() {
+  /// 仅在真正执行云端合流写入本地 SQLite 事务的短暂窗口内开启自我写入抑制，
+  /// 事务结束后保留 120ms 排空 Drift 异步表变更通知（由可取消定时器精确控制，避免旧回调干扰新同步）。
+  /// 漫长的网络 pull/push 期间不再抑制本地 tableUpdates，确保同步途中用户的操作不会丢失补推。
+  Future<T> _runUnderMergeWriteGuard<T>(Future<T> Function() action) async {
+    _guardReleaseTimer?.cancel();
+    _guardReleaseTimer = null;
+    _activeLocalWrites++;
+    try {
+      return await action();
+    } finally {
+      _activeLocalWrites--;
+      if (_activeLocalWrites <= 0) {
+        _activeLocalWrites = 0;
+        _guardReleaseTimer?.cancel();
+        _guardReleaseTimer = Timer(const Duration(milliseconds: 120), () {
+          _guardReleaseTimer = null;
+          if (!_started) return;
+          if (_pendingDirty) {
+            _pendingDirty = false;
+            scheduleDebouncedPush();
+          }
+        });
+      }
+    }
+  }
+
+  /// 触发一次防抖推送（供本地表变更监听与跨引擎小组件写库通知复用）。
+  void scheduleDebouncedPush() {
+    final mode = _ref.read(syncBackendModeProvider);
+    if (mode == SyncBackendMode.none) return;
+
+    final service = _ref.read(syncServiceProvider);
+    if (service.isRunning || _isSelfWrite()) {
+      _pendingDirty = true;
+      return;
+    }
+
+    final delay = mode == SyncBackendMode.cloudflare
+        ? cloudflarePushDebounce
+        : webdavPushDebounce;
+
     _debounce?.cancel();
-    _debounce = Timer(pushDebounce, () {
+    _debounce = Timer(delay, () {
       unawaited(run(reason: '数据变更'));
     });
   }
 
-  bool _isSelfWrite() {
-    final until = _suppressTableEventsUntil;
-    return until != null && DateTime.now().isBefore(until);
-  }
+  bool _isSelfWrite() => _activeLocalWrites > 0 || _guardReleaseTimer != null;
 
-  /// 合并结果直接写进了数据库，界面上的缓存得全部作废重取，
-  /// 不然用户会看到"同步说成功，但列表还是旧的"。
   void _refreshDataProviders() {
-    _ref.invalidate(activePoopersProvider);
-    _ref.invalidate(allPoopersProvider);
-    _ref.invalidate(noteTemplatesProvider);
-    _ref.invalidate(monthBadgesProvider);
-    _ref.invalidate(weekBadgesProvider);
-    _ref.invalidate(dayRecordsProvider);
-    _ref.invalidate(staleRecordsProvider);
-    _ref.invalidate(recordDetailProvider);
+    invalidateAllRecordProviders(_ref);
   }
 }
 
-/// 自动同步协调器提供者。
-///
-/// 被 watch 到才会启动 —— 挂在 `PoopedYetApp.build` 里，
-/// 保证整个 App 生命周期内只跑一份。
 final autoSyncCoordinatorProvider = Provider<AutoSyncCoordinator>((ref) {
   final coordinator = AutoSyncCoordinator(ref);
   ref.onDispose(coordinator.dispose);

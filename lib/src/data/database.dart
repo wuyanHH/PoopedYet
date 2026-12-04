@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
@@ -10,16 +11,30 @@ part 'database.g.dart';
 
 /// 应用数据库。
 ///
-/// 纯本地 SQLite，不联网、不上传。
-@DriftDatabase(tables: [Poopers, PoopRecords, PoopNotes, NoteTemplates, Holidays])
+/// 纯本地 SQLite，核心业务支持离线优先与多端同步。
+@DriftDatabase(
+  tables: [
+    Poopers,
+    PoopRecords,
+    PoopNotes,
+    NoteTemplates,
+    Holidays,
+    SyncTombstones,
+    SyncOutbox,
+  ],
+)
 class AppDatabase extends _$AppDatabase {
-  AppDatabase() : super(driftDatabase(name: 'pooped_yet'));
+  AppDatabase({this.enableWidgetSync = true})
+      : super(driftDatabase(name: 'pooped_yet'));
 
-  /// 给测试用的构造：传内存数据库，不落盘。
-  AppDatabase.forTesting(super.executor);
+  /// 给测试用的构造：传内存数据库，不落盘，默认关闭跨进程桌面小组件推流以避免测试隔离告警。
+  AppDatabase.forTesting(super.executor, {this.enableWidgetSync = false});
+
+  /// 是否启用桌面小组件跨进程快照同步（仅生产数据库开启）。
+  final bool enableWidgetSync;
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -60,13 +75,85 @@ class AppDatabase extends _$AppDatabase {
       await customStatement(
         'CREATE INDEX IF NOT EXISTS ix_notes_record ON poop_notes(record_id, noted_at)',
       );
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS ix_tombstones_deleted ON sync_tombstones(deleted_at_ms)',
+      );
 
       await _seedDefaults();
+    },
+    onUpgrade: (m, from, to) async {
+      if (from < 2) {
+        // clientDefault 仅在 Dart 插入时生效，无 SQL DEFAULT；
+        // SQLite 对非空旧表执行 ADD COLUMN NOT NULL 必须显式指定 DEFAULT 0，随后再由下方 UPDATE 回填真实历史时间戳。
+        await customStatement(
+          'ALTER TABLE poopers ADD COLUMN updated_at_ms INTEGER NOT NULL DEFAULT 0',
+        );
+        await customStatement(
+          'ALTER TABLE poop_records ADD COLUMN updated_at_ms INTEGER NOT NULL DEFAULT 0',
+        );
+        await customStatement(
+          'ALTER TABLE poop_notes ADD COLUMN updated_at_ms INTEGER NOT NULL DEFAULT 0',
+        );
+        await customStatement(
+          'ALTER TABLE note_templates ADD COLUMN updated_at_ms INTEGER NOT NULL DEFAULT 0',
+        );
+
+        // 回填 v1 存量记录的 updated_at_ms：Drift 默认以 Unix 秒存储 DateTime，
+        // 统一乘 1000 对齐毫秒精度（若已是毫秒大数则保留原值）。
+        await customStatement('''
+          UPDATE poopers SET updated_at_ms = CASE
+            WHEN COALESCE(archived_at, created_at) > 100000000000
+              THEN COALESCE(archived_at, created_at)
+            ELSE COALESCE(archived_at, created_at) * 1000
+          END
+        ''');
+        await customStatement('''
+          UPDATE poop_records SET updated_at_ms = CASE
+            WHEN MAX(created_at, started_at, COALESCE(ended_at, 0)) > 100000000000
+              THEN MAX(created_at, started_at, COALESCE(ended_at, 0))
+            ELSE MAX(created_at, started_at, COALESCE(ended_at, 0)) * 1000
+          END
+        ''');
+        await customStatement('''
+          UPDATE poop_notes SET updated_at_ms = CASE
+            WHEN MAX(created_at, noted_at) > 100000000000
+              THEN MAX(created_at, noted_at)
+            ELSE MAX(created_at, noted_at) * 1000
+          END
+        ''');
+        await customStatement('''
+          UPDATE note_templates SET updated_at_ms = CASE
+            WHEN created_at > 100000000000 THEN created_at
+            ELSE created_at * 1000
+          END
+        ''');
+
+        await m.createTable(syncTombstones);
+        await m.createTable(syncOutbox);
+        await customStatement(
+          'CREATE INDEX IF NOT EXISTS ix_tombstones_deleted ON sync_tombstones(deleted_at_ms)',
+        );
+      }
+      if (from < 3) {
+        // v3：为 poopers 增加独立的 archive_updated_at_ms，避免改名/改头像/改排序覆盖归档状态。
+        await customStatement(
+          'ALTER TABLE poopers ADD COLUMN archive_updated_at_ms INTEGER NOT NULL DEFAULT 0',
+        );
+        await customStatement(
+          'UPDATE poopers SET archive_updated_at_ms = updated_at_ms WHERE archived_at IS NOT NULL',
+        );
+      }
     },
     beforeOpen: (details) async {
       // 外键约束在 SQLite 里默认是关的，必须每次连接都打开。
       // 不打开的话上面那个 KeyAction.restrict 形同虚设 —— 删人会静默成功。
       await customStatement('PRAGMA foreign_keys = ON');
+      // 主 App 与桌面小组件后台引擎会各自持有独立的数据库连接到同一份文件，
+      // 设定忙等超时与 WAL 模式（仅磁盘生产库）以允许一写多读、防止瞬时并发报 database is locked。
+      await customStatement('PRAGMA busy_timeout = 5000');
+      if (enableWidgetSync) {
+        await customStatement('PRAGMA journal_mode = WAL');
+      }
     },
   );
 
@@ -97,6 +184,58 @@ class AppDatabase extends _$AppDatabase {
   }
 
   // ==========================================================================
+  //  同步记账基础设施（LWW 时间戳 + 墓碑 + 增量 Outbox）
+  // ==========================================================================
+
+  /// 生成严格单调递增的更新时间戳（UTC 毫秒），确保同毫秒内的连续编辑仍能在 LWW 中胜出。
+  int nextUpdatedAtMs([int? previousUpdatedAtMs]) =>
+      math.max(nowEpochMs(), (previousUpdatedAtMs ?? 0) + 1);
+
+  /// 标记本地业务实体需要上云同步，同时撤回可能存在的旧删除墓碑（如撤销删除恢复场景）。
+  Future<void> markSyncOutbox(
+    String entityType,
+    String entityId, {
+    int? atMs,
+  }) async {
+    final ts = atMs ?? nowEpochMs();
+    await (delete(syncTombstones)
+          ..where(
+            (t) => t.entityType.equals(entityType) & t.entityId.equals(entityId),
+          ))
+        .go();
+    await into(syncOutbox).insert(
+      SyncOutboxCompanion.insert(
+        entityType: entityType,
+        entityId: entityId,
+        updatedAtMs: ts,
+      ),
+      mode: InsertMode.insertOrReplace,
+    );
+  }
+
+  /// 写入本地物理删除墓碑，并从待推送实体 Outbox 中移除该实体（删除状态由墓碑表接管传播）。
+  Future<void> recordSyncTombstone(
+    String entityType,
+    String entityId, {
+    int? atMs,
+  }) async {
+    final ts = atMs ?? nowEpochMs();
+    await (delete(syncOutbox)
+          ..where(
+            (t) => t.entityType.equals(entityType) & t.entityId.equals(entityId),
+          ))
+        .go();
+    await into(syncTombstones).insert(
+      SyncTombstonesCompanion.insert(
+        entityType: entityType,
+        entityId: entityId,
+        deletedAtMs: ts,
+      ),
+      mode: InsertMode.insertOrReplace,
+    );
+  }
+
+  // ==========================================================================
   //  屙屎人的生命周期
   // ==========================================================================
 
@@ -115,18 +254,26 @@ class AppDatabase extends _$AppDatabase {
       // 静默建档。不弹引导页 —— 这个 App 的核心动作是"一次点击开屙"，
       // 在它前面竖一道"先填名字选头像"的墙，是用最贵的位置解决最便宜的问题。
       // 提示"还能加人"交给主页那条可关闭的提示条。
-      return into(poopers).insertReturning(
-        PoopersCompanion.insert(name: '我', isDefault: const Value(true)),
+      final ts = nowEpochMs();
+      final created = await into(poopers).insertReturning(
+        PoopersCompanion.insert(
+          name: '我',
+          isDefault: const Value(true),
+          updatedAtMs: Value(ts),
+        ),
       );
+      await markSyncOutbox(SyncEntityTypes.pooper, created.id, atMs: ts);
+      return created;
     }
 
     final hasDefault = alive.any((p) => p.isDefault);
     if (!hasDefault) {
       // 默认那个人被归档了。把剩下最早创建（sortOrder 最小）的提上来。
-      // 不转移的话唯一索引放行、但没有任何人是默认，FAB 就不知道该记给谁。
+      // 默认成员属于纯本地偏好，仅更新本地 isDefault，不推进 updatedAtMs 也不入 Outbox。
       final next = alive.first;
-      await (update(poopers)..where((t) => t.id.equals(next.id)))
-          .write(const PoopersCompanion(isDefault: Value(true)));
+      await (update(poopers)..where((t) => t.id.equals(next.id))).write(
+        const PoopersCompanion(isDefault: Value(true)),
+      );
       return next.copyWith(isDefault: true);
     }
 
@@ -150,22 +297,35 @@ class AppDatabase extends _$AppDatabase {
   /// `isDefault` 全为 null，下次 [ensureDefaultPooper] 会补一个。
   Future<void> archivePooper(String id) async {
     await transaction(() async {
-      await (update(poopers)..where((t) => t.id.equals(id)))
-          .write(PoopersCompanion(archivedAt: Value(DateTime.now())));
+      final existing = await (select(poopers)..where((t) => t.id.equals(id)))
+          .getSingleOrNull();
+      if (existing == null) return;
 
-      final wasDefault = await (select(poopers)..where((t) => t.id.equals(id)))
-          .getSingleOrNull()
-          .then((p) => p?.isDefault ?? false);
-      if (!wasDefault) return;
+      final now = DateTime.now();
+      final ts = nextUpdatedAtMs(existing.updatedAtMs);
+      final archTs = nextUpdatedAtMs(existing.archiveUpdatedAtMs);
+      await (update(poopers)..where((t) => t.id.equals(id))).write(
+        PoopersCompanion(
+          archivedAt: Value(now),
+          updatedAtMs: Value(ts),
+          archiveUpdatedAtMs: Value(archTs),
+        ),
+      );
+      await markSyncOutbox(SyncEntityTypes.pooper, id, atMs: ts);
+
+      if (!existing.isDefault) return;
 
       // 先把默认清掉再选下一个 —— 否则会短暂违反唯一索引
+      // 默认成员属于纯本地偏好，顺延时不推进其他成员的 updatedAtMs 也不写入 Outbox
       await (update(poopers)..where((t) => t.id.equals(id)))
           .write(const PoopersCompanion(isDefault: Value(false)));
 
       final alive = await activePoopers();
       if (alive.isNotEmpty) {
-        await (update(poopers)..where((t) => t.id.equals(alive.first.id)))
-            .write(const PoopersCompanion(isDefault: Value(true)));
+        final next = alive.first;
+        await (update(poopers)..where((t) => t.id.equals(next.id))).write(
+          const PoopersCompanion(isDefault: Value(true)),
+        );
       }
     });
 
@@ -176,8 +336,21 @@ class AppDatabase extends _$AppDatabase {
 
   /// 取消归档。
   Future<void> unarchivePooper(String id) async {
-    await (update(poopers)..where((t) => t.id.equals(id)))
-        .write(const PoopersCompanion(archivedAt: Value(null)));
+    await transaction(() async {
+      final existing = await (select(poopers)..where((t) => t.id.equals(id)))
+          .getSingleOrNull();
+      if (existing == null) return;
+      final ts = nextUpdatedAtMs(existing.updatedAtMs);
+      final archTs = nextUpdatedAtMs(existing.archiveUpdatedAtMs);
+      await (update(poopers)..where((t) => t.id.equals(id))).write(
+        PoopersCompanion(
+          archivedAt: const Value(null),
+          updatedAtMs: Value(ts),
+          archiveUpdatedAtMs: Value(archTs),
+        ),
+      );
+      await markSyncOutbox(SyncEntityTypes.pooper, id, atMs: ts);
+    });
     unawaited(WidgetSyncManager.sync(this));
   }
 
@@ -196,23 +369,60 @@ class AppDatabase extends _$AppDatabase {
   /// **危险操作**：彻底删除一个人，连同他的全部记录。
   ///
   /// 返回被删掉的记录条数，让 UI 能明确告知"将删除 N 条记录"。
-  /// 因为外键是 `restrict`，必须按顺序删：备注 → 记录 → 人。
+  /// 因为外键是 `restrict`，必须按顺序删：备注 → 记录 → 人，并全部写入墓碑。
   Future<int> purgePooper(String id) async {
     final deleted = await transaction(() async {
-      final recordIds = await (selectOnly(poopRecords)
-            ..addColumns([poopRecords.id])
-            ..where(poopRecords.pooperId.equals(id)))
-          .map((r) => r.read(poopRecords.id)!)
+      final targetPooper = await (select(poopers)
+            ..where((t) => t.id.equals(id)))
+          .getSingleOrNull();
+      final recordRows = await (select(poopRecords)
+            ..where((t) => t.pooperId.equals(id)))
           .get();
+      final recordIds = [for (final r in recordRows) r.id];
 
-      if (recordIds.isNotEmpty) {
-        await (delete(poopNotes)
-              ..where((t) => t.recordId.isIn(recordIds)))
-            .go();
+      // 收集成员及其全部记录、备注的最大时间戳，确保墓碑严格晚于所有被删实体，免疫跨端时钟偏差。
+      var maxUpdatedMs = math.max(
+        targetPooper?.updatedAtMs ?? 0,
+        targetPooper?.archiveUpdatedAtMs ?? 0,
+      );
+      for (final r in recordRows) {
+        if (r.updatedAtMs > maxUpdatedMs) maxUpdatedMs = r.updatedAtMs;
       }
+
+      final allNoteIds = <String>[];
+      if (recordIds.isNotEmpty) {
+        // 按 500 分批处理，避免成员记录超过 SQLite 999 变量上限时触发 SqliteException
+        const chunkSize = 500;
+        for (var i = 0; i < recordIds.length; i += chunkSize) {
+          final end = (i + chunkSize < recordIds.length)
+              ? i + chunkSize
+              : recordIds.length;
+          final chunk = recordIds.sublist(i, end);
+
+          final noteRows = await (select(poopNotes)
+                ..where((t) => t.recordId.isIn(chunk)))
+              .get();
+          for (final n in noteRows) {
+            allNoteIds.add(n.id);
+            if (n.updatedAtMs > maxUpdatedMs) maxUpdatedMs = n.updatedAtMs;
+          }
+          await (delete(poopNotes)..where((t) => t.recordId.isIn(chunk))).go();
+        }
+      }
+
+      final ts = nextUpdatedAtMs(maxUpdatedMs);
+      for (final nid in allNoteIds) {
+        await recordSyncTombstone(SyncEntityTypes.note, nid, atMs: ts);
+      }
+      for (final rid in recordIds) {
+        await recordSyncTombstone(SyncEntityTypes.record, rid, atMs: ts);
+      }
+
       final removed = await (delete(poopRecords)
             ..where((t) => t.pooperId.equals(id)))
           .go();
+
+      await recordSyncTombstone(SyncEntityTypes.pooper, id, atMs: ts);
       await (delete(poopers)..where((t) => t.id.equals(id))).go();
 
       // 保证始终至少有一个可用的默认屙屎人（若删除了唯一的默认人或最后一个人，自动提拔或补齐兜底人「我」）
@@ -225,12 +435,25 @@ class AppDatabase extends _$AppDatabase {
     return deleted;
   }
 
-  /// 设置默认屙屎人。先清空再设置，避免短暂违反唯一索引。
+  /// 设置默认屙屎人（纯本地偏好，不推进 updatedAtMs 也不写入 Outbox，避免多端互相覆盖）。
   Future<void> setDefaultPooper(String id) async {
     await transaction(() async {
-      await update(poopers).write(const PoopersCompanion(isDefault: Value(false)));
-      await (update(poopers)..where((t) => t.id.equals(id)))
-          .write(const PoopersCompanion(isDefault: Value(true)));
+      final prevDefaults =
+          await (select(poopers)..where((t) => t.isDefault.equals(true))).get();
+      for (final p in prevDefaults) {
+        if (p.id == id) continue;
+        await (update(poopers)..where((t) => t.id.equals(p.id))).write(
+          const PoopersCompanion(isDefault: Value(false)),
+        );
+      }
+
+      final target = await (select(poopers)..where((t) => t.id.equals(id)))
+          .getSingleOrNull();
+      if (target != null && !target.isDefault) {
+        await (update(poopers)..where((t) => t.id.equals(id))).write(
+          const PoopersCompanion(isDefault: Value(true)),
+        );
+      }
     });
 
     // 「跟随默认成员」的小组件全靠这份默认值，不同步的话换了默认人

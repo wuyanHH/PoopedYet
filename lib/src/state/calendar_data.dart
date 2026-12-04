@@ -103,7 +103,8 @@ final dayRecordsProvider =
 /// 启动时扫一遍挂起的记录，把超 24 小时的收敛成「未记结束」。
 ///
 /// 结果同时喂给主页面 —— 有待确认的记录时要弹"还在屙吗"。
-final staleRecordsProvider = FutureProvider<List<RecordDetail>>((ref) {
+final staleRecordsProvider = FutureProvider<List<RecordDetail>>((ref) async {
+  await ref.watch(bootstrapProvider.future);
   return ref.watch(databaseProvider).settleStaleRecords();
 });
 

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -190,6 +191,7 @@ class _RecordCardState extends ConsumerState<RecordCard>
     } catch (_) {}
 
     // 动画收起完毕后，再触发真正的数据库删除与数据流刷新，实现 0 跳跃 0 抽搐的自然过渡
+    if (!mounted) return;
     if (widget.onDelete != null) {
       await widget.onDelete!();
     }
@@ -200,7 +202,9 @@ class _RecordCardState extends ConsumerState<RecordCard>
     final t = context.tokens;
     final r = widget.detail.record;
     final state = recordStateOf(r, now: widget.now);
-    final hasEnded = r.endedAt != null;
+    // 只有「正在屙 / 待确认」才允许左滑快捷结束；「已完成 / 未记结束」均进入删除流
+    final isSwipeDeleteMode =
+        state == RecordState.done || state == RecordState.endUnknown;
 
     final Color accent = switch (state) {
       RecordState.active => t.live,
@@ -433,29 +437,9 @@ class _RecordCardState extends ConsumerState<RecordCard>
         final collapsing = _deleteController.value > 0;
         final card = FadeTransition(
           opacity: _deleteOpacityAnimation,
-            child: Container(
-              decoration: BoxDecoration(
-                borderRadius: cardRadius,
-                border: Border.all(
-                  color: t.lineSoft.withValues(alpha: 0.35),
-                  width: 1.0,
-                ),
-                // 保留一层「硬投影」：blurRadius 为 0 时它只是一块偏移的
-                // 纯色矩形，不会触发离屏模糊，滚动时几乎零成本，但足以把
-                // 卡片从纸色背景上托起来，不让层次完全塌掉。
-                boxShadow: [
-                  BoxShadow(
-                    color: t.isDark
-                        ? Colors.black.withValues(alpha: 0.28)
-                        : const Color(0x122D1B0D),
-                    offset: const Offset(0, 1.5),
-                  ),
-                ],
-              ),
-              // 外层的 ClipRRect 也去掉了：它会把卡片的滑出动画硬裁在卡片
-              // 边界内（离屏幕边缘还有 14px 就"消失"），同时每帧多一次圆角
-              // 裁剪。卡片的圆角由 cardContent 自己的 decoration 绘制。
-              child: GestureDetector(
+          // 外层不再套冗余的 border 与 blurRadius=0 的硬投影，避免卡片底部出现生硬的“双下巴”底边，
+          // 也避免左右滑动时阴影和边框残留在原地；卡片层次由内层 cardContent 的表面底色与 1px 描边承担。
+          child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onHorizontalDragStart: (_) {
                     if (_isDeleting) return;
@@ -495,9 +479,9 @@ class _RecordCardState extends ConsumerState<RecordCard>
                         _dragOffset > 0 && (_dragOffset > kTriggerThreshold || vx > 360);
 
                     if (isLeftSwipe) {
-                      if (!hasEnded) {
-                        // 未结束则结束打卡：立即标记完成状态，保证弹簧回弹期间底板保持翡翠绿与已完成状态，绝不闪变红色删除
-                        HapticFeedback.lightImpact();
+                      if (!isSwipeDeleteMode) {
+                        // 未结束且未标「未记结束」则执行结束打卡：保持翡翠绿底板不闪烁
+                        unawaited(HapticFeedback.lightImpact());
                         setState(() => _isCompleting = true);
                         _resetPosition(spring: true);
                         if (widget.onQuickEnd != null) {
@@ -517,12 +501,12 @@ class _RecordCardState extends ConsumerState<RecordCard>
                         }
                       } else {
                         // 已结束则触发丝滑删除物理动效
-                        HapticFeedback.mediumImpact();
+                        unawaited(HapticFeedback.mediumImpact());
                         await _executeDelete();
                       }
                     } else if (isRightSwipe) {
                       // 向右滑：内容补充操作（添加便签备注）
-                      HapticFeedback.lightImpact();
+                      unawaited(HapticFeedback.lightImpact());
                       _resetPosition(spring: true);
                       if (widget.onAddNote != null) {
                         widget.onAddNote!();
@@ -553,7 +537,7 @@ class _RecordCardState extends ConsumerState<RecordCard>
                             dragOffset: effectiveOffset,
                             isTriggerReady:
                                 effectiveOffset.abs() >= kTriggerThreshold,
-                            hasEnded: hasEnded,
+                            hasEnded: isSwipeDeleteMode,
                             isCompleting: _isCompleting,
                             endedAt: r.endedAt,
                             now: widget.now,
@@ -567,9 +551,8 @@ class _RecordCardState extends ConsumerState<RecordCard>
                       ),
                     ],
                   ),
-                ),
-              ),
-            );
+          ),
+        );
 
         // 只有真正在删除时才套 SizeTransition。
         //
@@ -579,7 +562,7 @@ class _RecordCardState extends ConsumerState<RecordCard>
         return collapsing
             ? SizeTransition(
                 sizeFactor: _deleteSizeAnimation,
-                axisAlignment: 0.0,
+                alignment: Alignment.center,
                 child: card,
               )
             : card;
@@ -599,7 +582,6 @@ class _RecordCardState extends ConsumerState<RecordCard>
 ///   并在小位移、标准位移与大位移下分级展示精炼文案，杜绝文字被遮挡。
 class _SeamlessSwipeBackground extends StatelessWidget {
   const _SeamlessSwipeBackground({
-    super.key,
     required this.dragOffset,
     required this.isTriggerReady,
     required this.hasEnded,
@@ -786,18 +768,16 @@ class _ActionIconBadge extends StatelessWidget {
     required this.icon,
     required this.isTriggerReady,
     required this.isFinishIcon,
-    this.compact = false,
   });
 
   final IconData icon;
   final bool isTriggerReady;
   final bool isFinishIcon;
-  final bool compact;
 
   @override
   Widget build(BuildContext context) {
-    final size = compact ? 28.0 : 34.0;
-    final iconSize = compact ? 16.0 : 18.0;
+    const size = 34.0;
+    const iconSize = 18.0;
 
     return AnimatedScale(
       scale: isTriggerReady ? 1.08 : 0.95,
@@ -811,7 +791,7 @@ class _ActionIconBadge extends StatelessWidget {
           color: isTriggerReady
               ? Colors.white.withValues(alpha: 0.32)
               : Colors.white.withValues(alpha: 0.2),
-          borderRadius: BorderRadius.circular(compact ? 9 : 11),
+          borderRadius: BorderRadius.circular(11),
           border: Border.all(
             color: isTriggerReady
                 ? Colors.white.withValues(alpha: 0.6)

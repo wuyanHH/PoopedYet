@@ -1,12 +1,12 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:typed_data';
 
 import 'package:drift/drift.dart';
 
 import '../widget/widget_binding.dart';
 import '../widget/widget_snapshot_service.dart';
 import 'database.dart';
+import 'tables.dart';
 
 /// 屙屎人的增删改。
 ///
@@ -44,7 +44,8 @@ extension PooperActions on AppDatabase {
           ? 0
           : alive.map((p) => p.sortOrder).reduce(math.max) + 1;
 
-      return into(poopers).insertReturning(
+      final ts = nowEpochMs();
+      final created = await into(poopers).insertReturning(
         PoopersCompanion.insert(
           name: trimmed,
           iconKey: Value(iconKey),
@@ -52,8 +53,11 @@ extension PooperActions on AppDatabase {
           remark: Value(remark),
           isDefault: Value(shouldBeDefault),
           sortOrder: Value(nextSort),
+          updatedAtMs: Value(ts),
         ),
       );
+      await markSyncOutbox(SyncEntityTypes.pooper, created.id, atMs: ts);
+      return created;
     });
     unawaited(WidgetSyncManager.sync(this));
     return res;
@@ -73,30 +77,45 @@ extension PooperActions on AppDatabase {
     bool clearAvatar = false,
     bool clearRemark = false,
   }) async {
-    final companion = PoopersCompanion(
-      name: name == null ? const Value.absent() : Value(name.trim()),
-      iconKey: clearIcon
-          ? const Value(null)
-          : (iconKey == null ? const Value.absent() : Value(iconKey)),
-      avatarBlob: clearAvatar
-          ? const Value(null)
-          : (avatarBlob == null ? const Value.absent() : Value(avatarBlob)),
-      remark: clearRemark
-          ? const Value(null)
-          : (remark == null ? const Value.absent() : Value(remark.trim())),
-    );
-    await (update(poopers)..where((t) => t.id.equals(id))).write(companion);
+    await transaction(() async {
+      final existing = await (select(poopers)..where((t) => t.id.equals(id)))
+          .getSingleOrNull();
+      if (existing == null) return;
+
+      final ts = nextUpdatedAtMs(existing.updatedAtMs);
+      final companion = PoopersCompanion(
+        name: name == null ? const Value.absent() : Value(name.trim()),
+        iconKey: clearIcon
+            ? const Value(null)
+            : (iconKey == null ? const Value.absent() : Value(iconKey)),
+        avatarBlob: clearAvatar
+            ? const Value(null)
+            : (avatarBlob == null ? const Value.absent() : Value(avatarBlob)),
+        remark: clearRemark
+            ? const Value(null)
+            : (remark == null ? const Value.absent() : Value(remark.trim())),
+        updatedAtMs: Value(ts),
+      );
+      await (update(poopers)..where((t) => t.id.equals(id))).write(companion);
+      await markSyncOutbox(SyncEntityTypes.pooper, id, atMs: ts);
+    });
     unawaited(WidgetSyncManager.sync(this));
   }
 
   /// 按给定顺序重排（拖拽排序落库）。
   ///
-  /// 一次事务写全部，避免中途失败留下半套顺序。
+  /// 成员排序属于纯本地偏好，不推进 updatedAtMs 也不写入 Outbox，避免多端互相覆盖排序。
   Future<void> reorderPoopers(List<String> idsInOrder) async {
     await transaction(() async {
+      final all = await select(poopers).get();
+      final byId = {for (final p in all) p.id: p};
       for (var i = 0; i < idsInOrder.length; i++) {
-        await (update(poopers)..where((t) => t.id.equals(idsInOrder[i])))
-            .write(PoopersCompanion(sortOrder: Value(i)));
+        final id = idsInOrder[i];
+        final cur = byId[id];
+        if (cur == null || cur.sortOrder == i) continue;
+        await (update(poopers)..where((t) => t.id.equals(id))).write(
+          PoopersCompanion(sortOrder: Value(i)),
+        );
       }
     });
     unawaited(WidgetSyncManager.sync(this));

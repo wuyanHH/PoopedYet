@@ -4,37 +4,58 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../calendar/calendar_math.dart';
+import '../../data/database.dart';
 import '../../data/holiday_loader.dart';
+import '../../data/queries.dart';
 import '../../providers.dart';
 import '../../state/calendar_data.dart';
 import '../../state/calendar_view.dart';
 import '../../state/settings.dart';
 import '../../theme/tokens.dart';
+import '../calendar/calendar_grid.dart';
 import '../widgets/settings_widgets.dart';
 
 /// 日历与打卡视图设置页。
 ///
 /// 包含视图模式、起始日、排序规则、字号缩放、格内角标与节假日管理，
-/// 顶部提供所见即所得的 7 天微缩实时动态预览。
+/// 顶部置顶固定展示与主页 100% 同源的 7 天实时动态预览。
 class CalendarSettingsPage extends ConsumerWidget {
   const CalendarSettingsPage({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final t = context.tokens;
     final settings = ref.watch(settingsProvider);
     final s = ref.read(settingsProvider.notifier);
+    final poopers = ref.watch(activePoopersProvider).value ?? const <Pooper>[];
     final bottomInset = MediaQuery.paddingOf(context).bottom;
 
     return SettingsScaffold(
       title: '日历与打卡视图',
-      child: ListView(
-        padding: EdgeInsets.fromLTRB(0, 0, 0, 32 + bottomInset),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 顶部：7天所见即所得实时微缩预览卡
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: _CalendarLivePreview(settings: settings),
+          // 顶部置顶固定：与主页 100% 同源的 7 天实时预览卡（调任何参数实时所见即所得）
+          Container(
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+            decoration: BoxDecoration(
+              color: t.paper,
+              border: Border(
+                bottom: BorderSide(
+                  color: t.lineSoft.withValues(alpha: 0.75),
+                  width: 1.0,
+                ),
+              ),
+            ),
+            child: _CalendarLivePreview(
+              settings: settings,
+              previewPooper: poopers.isNotEmpty ? poopers.first : null,
+            ),
           ),
+          Expanded(
+            child: ListView(
+              padding: EdgeInsets.fromLTRB(0, 4, 0, 32 + bottomInset),
+              children: [
 
           // ---------------- 视图与布局 ----------------
           const SettingsSectionLabel('视图与布局'),
@@ -150,205 +171,156 @@ class CalendarSettingsPage extends ConsumerWidget {
               ),
             ],
           ),
+              ],
+            ),
+          ),
         ],
       ),
     );
   }
 }
 
-/// 7 天所见即所得的微缩日历预览卡
-class _CalendarLivePreview extends StatelessWidget {
-  const _CalendarLivePreview({required this.settings});
+/// 与主页日历 100% 同源的 7 天实时预览卡（直接复用 [WeekdayHeader] 与 [CalendarGrid]）。
+class _CalendarLivePreview extends StatefulWidget {
+  const _CalendarLivePreview({
+    required this.settings,
+    this.previewPooper,
+  });
 
   final Settings settings;
+  final Pooper? previewPooper;
+
+  @override
+  State<_CalendarLivePreview> createState() => _CalendarLivePreviewState();
+}
+
+class _CalendarLivePreviewState extends State<_CalendarLivePreview> {
+  DateTime _selectedDate = DateTime(2026, 11, 19);
 
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
-    final isMon = settings.weekStart == WeekStart.monday;
+    final settings = widget.settings;
+    final anchorToday = DateTime(2026, 11, 18);
+    final days = weekDaysOf(_selectedDate, settings.weekStart);
 
-    // 模拟 7 天周数据
-    final weekLabels = isMon
-        ? const ['一', '二', '三', '四', '五', '六', '日']
-        : const ['日', '一', '二', '三', '四', '五', '六'];
+    final pooper = widget.previewPooper ??
+        Pooper(
+          id: 'preview_pooper',
+          name: '我',
+          isDefault: true,
+          sortOrder: 0,
+          createdAt: DateTime(2026, 1, 1),
+          updatedAtMs: 0,
+          archiveUpdatedAtMs: 0,
+        );
 
-    final dayNumbers = isMon
-        ? const [19, 20, 21, 22, 23, 24, 25]
-        : const [18, 19, 20, 21, 22, 23, 24];
+    final badges = <String, List<PooperCount>>{
+      dayKey(DateTime(2026, 11, 17)): [PooperCount(pooper: pooper, count: 1)],
+      dayKey(DateTime(2026, 11, 19)): [PooperCount(pooper: pooper, count: 2)],
+      dayKey(DateTime(2026, 11, 21)): [PooperCount(pooper: pooper, count: 1)],
+    };
 
-    // 缩放基数
-    final textScale = settings.calendarTextSize.scale;
-
-    return Container(
-      decoration: BoxDecoration(
-        color: t.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: t.lineSoft),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x0C2D1B0D),
-            blurRadius: 10,
-            offset: Offset(0, 3),
-          ),
-        ],
+    final holidays = <String, Holiday>{
+      dayKey(DateTime(2026, 11, 21)): const Holiday(
+        date: '2026-11-21',
+        name: '周末',
+        isOffDay: true,
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Icon(LucideIcons.sparkles, size: 14, color: t.brandInk),
-              const SizedBox(width: 6),
-              Text(
-                '日历视觉效果实时预览',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: t.ink,
-                ),
-              ),
-              const Spacer(),
-              Text(
-                settings.defaultCalendarMode == CalendarMode.month ? '月历模式' : '周历模式',
-                style: TextStyle(fontSize: 11, color: t.ink3),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          // 星期表头
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
-            children: [
-              for (int i = 0; i < 7; i++)
-                Expanded(
-                  child: Center(
+      dayKey(DateTime(2026, 11, 22)): const Holiday(
+        date: '2026-11-22',
+        name: '周末',
+        isOffDay: true,
+      ),
+    };
+
+    final previewView = CalendarViewState(
+      selectedDate: _selectedDate,
+      visibleMonth: DateTime(2026, 11),
+      mode: settings.defaultCalendarMode,
+    );
+
+    return RepaintBoundary(
+      child: Container(
+        decoration: BoxDecoration(
+          color: t.surface,
+          borderRadius: BorderRadius.circular(PoopRadii.card),
+          border: Border.all(color: t.line, width: 1.1),
+          boxShadow: [
+            BoxShadow(
+              color: t.isDark
+                  ? Colors.black.withValues(alpha: 0.25)
+                  : const Color(0x0E2D1B0D),
+              blurRadius: 12,
+              offset: const Offset(0, 3),
+            ),
+          ],
+        ),
+        padding: const EdgeInsets.fromLTRB(6, 10, 6, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Row(
+                children: [
+                  Icon(LucideIcons.sparkles, size: 13.5, color: t.brandInk),
+                  const SizedBox(width: 6),
+                  Text(
+                    '日历实时预览（可点击切换选中）',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: t.ink,
+                    ),
+                  ),
+                  const Spacer(),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: t.brandSoft,
+                      borderRadius: BorderRadius.circular(PoopRadii.pill),
+                    ),
                     child: Text(
-                      weekLabels[i],
+                      settings.defaultCalendarMode == CalendarMode.month
+                          ? '月历模式'
+                          : '周历模式',
                       style: TextStyle(
                         fontSize: 10.5,
-                        fontWeight: FontWeight.w600,
-                        color: _isWeekend(i, isMon) && settings.weekendBrandColor
-                            ? t.brandInk
-                            : t.ink3,
+                        fontWeight: FontWeight.w700,
+                        color: t.brandInk,
                       ),
                     ),
                   ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          // 模拟的 7 个微缩日期格子
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
-            children: [
-              for (int i = 0; i < 7; i++)
-                Expanded(
-                  child: Container(
-                    height: 52,
-                    margin: const EdgeInsets.symmetric(horizontal: 2),
-                    decoration: BoxDecoration(
-                      color: i == 3 ? t.brandSoft.withValues(alpha: 0.5) : t.paper,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: i == 3 ? t.brandInk.withValues(alpha: 0.3) : t.lineSoft,
-                        width: i == 3 ? 1.0 : 0.6,
-                      ),
-                    ),
-                    child: Stack(
-                      children: [
-                        // 休 / 班 角标
-                        if (settings.showHolidayTags && (i == 5 || i == 6))
-                          Positioned(
-                            top: 2,
-                            left: 3,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 2.5,
-                                vertical: 0.5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFE55D5D),
-                                borderRadius: BorderRadius.circular(3),
-                              ),
-                              child: const Text(
-                                '休',
-                                style: TextStyle(
-                                  fontSize: 8,
-                                  fontWeight: FontWeight.w700,
-                                  color: Colors.white,
-                                  height: 1.1,
-                                ),
-                              ),
-                            ),
-                          ),
-                        // 日期数字
-                        Positioned(
-                          top: 4,
-                          right: 5,
-                          child: Text(
-                            '${dayNumbers[i]}',
-                            style: TextStyle(
-                              fontSize: 12 * textScale,
-                              fontWeight: i == 3 ? FontWeight.w800 : FontWeight.w600,
-                              color: _isWeekend(i, isMon) && settings.weekendBrandColor
-                                  ? t.brandInk
-                                  : t.ink,
-                            ),
-                          ),
-                        ),
-                        // 格内头像与次数模拟
-                        if (settings.showBadges && (i == 1 || i == 3 || i == 5))
-                          Positioned(
-                            bottom: 4,
-                            left: 0,
-                            right: 0,
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Container(
-                                  width: 13,
-                                  height: 13,
-                                  decoration: BoxDecoration(
-                                    color: t.brandInk,
-                                    shape: BoxShape.circle,
-                                  ),
-                                  alignment: Alignment.center,
-                                  child: const Text(
-                                    '我',
-                                    style: TextStyle(fontSize: 8),
-                                  ),
-                                ),
-                                const SizedBox(width: 2),
-                                Text(
-                                  i == 3 ? '2' : '1',
-                                  style: TextStyle(
-                                    fontSize: 9.5 * textScale,
-                                    fontWeight: FontWeight.w800,
-                                    color: t.brandInk,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            WeekdayHeader(
+              weekStart: settings.weekStart,
+              weekendBrandColor: settings.weekendBrandColor,
+            ),
+            CalendarGrid(
+              days: days,
+              monthAnchor: settings.defaultCalendarMode == CalendarMode.month
+                  ? DateTime(2026, 11)
+                  : null,
+              view: previewView,
+              settings: settings,
+              badges: badges,
+              holidays: holidays,
+              today: anchorToday,
+              weekMode: settings.defaultCalendarMode == CalendarMode.week,
+              onSelectDay: (d) => setState(() => _selectedDate = d),
+            ),
+          ],
+        ),
       ),
     );
-  }
-
-  static bool _isWeekend(int index, bool isMon) {
-    if (isMon) {
-      return index == 5 || index == 6; // 六、日
-    } else {
-      return index == 0 || index == 6; // 日、六
-    }
   }
 }
 

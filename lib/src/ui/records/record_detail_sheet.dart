@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -12,13 +14,15 @@ import '../../data/record_edits.dart';
 import '../../domain/record_state.dart';
 import '../../providers.dart';
 import '../../state/calendar_data.dart';
+import '../../state/data_refresh.dart';
 import '../../theme/tokens.dart';
-import '../widgets/expand_toggle_button.dart';
 import '../widgets/poop_button_icon.dart';
 import '../widgets/pooper_picker.dart';
 import '../widgets/sheet_shell.dart';
+import '../widgets/time_card.dart';
 import 'note_composer.dart';
 import 'pick_datetime.dart';
+import 'record_form_widgets.dart';
 
 /// 记录详情 / 编辑弹层（视觉稿 ⑤）。
 ///
@@ -46,6 +50,7 @@ Future<void> showRecordDetailSheet(
     context: context,
     backgroundColor: Colors.transparent,
     isScrollControlled: true,
+    useSafeArea: true,
     builder: (_) => RecordDetailSheet(recordId: recordId),
   );
 }
@@ -156,7 +161,7 @@ class _Body extends ConsumerWidget {
         ],
       ),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -164,8 +169,8 @@ class _Body extends ConsumerWidget {
             const SheetFieldLabel(text: '记录对象'),
             PooperPickerRow(
               selectedId: r.pooperId,
-              // 这条记录可能属于一个已归档的人，得把他放出来，
-              // 否则"当前选中"的高亮没地方落。
+              // 仅当这条记录原本属于某位已归档成员时才把 TA 放出来维持选中高亮，
+              // 其他已归档成员不再作为可选项暴露，防止误选。
               includeArchived: true,
               onPick: (p) => _changePooper(context, ref, p),
             ),
@@ -177,7 +182,7 @@ class _Body extends ConsumerWidget {
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 Expanded(
-                  child: _TimeCard(
+                  child: TimeCard(
                     label: '开始时间',
                     value: hhmm(r.startedAt),
                     action: '修改',
@@ -204,7 +209,7 @@ class _Body extends ConsumerWidget {
                   ),
                 ),
                 Expanded(
-                  child: _TimeCard(
+                  child: TimeCard(
                     label: '结束时间',
                     value: r.endedAt == null
                         ? _endPlaceholder(state)
@@ -291,7 +296,7 @@ class _Body extends ConsumerWidget {
               children: [
                 const SheetFieldLabel(
                   text: '便便感受',
-                  trailing: '点选添加便便感受 · 点击取消',
+                  trailing: '轻点切换',
                 ),
                 const Spacer(),
                 GestureDetector(
@@ -327,7 +332,7 @@ class _Body extends ConsumerWidget {
                 templates: templates,
                 existingTagNotes: existingTagNotes,
                 onToggleTag: (item) async {
-                  HapticFeedback.selectionClick();
+                  unawaited(HapticFeedback.selectionClick());
                   final existing = existingTagNotes[item.content];
                   if (existing != null) {
                     // 已有该主题，再次点击卸下
@@ -337,6 +342,7 @@ class _Body extends ConsumerWidget {
                     await ref.read(databaseProvider).addNote(r.id, item.content);
                     await ref.read(databaseProvider).bumpNoteTemplate(item.content);
                   }
+                  if (!context.mounted) return;
                   _refresh(ref);
                 },
               ),
@@ -367,6 +373,7 @@ class _Body extends ConsumerWidget {
                     NoteComposer(
                       onSubmit: (text) async {
                         await ref.read(databaseProvider).addNote(r.id, text);
+                        if (!context.mounted) return;
                         _refresh(ref);
                         // 提交后下一帧自动平滑滚动到底部，保证最新添加的备注和输入框始终可见
                         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -381,8 +388,6 @@ class _Body extends ConsumerWidget {
                         });
                       },
                     ),
-                    // 底部避让间距充足留白，保证滚动到底部时「添加备注」整个按钮完整舒展，绝不被吸底栏紧贴或遮挡
-                    const SizedBox(height: 52),
                   ],
                 );
               },
@@ -407,18 +412,9 @@ class _Body extends ConsumerWidget {
   //  各处的写入。每一个都走同一条路：写库 → invalidate → 报错就弹 SnackBar。
   // ==========================================================================
 
-  /// 写完之后把所有受影响的缓存打掉。
-  ///
-  /// 这里必须同时刷**详情自己**和日历那边的缓存 ——
-  /// 只刷一边的话，弹层里改完关掉，日历上的徽标还是旧的。
+  /// 写完之后把所有受影响的缓存打掉（含历史列表与当日列表）。
   void _refresh(WidgetRef ref) {
-    ref.invalidate(recordDetailProvider(recordId));
-    ref.invalidate(monthBadgesProvider);
-    ref.invalidate(weekBadgesProvider);
-    ref.invalidate(dayRecordsProvider);
-    ref.invalidate(staleRecordsProvider);
-    ref.invalidate(noteTemplatesProvider);
-    ref.invalidate(allPoopersProvider);
+    invalidateAllRecordProviders(ref, recordId: recordId);
   }
 
   String get recordId => detail.record.id;
@@ -500,100 +496,11 @@ class _Body extends ConsumerWidget {
     WidgetRef ref,
     String recordId,
   ) async {
-    final t = context.tokens;
-    final controller = TextEditingController();
-
-    final String? text;
-    try {
-      text = await showDialog<String>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          backgroundColor: t.paper,
-          surfaceTintColor: Colors.transparent,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-            side: BorderSide(color: t.lineSoft),
-          ),
-          title: Text(
-            '自定义便便感受',
-            style: displayStyle(
-              size: 17.5,
-              letterSpacing: 0.5,
-              color: t.ink,
-            ),
-          ),
-          content: TextField(
-            controller: controller,
-            autofocus: true,
-            maxLength: 20,
-            style: TextStyle(fontSize: 14.5, color: t.ink),
-            decoration: InputDecoration(
-              hintText: '比如：很顺畅、拉肚子、干硬',
-              hintStyle: TextStyle(fontSize: 13, color: t.ink3),
-              filled: true,
-              fillColor: t.surface,
-              counterText: '',
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: 12,
-              ),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(color: t.lineSoft),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(color: t.lineSoft),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(color: t.brandInk, width: 1.5),
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: Text(
-                '取消',
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w600,
-                  color: t.ink3,
-                ),
-              ),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: t.brandFill,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              ),
-              onPressed: () {
-                final val = controller.text.trim();
-                Navigator.of(ctx).pop(val.isEmpty ? null : val);
-              },
-              child: const Text(
-                '添加并选用',
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
-                  color: Colors.white,
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
-    } finally {
-      controller.dispose();
-    }
-
+    final text = await promptNewNoteTopicDialog(context);
     if (text == null || !context.mounted) return;
     await ref.read(databaseProvider).createNoteTemplate(text);
     await ref.read(databaseProvider).addNote(recordId, text);
+    if (!context.mounted) return;
     ref.invalidate(noteTemplatesProvider);
     _refresh(ref);
   }
@@ -629,28 +536,19 @@ class _Body extends ConsumerWidget {
   }
 
   Future<void> _deleteRecord(BuildContext context, WidgetRef ref) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('删除这条记录？'),
-        content: const Text('备注会一起删掉，不能撤销。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+    final ok = await showPoopConfirmDialog(
+      context,
+      title: '删除这条记录？',
+      content: '备注会一起删掉，不能撤销。',
+      confirmLabel: '删除',
+      destructive: true,
     );
     if (ok != true || !context.mounted) return;
 
     await ref.read(databaseProvider).deleteRecord(recordId);
+    if (!context.mounted) return;
     _refresh(ref);
-    if (context.mounted) Navigator.of(context).pop();
+    Navigator.of(context).pop();
   }
 
   /// 把这条进行中的记录就地结束掉 —— 底部「完成打卡」按钮的真正动作。
@@ -670,8 +568,8 @@ class _Body extends ConsumerWidget {
       return;
     }
 
-    _refresh(ref);
     if (context.mounted) {
+      _refresh(ref);
       _toast(context, '已记录 ${hhmm(endedAt)} 为结束时间');
     }
     if (navigator.mounted) navigator.pop();
@@ -715,138 +613,6 @@ Future<String?> _promptText(
     );
   } finally {
     controller.dispose();
-  }
-}
-
-/// 精致手帐质感的「开始 / 结束」时间卡片。
-class _TimeCard extends StatefulWidget {
-  const _TimeCard({
-    required this.label,
-    required this.value,
-    this.action = '修改',
-    required this.onTap,
-    this.empty = false,
-    this.icon = LucideIcons.clock,
-  });
-
-  final String label;
-  final String value;
-  final String action;
-  final VoidCallback onTap;
-  final bool empty;
-  final IconData icon;
-
-  @override
-  State<_TimeCard> createState() => _TimeCardState();
-}
-
-class _TimeCardState extends State<_TimeCard> {
-  bool _pressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = context.tokens;
-    final isDone = !widget.empty;
-
-    return GestureDetector(
-      onTapDown: (_) => setState(() => _pressed = true),
-      onTapUp: (_) => setState(() => _pressed = false),
-      onTapCancel: () => setState(() => _pressed = false),
-      onTap: widget.onTap,
-      behavior: HitTestBehavior.opaque,
-      child: AnimatedScale(
-        scale: _pressed ? 0.97 : 1.0,
-        duration: PoopMotions.pressDuration,
-        curve: PoopMotions.pressCurve,
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(13, 11, 13, 11),
-          decoration: BoxDecoration(
-            color: t.surface,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: widget.empty ? t.line : t.lineSoft,
-              width: widget.empty ? 1.2 : 1.0,
-            ),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x0A2D1B0D),
-                blurRadius: 8,
-                offset: Offset(0, 2),
-              ),
-            ],
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // 顶部行：图标（颜色始终统一为品牌焦糖色，绝对对称） + 标签 + 右侧操作小胶囊
-              Row(
-                children: [
-                  Icon(
-                    widget.icon,
-                    size: 13,
-                    color: t.brandInk,
-                  ),
-                  const SizedBox(width: 5),
-                  Text(
-                    widget.label,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: t.ink3,
-                      letterSpacing: 0.3,
-                    ),
-                  ),
-                  const Spacer(),
-                  // 右侧动作胶囊（统一显示「修改」，整洁纯粹）
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
-                    decoration: BoxDecoration(
-                      color: t.paperDeep,
-                      borderRadius: BorderRadius.circular(PoopRadii.pill),
-                    ),
-                    child: Text(
-                      widget.action,
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w700,
-                        color: t.ink3,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              // 主时间文字区域（采用固定 32px 高度锁定，彻底杜绝有无结束时间引起的卡片高度跳动！）
-              SizedBox(
-                height: 32,
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: isDone
-                      ? Text(
-                          widget.value,
-                          style: displayStyle(
-                            size: 23,
-                            letterSpacing: 0.5,
-                            color: t.ink,
-                          ),
-                        )
-                      : Text(
-                          widget.value,
-                          style: TextStyle(
-                            fontSize: 15.5,
-                            fontWeight: FontWeight.w700,
-                            color: t.ink3,
-                            letterSpacing: 0.2,
-                          ),
-                        ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 }
 
@@ -1076,7 +842,6 @@ class _DetailTopicGrid extends StatefulWidget {
 
 class _DetailTopicGridState extends State<_DetailTopicGrid> {
   bool _expanded = false;
-  static const int kDefaultVisibleCount = 8;
 
   @override
   Widget build(BuildContext context) {
@@ -1090,7 +855,7 @@ class _DetailTopicGridState extends State<_DetailTopicGrid> {
     // 现在位置不动，只用颜色 + 阴影 + 文字颜色表达选中，反馈就干净了。
     final sortedTemplates = widget.templates;
 
-    final hasOverflow = sortedTemplates.length > 7;
+    final hasOverflow = sortedTemplates.length > 8;
 
     Widget wrapWidget = Wrap(
       spacing: 8,
@@ -1117,30 +882,31 @@ class _DetailTopicGridState extends State<_DetailTopicGrid> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         AnimatedSize(
-          duration: const Duration(milliseconds: 240),
+          duration: const Duration(milliseconds: 220),
           curve: Curves.easeOutCubic,
           alignment: Alignment.topCenter,
           child: Stack(
-            clipBehavior: Clip.hardEdge,
+            clipBehavior: _expanded ? Clip.none : Clip.hardEdge,
             children: [
+              // 折叠态保留完整 2 行高度（92px）且不缩进右侧宽度，前两行直接清晰可点
               ConstrainedBox(
                 constraints: _expanded
                     ? const BoxConstraints()
-                    : const BoxConstraints(maxHeight: 78),
-                child: Padding(
-                  padding: EdgeInsets.only(right: !_expanded ? 28 : 0),
-                  child: ClipRect(
+                    : const BoxConstraints(maxHeight: 92),
+                child: ClipRect(
+                  clipBehavior: _expanded ? Clip.none : Clip.hardEdge,
+                  child: Padding(
+                    padding: EdgeInsets.only(bottom: _expanded ? 10 : 0),
                     child: wrapWidget,
                   ),
                 ),
               ),
-              // 折叠状态下底部平滑渐隐遮罩并在右下角展示微悬浮圆形展开按钮
-              if (!_expanded) ...[
+              if (!_expanded)
                 Positioned(
                   left: 0,
                   right: 0,
                   bottom: 0,
-                  height: 36,
+                  height: 22,
                   child: IgnorePointer(
                     child: Container(
                       decoration: BoxDecoration(
@@ -1149,48 +915,60 @@ class _DetailTopicGridState extends State<_DetailTopicGrid> {
                           end: Alignment.bottomCenter,
                           colors: [
                             t.paper.withValues(alpha: 0.0),
-                            t.paper.withValues(alpha: 0.82),
+                            t.paper.withValues(alpha: 0.92),
                             t.paper,
                           ],
-                          stops: const [0.0, 0.5, 1.0],
+                          stops: const [0.0, 0.65, 1.0],
                         ),
                       ),
                     ),
                   ),
                 ),
-                Positioned(
-                  right: 2,
-                  bottom: 2,
-                  child: ExpandToggleButton(
-                    isExpanded: false,
-                    onToggle: () {
-                      HapticFeedback.selectionClick();
-                      setState(() => _expanded = true);
-                    },
-                    size: 22,
-                    semanticLabel: '展开全部感受',
-                  ),
-                ),
-              ],
             ],
           ),
         ),
-        // 展开状态下在底部右侧呈现微悬浮圆形收起按钮
-        if (_expanded) ...[
-          const SizedBox(height: 6),
-          Align(
-            alignment: Alignment.centerRight,
-            child: ExpandToggleButton(
-              isExpanded: true,
-              onToggle: () {
-                HapticFeedback.selectionClick();
-                setState(() => _expanded = false);
-              },
-              size: 22,
-              semanticLabel: '收起感受',
+        const SizedBox(height: 6),
+        Center(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {
+              HapticFeedback.selectionClick();
+              setState(() => _expanded = !_expanded);
+            },
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              decoration: BoxDecoration(
+                color: _expanded ? t.paperDeep : t.brandSoft,
+                borderRadius: BorderRadius.circular(PoopRadii.pill),
+                border: Border.all(
+                  color: _expanded
+                      ? t.lineSoft
+                      : t.brand.withValues(alpha: 0.22),
+                  width: 0.8,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    _expanded ? '收起感受' : '展开全部 (${sortedTemplates.length})',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: _expanded ? t.ink3 : t.brandInk,
+                    ),
+                  ),
+                  const SizedBox(width: 3),
+                  Icon(
+                    _expanded ? LucideIcons.chevronUp : LucideIcons.chevronDown,
+                    size: 13,
+                    color: _expanded ? t.ink3 : t.brandInk,
+                  ),
+                ],
+              ),
             ),
           ),
-        ],
+        ),
       ],
     );
   }

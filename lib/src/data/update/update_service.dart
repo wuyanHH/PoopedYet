@@ -62,17 +62,27 @@ class UpdateService {
       HttpClient? client;
       try {
         client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
-        final request = await client.getUrl(Uri.parse(urlStr));
+        final request = await client
+            .getUrl(Uri.parse(urlStr))
+            .timeout(const Duration(seconds: 12));
         // GitHub API 要求提供 User-Agent
         request.headers.set('User-Agent', 'PoopedYet-App');
         request.headers.set('Accept', 'application/vnd.github.v3+json');
 
-        final response = await request.close();
+        final response =
+            await request.close().timeout(const Duration(seconds: 15));
         if (response.statusCode != 200) {
+          await response.drain<void>();
+          if (attempt == 0 && response.statusCode >= 500) {
+            throw HttpException('HTTP ${response.statusCode}');
+          }
           return null;
         }
 
-        final bodyStr = await response.transform(utf8.decoder).join();
+        final bodyStr = await response
+            .transform(utf8.decoder)
+            .join()
+            .timeout(const Duration(seconds: 15));
         final Map<String, dynamic> json = jsonDecode(bodyStr);
 
         final tagName = json['tag_name'] as String? ?? '';

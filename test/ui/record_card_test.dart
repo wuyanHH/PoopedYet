@@ -29,6 +29,8 @@ void main() {
         archivedAt: archived == null ? null : DateTime(2026, 1, 1),
         sortOrder: 0,
         createdAt: DateTime(2026, 1, 1),
+        updatedAtMs: 0,
+        archiveUpdatedAtMs: 0,
       );
 
   RecordDetail detail({
@@ -45,6 +47,7 @@ void main() {
         endedAt: endedAt,
         endUnknown: endUnknown,
         createdAt: DateTime(2026, 2, 11, 9, 12),
+        updatedAtMs: 0,
       ),
       pooper: person(),
       notes: notes,
@@ -149,6 +152,7 @@ void main() {
               content: '开冲，很顺畅',
               notedAt: DateTime(2026, 2, 11, 9, 14),
               createdAt: DateTime(2026, 2, 11, 9, 14),
+              updatedAtMs: 0,
             ),
             PoopNote(
               id: 'n2',
@@ -156,6 +160,7 @@ void main() {
               content: '昨晚火锅太辣了',
               notedAt: DateTime(2026, 2, 11, 9, 20),
               createdAt: DateTime(2026, 2, 11, 9, 20),
+              updatedAtMs: 0,
             ),
           ],
         ),
@@ -184,6 +189,7 @@ void main() {
           endedAt: DateTime(2026, 2, 11, 9, 26),
           endUnknown: false,
           createdAt: DateTime(2026, 2, 11, 9, 12),
+          updatedAtMs: 0,
         ),
         pooper: person(archived: '2026-01-01'),
         notes: const [],
@@ -239,5 +245,6 @@ PoopRecord _rec({
     endedAt: endedAt,
     endUnknown: endUnknown,
     createdAt: DateTime(2026, 2, 11, 9, 12),
+    updatedAtMs: 0,
   );
 }

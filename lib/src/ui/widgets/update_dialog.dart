@@ -101,10 +101,11 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
       contentPadding: const EdgeInsets.fromLTRB(20, 22, 20, 16),
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 400),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
             _header(t, r, dateStr),
             const SizedBox(height: 13),
             _summaryCard(t, r, recommended),
@@ -224,7 +225,8 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
                 ),
               ),
             ],
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -584,7 +586,6 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
     required UpdateDownloadController controller,
   }) {
     final inApp = UpdateDownloadController.supportsInAppInstall;
-    final canDownloadInApp = inApp && recommended != null;
 
     if (downloading) {
       return Row(
@@ -674,14 +675,12 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
 
     // 未开始 / 已取消 / 失败：主按钮是下载（或重试），没法应用内下载时退回发布页。
     final String primaryLabel;
-    if (canDownloadInApp) {
+    if (inApp && recommended != null) {
       if (failed) {
         primaryLabel = '重试下载';
-      } else if (recommended != null) {
+      } else {
         // 体积已经在摘要卡里了，按钮上只留架构 —— 否则小屏按钮文字会挤爆。
         primaryLabel = '立即下载 · ${recommended.archType}';
-      } else {
-        primaryLabel = '立即下载';
       }
     } else {
       primaryLabel = '前往发布页';
@@ -705,9 +704,7 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
           flex: 5,
           child: FilledButton(
             onPressed: () {
-              // `recommended != null` 必须在这里再判一次：Dart 不会因为
-              // canDownloadInApp 这个组合布尔量就把 recommended 提升为非空。
-              if (canDownloadInApp && recommended != null) {
+              if (inApp && recommended != null) {
                 controller.start(release: r, asset: recommended);
               } else {
                 UpdateService.openUrl(r.htmlUrl);

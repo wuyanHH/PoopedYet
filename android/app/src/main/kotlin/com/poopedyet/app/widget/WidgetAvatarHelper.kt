@@ -143,7 +143,13 @@ object WidgetAvatarHelper {
         val avatarFingerprint = if (avatar.isEmpty() || avatar == "null") {
             "-"
         } else {
-            "${avatar.length}:${avatar.first()}:${avatar.last()}"
+            val len = avatar.length
+            buildString {
+                append(len)
+                for (i in 0 until 8) {
+                    append(':').append(avatar[(len - 1) * i / 7])
+                }
+            }
         }
         return buildString {
             append(member.optString("id", ""))
@@ -300,6 +306,9 @@ object WidgetAvatarHelper {
         }
         val dstRect = Rect(0, 0, targetSize, targetSize)
         canvas.drawBitmap(source, srcRect, dstRect, paint)
+        if (!source.isRecycled) {
+            source.recycle()
+        }
 
         return output
     }

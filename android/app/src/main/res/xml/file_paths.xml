@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <root-path name="root" path="." />
+    <!-- 仅共享应用内私有目录与缓存目录（满足安装包更新与本地备份分享），遵循最小权限原则 -->
     <files-path name="files" path="." />
     <files-path name="flutter_docs" path="../app_flutter" />
     <external-files-path name="external_files" path="." />

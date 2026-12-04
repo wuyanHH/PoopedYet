@@ -43,9 +43,9 @@ class NoteTemplatePage extends ConsumerWidget {
                 await HapticFeedback.lightImpact();
                 final db = ref.read(databaseProvider);
                 await db.sortNoteTemplatesByUse();
+                if (!context.mounted) return;
                 ref.invalidate(noteTemplatesProvider);
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context)
+                ScaffoldMessenger.of(context)
                     ..clearSnackBars()
                     ..showSnackBar(
                       SnackBar(
@@ -53,8 +53,7 @@ class NoteTemplatePage extends ConsumerWidget {
                         behavior: SnackBarBehavior.floating,
                         backgroundColor: t.ink,
                       ),
-                    );
-                }
+                );
               },
               borderRadius: BorderRadius.circular(11),
               child: SizedBox(
@@ -119,8 +118,9 @@ class NoteTemplatePage extends ConsumerWidget {
 
   static Future<void> promptNew(BuildContext context, WidgetRef ref) async {
     final text = await _promptText(context, title: '新建便便感受', initial: '');
-    if (text == null) return;
+    if (text == null || !context.mounted) return;
     await ref.read(databaseProvider).createNoteTemplate(text);
+    if (!context.mounted) return;
     ref.invalidate(noteTemplatesProvider);
   }
 

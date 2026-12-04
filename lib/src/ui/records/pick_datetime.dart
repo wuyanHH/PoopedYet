@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -134,7 +136,7 @@ class _CustomDateTimePickerSheetState
       setState(() {
         _selectedDay = DateTime(picked.year, picked.month, picked.day);
       });
-      HapticFeedback.selectionClick();
+      unawaited(HapticFeedback.selectionClick());
     }
   }
 
@@ -146,6 +148,7 @@ class _CustomDateTimePickerSheetState
     return SheetShell(
       title: '调整记录时间',
       subtitle: hasBaseStart ? '时分双滚轮微调 · 可基于开始时间一键快捷加时' : '时分双滚轮精密微调，一次确认保存',
+      scrollable: true,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 20),
         child: Column(
@@ -473,9 +476,9 @@ class _CustomDateTimePickerSheetState
               child: Container(
                 height: 48,
                 decoration: BoxDecoration(
-                  gradient: PoopMotions.brandGradient,
+                  gradient: t.brandGradient,
                   borderRadius: BorderRadius.circular(15),
-                  boxShadow: PoopMotions.brandShadow,
+                  boxShadow: t.brandShadow,
                 ),
                 alignment: Alignment.center,
                 child: const Row(
@@ -505,44 +508,6 @@ class _CustomDateTimePickerSheetState
 
   static String _wd(DateTime d) =>
       const ['一', '二', '三', '四', '五', '六', '日'][d.weekday - 1];
-}
-
-class _TimeDigitCard extends StatelessWidget {
-  const _TimeDigitCard({required this.digit, required this.unit});
-
-  final String digit;
-  final String unit;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = context.tokens;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.baseline,
-      textBaseline: TextBaseline.alphabetic,
-      children: [
-        Text(
-          digit,
-          style: TextStyle(
-            fontSize: 34,
-            fontWeight: FontWeight.w800,
-            color: t.ink,
-            height: 1.0,
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
-        ),
-        const SizedBox(width: 3),
-        Text(
-          unit,
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            color: t.ink3,
-          ),
-        ),
-      ],
-    );
-  }
 }
 
 class _PresetChip extends StatefulWidget {

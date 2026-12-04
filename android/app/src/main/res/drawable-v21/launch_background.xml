@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 屙了么原生冷启动背景 (API 21+)：第 0 毫秒直接居中呈现品牌启动图元，彻底根除纯色空白遮盖 -->
+<!-- 屙了么原生冷启动背景 (API 21+)：暖纸底色 + 居中品牌插画，消除冷启动空白 -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:drawable="@color/splash_background" />
     <item>

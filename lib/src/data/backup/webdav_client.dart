@@ -2,7 +2,21 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../update/app_version.dart';
 import 'webdav_config.dart';
+
+/// HTTP 412 条件请求冲突异常：表示远端同步文件已被另一台设备抢先修改，需重拉合并后重试。
+class WebDavPreconditionFailedException extends HttpException {
+  WebDavPreconditionFailedException([super.message = '云端文件已被其他设备更新 (HTTP 412)']);
+}
+
+/// 下载同步文件的结果（携带内容与可选 HTTP ETag 用于乐观锁回写）。
+class WebDavDownloadResult {
+  const WebDavDownloadResult({required this.content, this.etag});
+
+  final String content;
+  final String? etag;
+}
 
 /// 远端备份文件条目。
 class WebDavRemoteFile {
@@ -48,6 +62,7 @@ class WebDavClient {
 
   static const Duration _connectTimeout = Duration(seconds: 12);
   static const Duration _responseTimeout = Duration(seconds: 25);
+  static String get _userAgent => 'PoopedYet/$kAppVersion';
 
   HttpClient _createHttpClient() {
     final client = HttpClient();
@@ -104,7 +119,7 @@ class WebDavClient {
       final request = await client.openUrl('PROPFIND', uri).timeout(_connectTimeout);
       request.headers.set(HttpHeaders.authorizationHeader, _getAuthHeader());
       request.headers.set('Depth', '0');
-      request.headers.set(HttpHeaders.userAgentHeader, 'PoopedYet/0.1.2');
+      request.headers.set(HttpHeaders.userAgentHeader, _userAgent);
 
       final response = await request.close().timeout(_responseTimeout);
       final status = response.statusCode;
@@ -192,8 +207,8 @@ class WebDavClient {
   // ==========================================================================
 
   /// 确保远端备份目录存在，若不存在则逐级创建（MKCOL）。
-  Future<void> ensureRemoteDirectory() async {
-    final client = _createHttpClient();
+  Future<void> ensureRemoteDirectory({HttpClient? sharedClient}) async {
+    final client = sharedClient ?? _createHttpClient();
     try {
       final segments = _cleanDirPath
           .split('/')
@@ -205,24 +220,34 @@ class WebDavClient {
         currentPath += '/$segment';
         final dirUri = _buildDirUri(currentPath);
 
-        // 先 PROPFIND 检测
-        final checkReq = await client.openUrl('PROPFIND', dirUri);
+        // 先 PROPFIND 检测（带超时保护，避免无响应时永远挂死）
+        final checkReq =
+            await client.openUrl('PROPFIND', dirUri).timeout(_connectTimeout);
         checkReq.headers.set(HttpHeaders.authorizationHeader, _getAuthHeader());
         checkReq.headers.set('Depth', '0');
-        final checkResp = await checkReq.close();
+        checkReq.headers.set(HttpHeaders.userAgentHeader, _userAgent);
+        final checkResp = await checkReq.close().timeout(_responseTimeout);
         final status = checkResp.statusCode;
         await checkResp.drain<void>();
 
         if (status == 404) {
           // 不存在则 MKCOL 创建
-          final mkReq = await client.openUrl('MKCOL', dirUri);
+          final mkReq =
+              await client.openUrl('MKCOL', dirUri).timeout(_connectTimeout);
           mkReq.headers.set(HttpHeaders.authorizationHeader, _getAuthHeader());
-          final mkResp = await mkReq.close();
+          mkReq.headers.set(HttpHeaders.userAgentHeader, _userAgent);
+          final mkResp = await mkReq.close().timeout(_responseTimeout);
+          final mkStatus = mkResp.statusCode;
           await mkResp.drain<void>();
+          if (mkStatus != 201 && mkStatus != 200 && mkStatus != 405) {
+            throw HttpException('创建远端目录失败：HTTP $mkStatus');
+          }
         }
       }
     } finally {
-      client.close(force: true);
+      if (sharedClient == null) {
+        client.close(force: true);
+      }
     }
   }
 
@@ -231,27 +256,42 @@ class WebDavClient {
   // ==========================================================================
 
   /// 上传文件到 WebDAV 远端目录。
+  ///
+  /// 若传入 [expectedEtag]，将附加 `If-Match` 头进行并发乐观锁校验；
+  /// 若服务返回 HTTP 412 则抛出 [WebDavPreconditionFailedException]。
   Future<void> uploadFile({
     required String fileName,
     required String content,
+    String? expectedEtag,
   }) async {
-    await ensureRemoteDirectory();
-
     final client = _createHttpClient();
     try {
+      await ensureRemoteDirectory(sharedClient: client);
       final uri = _buildUri(fileName);
-      final request = await client.putUrl(uri).timeout(_connectTimeout);
-      request.headers.set(HttpHeaders.authorizationHeader, _getAuthHeader());
-      request.headers.set(HttpHeaders.contentTypeHeader, 'application/json; charset=utf-8');
-      request.headers.set(HttpHeaders.userAgentHeader, 'PoopedYet/0.1.2');
+      final status = await _putContent(
+        client: client,
+        uri: uri,
+        content: content,
+        expectedEtag: expectedEtag,
+      );
 
-      final bytes = utf8.encode(content);
-      request.contentLength = bytes.length;
-      request.add(bytes);
-
-      final response = await request.close().timeout(_responseTimeout);
-      final status = response.statusCode;
-      await response.drain<void>();
+      if (status == 412) {
+        throw WebDavPreconditionFailedException();
+      }
+      // 极少数轻量 WebDAV 服务（如部分只读头实现）对 If-Match 返回 501，此时优雅降级直写
+      if (status == 501 && expectedEtag != null && expectedEtag.isNotEmpty) {
+        final fallbackStatus = await _putContent(
+          client: client,
+          uri: uri,
+          content: content,
+        );
+        if (fallbackStatus != 200 &&
+            fallbackStatus != 201 &&
+            fallbackStatus != 204) {
+          throw HttpException('上传失败：HTTP $fallbackStatus');
+        }
+        return;
+      }
 
       if (status != 200 && status != 201 && status != 204) {
         throw HttpException('上传失败：HTTP $status');
@@ -259,6 +299,33 @@ class WebDavClient {
     } finally {
       client.close(force: true);
     }
+  }
+
+  Future<int> _putContent({
+    required HttpClient client,
+    required Uri uri,
+    required String content,
+    String? expectedEtag,
+  }) async {
+    final request = await client.putUrl(uri).timeout(_connectTimeout);
+    request.headers.set(HttpHeaders.authorizationHeader, _getAuthHeader());
+    request.headers.set(
+      HttpHeaders.contentTypeHeader,
+      'application/json; charset=utf-8',
+    );
+    request.headers.set(HttpHeaders.userAgentHeader, _userAgent);
+    if (expectedEtag != null && expectedEtag.isNotEmpty) {
+      request.headers.set(HttpHeaders.ifMatchHeader, expectedEtag);
+    }
+
+    final bytes = utf8.encode(content);
+    request.contentLength = bytes.length;
+    request.add(bytes);
+
+    final response = await request.close().timeout(_responseTimeout);
+    final status = response.statusCode;
+    await response.drain<void>();
+    return status;
   }
 
   // ==========================================================================
@@ -272,37 +339,34 @@ class WebDavClient {
       final uri = _buildUri(fileName);
       final request = await client.getUrl(uri).timeout(_connectTimeout);
       request.headers.set(HttpHeaders.authorizationHeader, _getAuthHeader());
-      request.headers.set(HttpHeaders.userAgentHeader, 'PoopedYet/0.1.2');
+      request.headers.set(HttpHeaders.userAgentHeader, _userAgent);
 
       final response = await request.close().timeout(_responseTimeout);
       if (response.statusCode != 200) {
+        await response.drain<void>();
         throw HttpException('下载失败：HTTP ${response.statusCode}');
       }
 
-      final content = await response.transform(utf8.decoder).join();
+      final content = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(_responseTimeout);
       return content;
     } finally {
       client.close(force: true);
     }
   }
 
-  /// 下载文件；**文件不存在时返回 null，而不是抛异常**。
-  ///
-  /// 同步流程必须能把这两件事分清楚：
-  ///
-  /// - 「云端还没有这份文件」= 第一次同步的正常开局，接着上传即可；
-  /// - 「网络不通 / 密码错了 / 服务器 500」= 必须报错中止。
-  ///
-  /// 如果这里也一律抛异常、调用方统一 catch 成 null，第二种情况就会被
-  /// 静默当成"云端是空的"，然后拿本地数据把云端**覆盖**掉 ——
-  /// 那是要用户丢数据的事故，不是"同步失败重试一下"那么轻。
-  Future<String?> downloadFileIfExists({required String fileName}) async {
+  /// 下载文件及其 HTTP ETag；**文件不存在时返回 null，而不是抛异常**。
+  Future<WebDavDownloadResult?> downloadFileIfExistsWithEtag({
+    required String fileName,
+  }) async {
     final client = _createHttpClient();
     try {
       final uri = _buildUri(fileName);
       final request = await client.getUrl(uri).timeout(_connectTimeout);
       request.headers.set(HttpHeaders.authorizationHeader, _getAuthHeader());
-      request.headers.set(HttpHeaders.userAgentHeader, 'PoopedYet/0.1.2');
+      request.headers.set(HttpHeaders.userAgentHeader, _userAgent);
 
       final response = await request.close().timeout(_responseTimeout);
 
@@ -315,7 +379,12 @@ class WebDavClient {
         throw HttpException('下载失败：HTTP ${response.statusCode}');
       }
 
-      return await response.transform(utf8.decoder).join();
+      final etag = response.headers.value(HttpHeaders.etagHeader);
+      final content = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(_responseTimeout);
+      return WebDavDownloadResult(content: content, etag: etag);
     } finally {
       client.close(force: true);
     }
@@ -333,17 +402,23 @@ class WebDavClient {
       final request = await client.openUrl('PROPFIND', uri).timeout(_connectTimeout);
       request.headers.set(HttpHeaders.authorizationHeader, _getAuthHeader());
       request.headers.set('Depth', '1');
-      request.headers.set(HttpHeaders.userAgentHeader, 'PoopedYet/0.1.2');
+      request.headers.set(HttpHeaders.userAgentHeader, _userAgent);
 
       final response = await request.close().timeout(_responseTimeout);
-      if (response.statusCode != 207 && response.statusCode != 200) {
+      if (response.statusCode == 404) {
+        await response.drain<void>();
         return [];
       }
+      if (response.statusCode != 207 && response.statusCode != 200) {
+        await response.drain<void>();
+        throw HttpException('获取备份列表失败：HTTP ${response.statusCode}');
+      }
 
-      final xmlBody = await response.transform(utf8.decoder).join();
+      final xmlBody = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(_responseTimeout);
       return _parsePropfindXml(xmlBody);
-    } catch (_) {
-      return [];
     } finally {
       client.close(force: true);
     }
@@ -443,6 +518,12 @@ class WebDavClient {
       request.headers.set(HttpHeaders.authorizationHeader, _getAuthHeader());
       final response = await request.close().timeout(_responseTimeout);
       await response.drain<void>();
+      if (response.statusCode >= 400 && response.statusCode != 404) {
+        throw HttpException(
+          '删除远端文件失败 (HTTP ${response.statusCode})',
+          uri: uri,
+        );
+      }
     } finally {
       client.close(force: true);
     }

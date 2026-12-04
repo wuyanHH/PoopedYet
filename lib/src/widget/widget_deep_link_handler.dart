@@ -7,8 +7,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/record_actions.dart';
 import '../providers.dart';
-import '../state/calendar_data.dart';
 import '../state/calendar_view.dart';
+import '../state/data_refresh.dart';
+import '../state/sync_state.dart';
 import 'widget_snapshot_service.dart';
 
 /// 桌面小组件请求主界面执行的 UI 动作
@@ -73,6 +74,10 @@ class WidgetDeepLinkHandler with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      // 回到前台时不仅检查排队的 DeepLink，还要主动失效本地记录与日历缓存：
+      // 桌面小组件的后台引擎（WidgetActionRunner）会绕过主进程直接修改 SQLite，
+      // 只有切回前台时重查一次，才能保证已结束的记录立即从「正在屙」变成「已完成」。
+      _invalidateDataProviders();
       unawaited(_checkPendingLink());
     }
   }
@@ -122,12 +127,22 @@ class WidgetDeepLinkHandler with WidgetsBindingObserver {
           if (recordId != null && recordId.isNotEmpty) {
             await db.endPoop(recordId);
           } else {
-            // 结束所有挂着的进行中记录
-            final actives = await (db.select(db.poopRecords)
-                  ..where((t) => t.endedAt.isNull() & t.endUnknown.equals(false)))
-                .get();
-            for (final a in actives) {
-              await db.endPoop(a.id);
+            // 缺少 recordId 时仅结束默认成员的进行中记录，避免误伤其他成员计时
+            final defPooper = await (db.select(db.poopers)
+                  ..where((t) => t.isDefault.equals(true)))
+                .getSingleOrNull();
+            if (defPooper != null) {
+              final actives = await (db.select(db.poopRecords)
+                    ..where(
+                      (t) =>
+                          t.pooperId.equals(defPooper.id) &
+                          t.endedAt.isNull() &
+                          t.endUnknown.equals(false),
+                    ))
+                  .get();
+              for (final a in actives) {
+                await db.endPoop(a.id);
+              }
             }
           }
           _invalidateDataProviders();
@@ -160,8 +175,14 @@ class WidgetDeepLinkHandler with WidgetsBindingObserver {
           debugPrint('[WIDGET-DEEPLINK] 已定位日历到今天');
         }
       } else if (uri.host == 'main') {
-        // 打开主页并切到今天
-        _ref.read(calendarViewProvider.notifier).selectDay(DateTime.now(), syncMonth: true);
+        // 仅唤醒主界面，保留用户当前浏览的日期上下文
+        _invalidateDataProviders();
+      } else if (uri.host == 'sync') {
+        // 通知栏或小组件后台引擎完成写库后的应用内刷新指令：
+        // 1. 失效数据缓存，不改变当前所在页签或日期；
+        // 2. 跨引擎写库不会触发主进程的 Drift tableUpdates，顺带通知同步协调器防抖推上云。
+        _invalidateDataProviders();
+        _ref.read(autoSyncCoordinatorProvider).scheduleDebouncedPush();
       }
     } catch (e) {
       debugPrint('[WIDGET-DEEPLINK] 处理小组件动作失败: $e');
@@ -169,9 +190,6 @@ class WidgetDeepLinkHandler with WidgetsBindingObserver {
   }
 
   void _invalidateDataProviders() {
-    _ref.invalidate(todayProvider);
-    _ref.invalidate(monthBadgesProvider);
-    _ref.invalidate(weekBadgesProvider);
-    _ref.invalidate(dayRecordsProvider);
+    invalidateAllRecordProviders(_ref);
   }
 }

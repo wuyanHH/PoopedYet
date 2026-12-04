@@ -63,15 +63,30 @@ class SheetShell extends StatelessWidget {
           maxHeight: maxSheetHeight,
           minHeight: 180.0, // 兜底最小高度，彻底根除虚拟机/模拟器环境下内容高度塌陷为0导致变灰不见的严重bug
         ),
-        child: Material(
-          color: t.paper,
-          borderRadius: const BorderRadius.vertical(
-            top: Radius.circular(PoopRadii.sheet),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: const BorderRadius.vertical(
+              top: Radius.circular(PoopRadii.sheet),
+            ),
+            // 底部弹层仅向顶部投射柔和环境阴影，避免 Material(elevation) 向下投射在键盘/底部切出异常横条阴影
+            boxShadow: [
+              BoxShadow(
+                color: t.isDark
+                    ? Colors.black.withValues(alpha: 0.45)
+                    : const Color(0x1E5E422A),
+                blurRadius: 32,
+                offset: const Offset(0, -8),
+              ),
+            ],
           ),
-          elevation: 6,
-          shadowColor: t.isDark ? Colors.black54 : const Color(0x332D1B0D),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
+          child: Material(
+            color: t.paper,
+            borderRadius: const BorderRadius.vertical(
+              top: Radius.circular(PoopRadii.sheet),
+            ),
+            elevation: 0,
+            clipBehavior: Clip.antiAlias,
+            child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -156,12 +171,13 @@ class SheetShell extends StatelessWidget {
                     20,
                     12,
                     20,
-                    bottomPadding > 0 ? bottomPadding + 10.0 : 16.0,
+                    bottomPadding > 0 ? bottomPadding + 10.0 : 18.0,
                   ),
                   child: bottomBar!,
                 ),
             ],
           ),
+        ),
         ),
       ),
     );
@@ -260,4 +276,77 @@ class SheetGhostButton extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 统一的手帐风格二次确认弹窗，替代各处样式割裂的原生 AlertDialog。
+Future<bool?> showPoopConfirmDialog(
+  BuildContext context, {
+  required String title,
+  required String content,
+  String cancelLabel = '取消',
+  String confirmLabel = '确定',
+  bool destructive = false,
+}) {
+  final t = context.tokens;
+  return showDialog<bool>(
+    context: context,
+    builder: (ctx) => Dialog(
+      backgroundColor: t.paper,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: t.lineSoft, width: 1),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(22, 20, 22, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title,
+              style: displayStyle(size: 17, color: t.ink),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              content,
+              style: TextStyle(
+                fontSize: 13.5,
+                color: t.ink2,
+                height: 1.5,
+              ),
+            ),
+            const SizedBox(height: 18),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(false),
+                  child: Text(
+                    cancelLabel,
+                    style: TextStyle(color: t.ink3, fontWeight: FontWeight.w600),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    backgroundColor: destructive ? t.danger : t.brandFill,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  onPressed: () => Navigator.of(ctx).pop(true),
+                  child: Text(
+                    confirmLabel,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }

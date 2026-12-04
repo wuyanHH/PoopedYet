@@ -15,9 +15,9 @@ const String kSyncFileName = 'pooped_yet_sync.json';
 
 /// 同步协议版本。
 ///
-/// 客户端看到更高版本的协议号时应当**只读不写**：
-/// 新版本可能带了它不认识的字段，硬写回去会把那些字段吃掉。
-const int kSyncProtocolVersion = 1;
+/// - v1：早期只增不减并集协议；
+/// - v2：引入实体 `updatedAtMs`（LWW 冲突裁决）与 `tombstones` 删除墓碑。
+const int kSyncProtocolVersion = 2;
 
 /// 同步文件里 `sync` 段的元信息。
 ///
@@ -93,30 +93,42 @@ class SyncSnapshot {
     required this.records,
     required this.notes,
     required this.templates,
+    this.tombstones = const [],
   });
 
   final List<BackupPooper> poopers;
   final List<BackupRecord> records;
   final List<BackupNote> notes;
   final List<BackupNoteTemplate> templates;
+  final List<BackupTombstone> tombstones;
 
   static const SyncSnapshot empty = SyncSnapshot(
     poopers: [],
     records: [],
     notes: [],
     templates: [],
+    tombstones: [],
   );
 
   bool get isEmpty =>
-      poopers.isEmpty && records.isEmpty && notes.isEmpty && templates.isEmpty;
+      poopers.isEmpty &&
+      records.isEmpty &&
+      notes.isEmpty &&
+      templates.isEmpty &&
+      tombstones.isEmpty;
 
   bool get isNotEmpty => !isEmpty;
 
-  factory SyncSnapshot.fromBackupData(BackupData data) => SyncSnapshot(
+  factory SyncSnapshot.fromBackupData(
+    BackupData data, {
+    List<BackupTombstone> tombstones = const [],
+  }) =>
+      SyncSnapshot(
         poopers: data.poopers,
         records: data.records,
         notes: data.notes,
         templates: data.templates,
+        tombstones: tombstones,
       );
 
   /// 复原成 `BackupData`，好复用现有的 JSON 序列化实现。
@@ -150,6 +162,8 @@ class SyncEnvelope {
 
   Map<String, dynamic> toJson() => {
         ...snapshot.toBackupData(meta).toJson(),
+        if (snapshot.tombstones.isNotEmpty)
+          'tombstones': snapshot.tombstones.map((e) => e.toJson()).toList(),
         'sync': meta.toJson(),
       };
 
@@ -158,8 +172,15 @@ class SyncEnvelope {
   factory SyncEnvelope.fromJson(Map<String, dynamic> json) {
     final data = BackupData.fromJson(json);
     final syncRaw = json['sync'];
+    final tombstonesRaw = json['tombstones'] as List?;
+    final tombstones = tombstonesRaw
+            ?.whereType<Map<String, dynamic>>()
+            .map(BackupTombstone.fromJson)
+            .where((t) => t.entityType.isNotEmpty && t.entityId.isNotEmpty)
+            .toList() ??
+        const <BackupTombstone>[];
     return SyncEnvelope(
-      snapshot: SyncSnapshot.fromBackupData(data),
+      snapshot: SyncSnapshot.fromBackupData(data, tombstones: tombstones),
       meta: syncRaw is Map<String, dynamic>
           ? SyncMeta.fromJson(syncRaw)
           : const SyncMeta(),

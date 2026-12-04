@@ -112,6 +112,29 @@ class $PoopersTable extends Poopers with TableInfo<$PoopersTable, Pooper> {
     requiredDuringInsert: false,
     clientDefault: DateTime.now,
   );
+  static const VerificationMeta _updatedAtMsMeta = const VerificationMeta(
+    'updatedAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAtMs = GeneratedColumn<int>(
+    'updated_at_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    clientDefault: nowEpochMs,
+  );
+  static const VerificationMeta _archiveUpdatedAtMsMeta =
+      const VerificationMeta('archiveUpdatedAtMs');
+  @override
+  late final GeneratedColumn<int> archiveUpdatedAtMs = GeneratedColumn<int>(
+    'archive_updated_at_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -123,6 +146,8 @@ class $PoopersTable extends Poopers with TableInfo<$PoopersTable, Pooper> {
     archivedAt,
     sortOrder,
     createdAt,
+    updatedAtMs,
+    archiveUpdatedAtMs,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -189,6 +214,24 @@ class $PoopersTable extends Poopers with TableInfo<$PoopersTable, Pooper> {
         createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
       );
     }
+    if (data.containsKey('updated_at_ms')) {
+      context.handle(
+        _updatedAtMsMeta,
+        updatedAtMs.isAcceptableOrUnknown(
+          data['updated_at_ms']!,
+          _updatedAtMsMeta,
+        ),
+      );
+    }
+    if (data.containsKey('archive_updated_at_ms')) {
+      context.handle(
+        _archiveUpdatedAtMsMeta,
+        archiveUpdatedAtMs.isAcceptableOrUnknown(
+          data['archive_updated_at_ms']!,
+          _archiveUpdatedAtMsMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -234,6 +277,14 @@ class $PoopersTable extends Poopers with TableInfo<$PoopersTable, Pooper> {
         DriftSqlType.dateTime,
         data['${effectivePrefix}created_at'],
       )!,
+      updatedAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at_ms'],
+      )!,
+      archiveUpdatedAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}archive_updated_at_ms'],
+      )!,
     );
   }
 
@@ -266,6 +317,12 @@ class Pooper extends DataClass implements Insertable<Pooper> {
   final DateTime? archivedAt;
   final int sortOrder;
   final DateTime createdAt;
+
+  /// 最后一次业务修改时间戳（UTC 毫秒），用于 v2 多端增量同步 LWW 裁决。
+  final int updatedAtMs;
+
+  /// 最后一次归档/取消归档变更时间戳（UTC 毫秒），与资料编辑解耦，独立裁决归档状态。
+  final int archiveUpdatedAtMs;
   const Pooper({
     required this.id,
     required this.name,
@@ -276,6 +333,8 @@ class Pooper extends DataClass implements Insertable<Pooper> {
     this.archivedAt,
     required this.sortOrder,
     required this.createdAt,
+    required this.updatedAtMs,
+    required this.archiveUpdatedAtMs,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -297,6 +356,8 @@ class Pooper extends DataClass implements Insertable<Pooper> {
     }
     map['sort_order'] = Variable<int>(sortOrder);
     map['created_at'] = Variable<DateTime>(createdAt);
+    map['updated_at_ms'] = Variable<int>(updatedAtMs);
+    map['archive_updated_at_ms'] = Variable<int>(archiveUpdatedAtMs);
     return map;
   }
 
@@ -319,6 +380,8 @@ class Pooper extends DataClass implements Insertable<Pooper> {
           : Value(archivedAt),
       sortOrder: Value(sortOrder),
       createdAt: Value(createdAt),
+      updatedAtMs: Value(updatedAtMs),
+      archiveUpdatedAtMs: Value(archiveUpdatedAtMs),
     );
   }
 
@@ -337,6 +400,8 @@ class Pooper extends DataClass implements Insertable<Pooper> {
       archivedAt: serializer.fromJson<DateTime?>(json['archivedAt']),
       sortOrder: serializer.fromJson<int>(json['sortOrder']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+      updatedAtMs: serializer.fromJson<int>(json['updatedAtMs']),
+      archiveUpdatedAtMs: serializer.fromJson<int>(json['archiveUpdatedAtMs']),
     );
   }
   @override
@@ -352,6 +417,8 @@ class Pooper extends DataClass implements Insertable<Pooper> {
       'archivedAt': serializer.toJson<DateTime?>(archivedAt),
       'sortOrder': serializer.toJson<int>(sortOrder),
       'createdAt': serializer.toJson<DateTime>(createdAt),
+      'updatedAtMs': serializer.toJson<int>(updatedAtMs),
+      'archiveUpdatedAtMs': serializer.toJson<int>(archiveUpdatedAtMs),
     };
   }
 
@@ -365,6 +432,8 @@ class Pooper extends DataClass implements Insertable<Pooper> {
     Value<DateTime?> archivedAt = const Value.absent(),
     int? sortOrder,
     DateTime? createdAt,
+    int? updatedAtMs,
+    int? archiveUpdatedAtMs,
   }) => Pooper(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -375,6 +444,8 @@ class Pooper extends DataClass implements Insertable<Pooper> {
     archivedAt: archivedAt.present ? archivedAt.value : this.archivedAt,
     sortOrder: sortOrder ?? this.sortOrder,
     createdAt: createdAt ?? this.createdAt,
+    updatedAtMs: updatedAtMs ?? this.updatedAtMs,
+    archiveUpdatedAtMs: archiveUpdatedAtMs ?? this.archiveUpdatedAtMs,
   );
   Pooper copyWithCompanion(PoopersCompanion data) {
     return Pooper(
@@ -391,6 +462,12 @@ class Pooper extends DataClass implements Insertable<Pooper> {
           : this.archivedAt,
       sortOrder: data.sortOrder.present ? data.sortOrder.value : this.sortOrder,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      updatedAtMs: data.updatedAtMs.present
+          ? data.updatedAtMs.value
+          : this.updatedAtMs,
+      archiveUpdatedAtMs: data.archiveUpdatedAtMs.present
+          ? data.archiveUpdatedAtMs.value
+          : this.archiveUpdatedAtMs,
     );
   }
 
@@ -405,7 +482,9 @@ class Pooper extends DataClass implements Insertable<Pooper> {
           ..write('isDefault: $isDefault, ')
           ..write('archivedAt: $archivedAt, ')
           ..write('sortOrder: $sortOrder, ')
-          ..write('createdAt: $createdAt')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAtMs: $updatedAtMs, ')
+          ..write('archiveUpdatedAtMs: $archiveUpdatedAtMs')
           ..write(')'))
         .toString();
   }
@@ -421,6 +500,8 @@ class Pooper extends DataClass implements Insertable<Pooper> {
     archivedAt,
     sortOrder,
     createdAt,
+    updatedAtMs,
+    archiveUpdatedAtMs,
   );
   @override
   bool operator ==(Object other) =>
@@ -434,7 +515,9 @@ class Pooper extends DataClass implements Insertable<Pooper> {
           other.isDefault == this.isDefault &&
           other.archivedAt == this.archivedAt &&
           other.sortOrder == this.sortOrder &&
-          other.createdAt == this.createdAt);
+          other.createdAt == this.createdAt &&
+          other.updatedAtMs == this.updatedAtMs &&
+          other.archiveUpdatedAtMs == this.archiveUpdatedAtMs);
 }
 
 class PoopersCompanion extends UpdateCompanion<Pooper> {
@@ -447,6 +530,8 @@ class PoopersCompanion extends UpdateCompanion<Pooper> {
   final Value<DateTime?> archivedAt;
   final Value<int> sortOrder;
   final Value<DateTime> createdAt;
+  final Value<int> updatedAtMs;
+  final Value<int> archiveUpdatedAtMs;
   final Value<int> rowid;
   const PoopersCompanion({
     this.id = const Value.absent(),
@@ -458,6 +543,8 @@ class PoopersCompanion extends UpdateCompanion<Pooper> {
     this.archivedAt = const Value.absent(),
     this.sortOrder = const Value.absent(),
     this.createdAt = const Value.absent(),
+    this.updatedAtMs = const Value.absent(),
+    this.archiveUpdatedAtMs = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   PoopersCompanion.insert({
@@ -470,6 +557,8 @@ class PoopersCompanion extends UpdateCompanion<Pooper> {
     this.archivedAt = const Value.absent(),
     this.sortOrder = const Value.absent(),
     this.createdAt = const Value.absent(),
+    this.updatedAtMs = const Value.absent(),
+    this.archiveUpdatedAtMs = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : name = Value(name);
   static Insertable<Pooper> custom({
@@ -482,6 +571,8 @@ class PoopersCompanion extends UpdateCompanion<Pooper> {
     Expression<DateTime>? archivedAt,
     Expression<int>? sortOrder,
     Expression<DateTime>? createdAt,
+    Expression<int>? updatedAtMs,
+    Expression<int>? archiveUpdatedAtMs,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -494,6 +585,9 @@ class PoopersCompanion extends UpdateCompanion<Pooper> {
       if (archivedAt != null) 'archived_at': archivedAt,
       if (sortOrder != null) 'sort_order': sortOrder,
       if (createdAt != null) 'created_at': createdAt,
+      if (updatedAtMs != null) 'updated_at_ms': updatedAtMs,
+      if (archiveUpdatedAtMs != null)
+        'archive_updated_at_ms': archiveUpdatedAtMs,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -508,6 +602,8 @@ class PoopersCompanion extends UpdateCompanion<Pooper> {
     Value<DateTime?>? archivedAt,
     Value<int>? sortOrder,
     Value<DateTime>? createdAt,
+    Value<int>? updatedAtMs,
+    Value<int>? archiveUpdatedAtMs,
     Value<int>? rowid,
   }) {
     return PoopersCompanion(
@@ -520,6 +616,8 @@ class PoopersCompanion extends UpdateCompanion<Pooper> {
       archivedAt: archivedAt ?? this.archivedAt,
       sortOrder: sortOrder ?? this.sortOrder,
       createdAt: createdAt ?? this.createdAt,
+      updatedAtMs: updatedAtMs ?? this.updatedAtMs,
+      archiveUpdatedAtMs: archiveUpdatedAtMs ?? this.archiveUpdatedAtMs,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -554,6 +652,12 @@ class PoopersCompanion extends UpdateCompanion<Pooper> {
     if (createdAt.present) {
       map['created_at'] = Variable<DateTime>(createdAt.value);
     }
+    if (updatedAtMs.present) {
+      map['updated_at_ms'] = Variable<int>(updatedAtMs.value);
+    }
+    if (archiveUpdatedAtMs.present) {
+      map['archive_updated_at_ms'] = Variable<int>(archiveUpdatedAtMs.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -572,6 +676,8 @@ class PoopersCompanion extends UpdateCompanion<Pooper> {
           ..write('archivedAt: $archivedAt, ')
           ..write('sortOrder: $sortOrder, ')
           ..write('createdAt: $createdAt, ')
+          ..write('updatedAtMs: $updatedAtMs, ')
+          ..write('archiveUpdatedAtMs: $archiveUpdatedAtMs, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -657,6 +763,18 @@ class $PoopRecordsTable extends PoopRecords
     requiredDuringInsert: false,
     clientDefault: DateTime.now,
   );
+  static const VerificationMeta _updatedAtMsMeta = const VerificationMeta(
+    'updatedAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAtMs = GeneratedColumn<int>(
+    'updated_at_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    clientDefault: nowEpochMs,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -665,6 +783,7 @@ class $PoopRecordsTable extends PoopRecords
     endedAt,
     endUnknown,
     createdAt,
+    updatedAtMs,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -715,6 +834,15 @@ class $PoopRecordsTable extends PoopRecords
         createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
       );
     }
+    if (data.containsKey('updated_at_ms')) {
+      context.handle(
+        _updatedAtMsMeta,
+        updatedAtMs.isAcceptableOrUnknown(
+          data['updated_at_ms']!,
+          _updatedAtMsMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -747,6 +875,10 @@ class $PoopRecordsTable extends PoopRecords
       createdAt: attachedDatabase.typeMapping.read(
         DriftSqlType.dateTime,
         data['${effectivePrefix}created_at'],
+      )!,
+      updatedAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at_ms'],
       )!,
     );
   }
@@ -783,6 +915,9 @@ class PoopRecord extends DataClass implements Insertable<PoopRecord> {
   /// 不变式：`endedAt != null ⇒ endUnknown == false`。
   final bool endUnknown;
   final DateTime createdAt;
+
+  /// 最后一次业务修改时间戳（UTC 毫秒），用于 v2 多端增量同步 LWW 裁决。
+  final int updatedAtMs;
   const PoopRecord({
     required this.id,
     required this.pooperId,
@@ -790,6 +925,7 @@ class PoopRecord extends DataClass implements Insertable<PoopRecord> {
     this.endedAt,
     required this.endUnknown,
     required this.createdAt,
+    required this.updatedAtMs,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -802,6 +938,7 @@ class PoopRecord extends DataClass implements Insertable<PoopRecord> {
     }
     map['end_unknown'] = Variable<bool>(endUnknown);
     map['created_at'] = Variable<DateTime>(createdAt);
+    map['updated_at_ms'] = Variable<int>(updatedAtMs);
     return map;
   }
 
@@ -815,6 +952,7 @@ class PoopRecord extends DataClass implements Insertable<PoopRecord> {
           : Value(endedAt),
       endUnknown: Value(endUnknown),
       createdAt: Value(createdAt),
+      updatedAtMs: Value(updatedAtMs),
     );
   }
 
@@ -830,6 +968,7 @@ class PoopRecord extends DataClass implements Insertable<PoopRecord> {
       endedAt: serializer.fromJson<DateTime?>(json['endedAt']),
       endUnknown: serializer.fromJson<bool>(json['endUnknown']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+      updatedAtMs: serializer.fromJson<int>(json['updatedAtMs']),
     );
   }
   @override
@@ -842,6 +981,7 @@ class PoopRecord extends DataClass implements Insertable<PoopRecord> {
       'endedAt': serializer.toJson<DateTime?>(endedAt),
       'endUnknown': serializer.toJson<bool>(endUnknown),
       'createdAt': serializer.toJson<DateTime>(createdAt),
+      'updatedAtMs': serializer.toJson<int>(updatedAtMs),
     };
   }
 
@@ -852,6 +992,7 @@ class PoopRecord extends DataClass implements Insertable<PoopRecord> {
     Value<DateTime?> endedAt = const Value.absent(),
     bool? endUnknown,
     DateTime? createdAt,
+    int? updatedAtMs,
   }) => PoopRecord(
     id: id ?? this.id,
     pooperId: pooperId ?? this.pooperId,
@@ -859,6 +1000,7 @@ class PoopRecord extends DataClass implements Insertable<PoopRecord> {
     endedAt: endedAt.present ? endedAt.value : this.endedAt,
     endUnknown: endUnknown ?? this.endUnknown,
     createdAt: createdAt ?? this.createdAt,
+    updatedAtMs: updatedAtMs ?? this.updatedAtMs,
   );
   PoopRecord copyWithCompanion(PoopRecordsCompanion data) {
     return PoopRecord(
@@ -870,6 +1012,9 @@ class PoopRecord extends DataClass implements Insertable<PoopRecord> {
           ? data.endUnknown.value
           : this.endUnknown,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      updatedAtMs: data.updatedAtMs.present
+          ? data.updatedAtMs.value
+          : this.updatedAtMs,
     );
   }
 
@@ -881,14 +1026,22 @@ class PoopRecord extends DataClass implements Insertable<PoopRecord> {
           ..write('startedAt: $startedAt, ')
           ..write('endedAt: $endedAt, ')
           ..write('endUnknown: $endUnknown, ')
-          ..write('createdAt: $createdAt')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAtMs: $updatedAtMs')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode =>
-      Object.hash(id, pooperId, startedAt, endedAt, endUnknown, createdAt);
+  int get hashCode => Object.hash(
+    id,
+    pooperId,
+    startedAt,
+    endedAt,
+    endUnknown,
+    createdAt,
+    updatedAtMs,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -898,7 +1051,8 @@ class PoopRecord extends DataClass implements Insertable<PoopRecord> {
           other.startedAt == this.startedAt &&
           other.endedAt == this.endedAt &&
           other.endUnknown == this.endUnknown &&
-          other.createdAt == this.createdAt);
+          other.createdAt == this.createdAt &&
+          other.updatedAtMs == this.updatedAtMs);
 }
 
 class PoopRecordsCompanion extends UpdateCompanion<PoopRecord> {
@@ -908,6 +1062,7 @@ class PoopRecordsCompanion extends UpdateCompanion<PoopRecord> {
   final Value<DateTime?> endedAt;
   final Value<bool> endUnknown;
   final Value<DateTime> createdAt;
+  final Value<int> updatedAtMs;
   final Value<int> rowid;
   const PoopRecordsCompanion({
     this.id = const Value.absent(),
@@ -916,6 +1071,7 @@ class PoopRecordsCompanion extends UpdateCompanion<PoopRecord> {
     this.endedAt = const Value.absent(),
     this.endUnknown = const Value.absent(),
     this.createdAt = const Value.absent(),
+    this.updatedAtMs = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   PoopRecordsCompanion.insert({
@@ -925,6 +1081,7 @@ class PoopRecordsCompanion extends UpdateCompanion<PoopRecord> {
     this.endedAt = const Value.absent(),
     this.endUnknown = const Value.absent(),
     this.createdAt = const Value.absent(),
+    this.updatedAtMs = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : pooperId = Value(pooperId),
        startedAt = Value(startedAt);
@@ -935,6 +1092,7 @@ class PoopRecordsCompanion extends UpdateCompanion<PoopRecord> {
     Expression<DateTime>? endedAt,
     Expression<bool>? endUnknown,
     Expression<DateTime>? createdAt,
+    Expression<int>? updatedAtMs,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -944,6 +1102,7 @@ class PoopRecordsCompanion extends UpdateCompanion<PoopRecord> {
       if (endedAt != null) 'ended_at': endedAt,
       if (endUnknown != null) 'end_unknown': endUnknown,
       if (createdAt != null) 'created_at': createdAt,
+      if (updatedAtMs != null) 'updated_at_ms': updatedAtMs,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -955,6 +1114,7 @@ class PoopRecordsCompanion extends UpdateCompanion<PoopRecord> {
     Value<DateTime?>? endedAt,
     Value<bool>? endUnknown,
     Value<DateTime>? createdAt,
+    Value<int>? updatedAtMs,
     Value<int>? rowid,
   }) {
     return PoopRecordsCompanion(
@@ -964,6 +1124,7 @@ class PoopRecordsCompanion extends UpdateCompanion<PoopRecord> {
       endedAt: endedAt ?? this.endedAt,
       endUnknown: endUnknown ?? this.endUnknown,
       createdAt: createdAt ?? this.createdAt,
+      updatedAtMs: updatedAtMs ?? this.updatedAtMs,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -989,6 +1150,9 @@ class PoopRecordsCompanion extends UpdateCompanion<PoopRecord> {
     if (createdAt.present) {
       map['created_at'] = Variable<DateTime>(createdAt.value);
     }
+    if (updatedAtMs.present) {
+      map['updated_at_ms'] = Variable<int>(updatedAtMs.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -1004,6 +1168,7 @@ class PoopRecordsCompanion extends UpdateCompanion<PoopRecord> {
           ..write('endedAt: $endedAt, ')
           ..write('endUnknown: $endUnknown, ')
           ..write('createdAt: $createdAt, ')
+          ..write('updatedAtMs: $updatedAtMs, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -1074,6 +1239,18 @@ class $PoopNotesTable extends PoopNotes
     requiredDuringInsert: false,
     clientDefault: DateTime.now,
   );
+  static const VerificationMeta _updatedAtMsMeta = const VerificationMeta(
+    'updatedAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAtMs = GeneratedColumn<int>(
+    'updated_at_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    clientDefault: nowEpochMs,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -1081,6 +1258,7 @@ class $PoopNotesTable extends PoopNotes
     content,
     notedAt,
     createdAt,
+    updatedAtMs,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -1127,6 +1305,15 @@ class $PoopNotesTable extends PoopNotes
         createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
       );
     }
+    if (data.containsKey('updated_at_ms')) {
+      context.handle(
+        _updatedAtMsMeta,
+        updatedAtMs.isAcceptableOrUnknown(
+          data['updated_at_ms']!,
+          _updatedAtMsMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -1156,6 +1343,10 @@ class $PoopNotesTable extends PoopNotes
         DriftSqlType.dateTime,
         data['${effectivePrefix}created_at'],
       )!,
+      updatedAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at_ms'],
+      )!,
     );
   }
 
@@ -1175,12 +1366,16 @@ class PoopNote extends DataClass implements Insertable<PoopNote> {
   /// 这条备注写下的时刻（"实时的时间"）。
   final DateTime notedAt;
   final DateTime createdAt;
+
+  /// 最后一次业务修改时间戳（UTC 毫秒），用于 v2 多端增量同步 LWW 裁决。
+  final int updatedAtMs;
   const PoopNote({
     required this.id,
     required this.recordId,
     required this.content,
     required this.notedAt,
     required this.createdAt,
+    required this.updatedAtMs,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -1190,6 +1385,7 @@ class PoopNote extends DataClass implements Insertable<PoopNote> {
     map['content'] = Variable<String>(content);
     map['noted_at'] = Variable<DateTime>(notedAt);
     map['created_at'] = Variable<DateTime>(createdAt);
+    map['updated_at_ms'] = Variable<int>(updatedAtMs);
     return map;
   }
 
@@ -1200,6 +1396,7 @@ class PoopNote extends DataClass implements Insertable<PoopNote> {
       content: Value(content),
       notedAt: Value(notedAt),
       createdAt: Value(createdAt),
+      updatedAtMs: Value(updatedAtMs),
     );
   }
 
@@ -1214,6 +1411,7 @@ class PoopNote extends DataClass implements Insertable<PoopNote> {
       content: serializer.fromJson<String>(json['content']),
       notedAt: serializer.fromJson<DateTime>(json['notedAt']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+      updatedAtMs: serializer.fromJson<int>(json['updatedAtMs']),
     );
   }
   @override
@@ -1225,6 +1423,7 @@ class PoopNote extends DataClass implements Insertable<PoopNote> {
       'content': serializer.toJson<String>(content),
       'notedAt': serializer.toJson<DateTime>(notedAt),
       'createdAt': serializer.toJson<DateTime>(createdAt),
+      'updatedAtMs': serializer.toJson<int>(updatedAtMs),
     };
   }
 
@@ -1234,12 +1433,14 @@ class PoopNote extends DataClass implements Insertable<PoopNote> {
     String? content,
     DateTime? notedAt,
     DateTime? createdAt,
+    int? updatedAtMs,
   }) => PoopNote(
     id: id ?? this.id,
     recordId: recordId ?? this.recordId,
     content: content ?? this.content,
     notedAt: notedAt ?? this.notedAt,
     createdAt: createdAt ?? this.createdAt,
+    updatedAtMs: updatedAtMs ?? this.updatedAtMs,
   );
   PoopNote copyWithCompanion(PoopNotesCompanion data) {
     return PoopNote(
@@ -1248,6 +1449,9 @@ class PoopNote extends DataClass implements Insertable<PoopNote> {
       content: data.content.present ? data.content.value : this.content,
       notedAt: data.notedAt.present ? data.notedAt.value : this.notedAt,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      updatedAtMs: data.updatedAtMs.present
+          ? data.updatedAtMs.value
+          : this.updatedAtMs,
     );
   }
 
@@ -1258,13 +1462,15 @@ class PoopNote extends DataClass implements Insertable<PoopNote> {
           ..write('recordId: $recordId, ')
           ..write('content: $content, ')
           ..write('notedAt: $notedAt, ')
-          ..write('createdAt: $createdAt')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAtMs: $updatedAtMs')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(id, recordId, content, notedAt, createdAt);
+  int get hashCode =>
+      Object.hash(id, recordId, content, notedAt, createdAt, updatedAtMs);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -1273,7 +1479,8 @@ class PoopNote extends DataClass implements Insertable<PoopNote> {
           other.recordId == this.recordId &&
           other.content == this.content &&
           other.notedAt == this.notedAt &&
-          other.createdAt == this.createdAt);
+          other.createdAt == this.createdAt &&
+          other.updatedAtMs == this.updatedAtMs);
 }
 
 class PoopNotesCompanion extends UpdateCompanion<PoopNote> {
@@ -1282,6 +1489,7 @@ class PoopNotesCompanion extends UpdateCompanion<PoopNote> {
   final Value<String> content;
   final Value<DateTime> notedAt;
   final Value<DateTime> createdAt;
+  final Value<int> updatedAtMs;
   final Value<int> rowid;
   const PoopNotesCompanion({
     this.id = const Value.absent(),
@@ -1289,6 +1497,7 @@ class PoopNotesCompanion extends UpdateCompanion<PoopNote> {
     this.content = const Value.absent(),
     this.notedAt = const Value.absent(),
     this.createdAt = const Value.absent(),
+    this.updatedAtMs = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   PoopNotesCompanion.insert({
@@ -1297,6 +1506,7 @@ class PoopNotesCompanion extends UpdateCompanion<PoopNote> {
     required String content,
     required DateTime notedAt,
     this.createdAt = const Value.absent(),
+    this.updatedAtMs = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : recordId = Value(recordId),
        content = Value(content),
@@ -1307,6 +1517,7 @@ class PoopNotesCompanion extends UpdateCompanion<PoopNote> {
     Expression<String>? content,
     Expression<DateTime>? notedAt,
     Expression<DateTime>? createdAt,
+    Expression<int>? updatedAtMs,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -1315,6 +1526,7 @@ class PoopNotesCompanion extends UpdateCompanion<PoopNote> {
       if (content != null) 'content': content,
       if (notedAt != null) 'noted_at': notedAt,
       if (createdAt != null) 'created_at': createdAt,
+      if (updatedAtMs != null) 'updated_at_ms': updatedAtMs,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -1325,6 +1537,7 @@ class PoopNotesCompanion extends UpdateCompanion<PoopNote> {
     Value<String>? content,
     Value<DateTime>? notedAt,
     Value<DateTime>? createdAt,
+    Value<int>? updatedAtMs,
     Value<int>? rowid,
   }) {
     return PoopNotesCompanion(
@@ -1333,6 +1546,7 @@ class PoopNotesCompanion extends UpdateCompanion<PoopNote> {
       content: content ?? this.content,
       notedAt: notedAt ?? this.notedAt,
       createdAt: createdAt ?? this.createdAt,
+      updatedAtMs: updatedAtMs ?? this.updatedAtMs,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -1355,6 +1569,9 @@ class PoopNotesCompanion extends UpdateCompanion<PoopNote> {
     if (createdAt.present) {
       map['created_at'] = Variable<DateTime>(createdAt.value);
     }
+    if (updatedAtMs.present) {
+      map['updated_at_ms'] = Variable<int>(updatedAtMs.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -1369,6 +1586,7 @@ class PoopNotesCompanion extends UpdateCompanion<PoopNote> {
           ..write('content: $content, ')
           ..write('notedAt: $notedAt, ')
           ..write('createdAt: $createdAt, ')
+          ..write('updatedAtMs: $updatedAtMs, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -1438,6 +1656,18 @@ class $NoteTemplatesTable extends NoteTemplates
     requiredDuringInsert: false,
     clientDefault: DateTime.now,
   );
+  static const VerificationMeta _updatedAtMsMeta = const VerificationMeta(
+    'updatedAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAtMs = GeneratedColumn<int>(
+    'updated_at_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    clientDefault: nowEpochMs,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -1445,6 +1675,7 @@ class $NoteTemplatesTable extends NoteTemplates
     useCount,
     sortOrder,
     createdAt,
+    updatedAtMs,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -1487,6 +1718,15 @@ class $NoteTemplatesTable extends NoteTemplates
         createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
       );
     }
+    if (data.containsKey('updated_at_ms')) {
+      context.handle(
+        _updatedAtMsMeta,
+        updatedAtMs.isAcceptableOrUnknown(
+          data['updated_at_ms']!,
+          _updatedAtMsMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -1516,6 +1756,10 @@ class $NoteTemplatesTable extends NoteTemplates
         DriftSqlType.dateTime,
         data['${effectivePrefix}created_at'],
       )!,
+      updatedAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at_ms'],
+      )!,
     );
   }
 
@@ -1533,12 +1777,16 @@ class NoteTemplate extends DataClass implements Insertable<NoteTemplate> {
   final int useCount;
   final int sortOrder;
   final DateTime createdAt;
+
+  /// 最后一次业务修改时间戳（UTC 毫秒），用于 v2 多端增量同步 LWW 裁决。
+  final int updatedAtMs;
   const NoteTemplate({
     required this.id,
     required this.content,
     required this.useCount,
     required this.sortOrder,
     required this.createdAt,
+    required this.updatedAtMs,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -1548,6 +1796,7 @@ class NoteTemplate extends DataClass implements Insertable<NoteTemplate> {
     map['use_count'] = Variable<int>(useCount);
     map['sort_order'] = Variable<int>(sortOrder);
     map['created_at'] = Variable<DateTime>(createdAt);
+    map['updated_at_ms'] = Variable<int>(updatedAtMs);
     return map;
   }
 
@@ -1558,6 +1807,7 @@ class NoteTemplate extends DataClass implements Insertable<NoteTemplate> {
       useCount: Value(useCount),
       sortOrder: Value(sortOrder),
       createdAt: Value(createdAt),
+      updatedAtMs: Value(updatedAtMs),
     );
   }
 
@@ -1572,6 +1822,7 @@ class NoteTemplate extends DataClass implements Insertable<NoteTemplate> {
       useCount: serializer.fromJson<int>(json['useCount']),
       sortOrder: serializer.fromJson<int>(json['sortOrder']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+      updatedAtMs: serializer.fromJson<int>(json['updatedAtMs']),
     );
   }
   @override
@@ -1583,6 +1834,7 @@ class NoteTemplate extends DataClass implements Insertable<NoteTemplate> {
       'useCount': serializer.toJson<int>(useCount),
       'sortOrder': serializer.toJson<int>(sortOrder),
       'createdAt': serializer.toJson<DateTime>(createdAt),
+      'updatedAtMs': serializer.toJson<int>(updatedAtMs),
     };
   }
 
@@ -1592,12 +1844,14 @@ class NoteTemplate extends DataClass implements Insertable<NoteTemplate> {
     int? useCount,
     int? sortOrder,
     DateTime? createdAt,
+    int? updatedAtMs,
   }) => NoteTemplate(
     id: id ?? this.id,
     content: content ?? this.content,
     useCount: useCount ?? this.useCount,
     sortOrder: sortOrder ?? this.sortOrder,
     createdAt: createdAt ?? this.createdAt,
+    updatedAtMs: updatedAtMs ?? this.updatedAtMs,
   );
   NoteTemplate copyWithCompanion(NoteTemplatesCompanion data) {
     return NoteTemplate(
@@ -1606,6 +1860,9 @@ class NoteTemplate extends DataClass implements Insertable<NoteTemplate> {
       useCount: data.useCount.present ? data.useCount.value : this.useCount,
       sortOrder: data.sortOrder.present ? data.sortOrder.value : this.sortOrder,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      updatedAtMs: data.updatedAtMs.present
+          ? data.updatedAtMs.value
+          : this.updatedAtMs,
     );
   }
 
@@ -1616,13 +1873,15 @@ class NoteTemplate extends DataClass implements Insertable<NoteTemplate> {
           ..write('content: $content, ')
           ..write('useCount: $useCount, ')
           ..write('sortOrder: $sortOrder, ')
-          ..write('createdAt: $createdAt')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAtMs: $updatedAtMs')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(id, content, useCount, sortOrder, createdAt);
+  int get hashCode =>
+      Object.hash(id, content, useCount, sortOrder, createdAt, updatedAtMs);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -1631,7 +1890,8 @@ class NoteTemplate extends DataClass implements Insertable<NoteTemplate> {
           other.content == this.content &&
           other.useCount == this.useCount &&
           other.sortOrder == this.sortOrder &&
-          other.createdAt == this.createdAt);
+          other.createdAt == this.createdAt &&
+          other.updatedAtMs == this.updatedAtMs);
 }
 
 class NoteTemplatesCompanion extends UpdateCompanion<NoteTemplate> {
@@ -1640,6 +1900,7 @@ class NoteTemplatesCompanion extends UpdateCompanion<NoteTemplate> {
   final Value<int> useCount;
   final Value<int> sortOrder;
   final Value<DateTime> createdAt;
+  final Value<int> updatedAtMs;
   final Value<int> rowid;
   const NoteTemplatesCompanion({
     this.id = const Value.absent(),
@@ -1647,6 +1908,7 @@ class NoteTemplatesCompanion extends UpdateCompanion<NoteTemplate> {
     this.useCount = const Value.absent(),
     this.sortOrder = const Value.absent(),
     this.createdAt = const Value.absent(),
+    this.updatedAtMs = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   NoteTemplatesCompanion.insert({
@@ -1655,6 +1917,7 @@ class NoteTemplatesCompanion extends UpdateCompanion<NoteTemplate> {
     this.useCount = const Value.absent(),
     this.sortOrder = const Value.absent(),
     this.createdAt = const Value.absent(),
+    this.updatedAtMs = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : content = Value(content);
   static Insertable<NoteTemplate> custom({
@@ -1663,6 +1926,7 @@ class NoteTemplatesCompanion extends UpdateCompanion<NoteTemplate> {
     Expression<int>? useCount,
     Expression<int>? sortOrder,
     Expression<DateTime>? createdAt,
+    Expression<int>? updatedAtMs,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -1671,6 +1935,7 @@ class NoteTemplatesCompanion extends UpdateCompanion<NoteTemplate> {
       if (useCount != null) 'use_count': useCount,
       if (sortOrder != null) 'sort_order': sortOrder,
       if (createdAt != null) 'created_at': createdAt,
+      if (updatedAtMs != null) 'updated_at_ms': updatedAtMs,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -1681,6 +1946,7 @@ class NoteTemplatesCompanion extends UpdateCompanion<NoteTemplate> {
     Value<int>? useCount,
     Value<int>? sortOrder,
     Value<DateTime>? createdAt,
+    Value<int>? updatedAtMs,
     Value<int>? rowid,
   }) {
     return NoteTemplatesCompanion(
@@ -1689,6 +1955,7 @@ class NoteTemplatesCompanion extends UpdateCompanion<NoteTemplate> {
       useCount: useCount ?? this.useCount,
       sortOrder: sortOrder ?? this.sortOrder,
       createdAt: createdAt ?? this.createdAt,
+      updatedAtMs: updatedAtMs ?? this.updatedAtMs,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -1711,6 +1978,9 @@ class NoteTemplatesCompanion extends UpdateCompanion<NoteTemplate> {
     if (createdAt.present) {
       map['created_at'] = Variable<DateTime>(createdAt.value);
     }
+    if (updatedAtMs.present) {
+      map['updated_at_ms'] = Variable<int>(updatedAtMs.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -1725,6 +1995,7 @@ class NoteTemplatesCompanion extends UpdateCompanion<NoteTemplate> {
           ..write('useCount: $useCount, ')
           ..write('sortOrder: $sortOrder, ')
           ..write('createdAt: $createdAt, ')
+          ..write('updatedAtMs: $updatedAtMs, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -1994,6 +2265,560 @@ class HolidaysCompanion extends UpdateCompanion<Holiday> {
   }
 }
 
+class $SyncTombstonesTable extends SyncTombstones
+    with TableInfo<$SyncTombstonesTable, SyncTombstone> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SyncTombstonesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _entityTypeMeta = const VerificationMeta(
+    'entityType',
+  );
+  @override
+  late final GeneratedColumn<String> entityType = GeneratedColumn<String>(
+    'entity_type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _entityIdMeta = const VerificationMeta(
+    'entityId',
+  );
+  @override
+  late final GeneratedColumn<String> entityId = GeneratedColumn<String>(
+    'entity_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _deletedAtMsMeta = const VerificationMeta(
+    'deletedAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> deletedAtMs = GeneratedColumn<int>(
+    'deleted_at_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [entityType, entityId, deletedAtMs];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'sync_tombstones';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SyncTombstone> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('entity_type')) {
+      context.handle(
+        _entityTypeMeta,
+        entityType.isAcceptableOrUnknown(data['entity_type']!, _entityTypeMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_entityTypeMeta);
+    }
+    if (data.containsKey('entity_id')) {
+      context.handle(
+        _entityIdMeta,
+        entityId.isAcceptableOrUnknown(data['entity_id']!, _entityIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_entityIdMeta);
+    }
+    if (data.containsKey('deleted_at_ms')) {
+      context.handle(
+        _deletedAtMsMeta,
+        deletedAtMs.isAcceptableOrUnknown(
+          data['deleted_at_ms']!,
+          _deletedAtMsMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_deletedAtMsMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {entityType, entityId};
+  @override
+  SyncTombstone map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SyncTombstone(
+      entityType: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}entity_type'],
+      )!,
+      entityId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}entity_id'],
+      )!,
+      deletedAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}deleted_at_ms'],
+      )!,
+    );
+  }
+
+  @override
+  $SyncTombstonesTable createAlias(String alias) {
+    return $SyncTombstonesTable(attachedDatabase, alias);
+  }
+}
+
+class SyncTombstone extends DataClass implements Insertable<SyncTombstone> {
+  final String entityType;
+  final String entityId;
+
+  /// 删除动作发生时的 UTC 毫秒时间戳，用于与另一端修改时间做 LWW 比对。
+  final int deletedAtMs;
+  const SyncTombstone({
+    required this.entityType,
+    required this.entityId,
+    required this.deletedAtMs,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['entity_type'] = Variable<String>(entityType);
+    map['entity_id'] = Variable<String>(entityId);
+    map['deleted_at_ms'] = Variable<int>(deletedAtMs);
+    return map;
+  }
+
+  SyncTombstonesCompanion toCompanion(bool nullToAbsent) {
+    return SyncTombstonesCompanion(
+      entityType: Value(entityType),
+      entityId: Value(entityId),
+      deletedAtMs: Value(deletedAtMs),
+    );
+  }
+
+  factory SyncTombstone.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SyncTombstone(
+      entityType: serializer.fromJson<String>(json['entityType']),
+      entityId: serializer.fromJson<String>(json['entityId']),
+      deletedAtMs: serializer.fromJson<int>(json['deletedAtMs']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'entityType': serializer.toJson<String>(entityType),
+      'entityId': serializer.toJson<String>(entityId),
+      'deletedAtMs': serializer.toJson<int>(deletedAtMs),
+    };
+  }
+
+  SyncTombstone copyWith({
+    String? entityType,
+    String? entityId,
+    int? deletedAtMs,
+  }) => SyncTombstone(
+    entityType: entityType ?? this.entityType,
+    entityId: entityId ?? this.entityId,
+    deletedAtMs: deletedAtMs ?? this.deletedAtMs,
+  );
+  SyncTombstone copyWithCompanion(SyncTombstonesCompanion data) {
+    return SyncTombstone(
+      entityType: data.entityType.present
+          ? data.entityType.value
+          : this.entityType,
+      entityId: data.entityId.present ? data.entityId.value : this.entityId,
+      deletedAtMs: data.deletedAtMs.present
+          ? data.deletedAtMs.value
+          : this.deletedAtMs,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SyncTombstone(')
+          ..write('entityType: $entityType, ')
+          ..write('entityId: $entityId, ')
+          ..write('deletedAtMs: $deletedAtMs')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(entityType, entityId, deletedAtMs);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SyncTombstone &&
+          other.entityType == this.entityType &&
+          other.entityId == this.entityId &&
+          other.deletedAtMs == this.deletedAtMs);
+}
+
+class SyncTombstonesCompanion extends UpdateCompanion<SyncTombstone> {
+  final Value<String> entityType;
+  final Value<String> entityId;
+  final Value<int> deletedAtMs;
+  final Value<int> rowid;
+  const SyncTombstonesCompanion({
+    this.entityType = const Value.absent(),
+    this.entityId = const Value.absent(),
+    this.deletedAtMs = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  SyncTombstonesCompanion.insert({
+    required String entityType,
+    required String entityId,
+    required int deletedAtMs,
+    this.rowid = const Value.absent(),
+  }) : entityType = Value(entityType),
+       entityId = Value(entityId),
+       deletedAtMs = Value(deletedAtMs);
+  static Insertable<SyncTombstone> custom({
+    Expression<String>? entityType,
+    Expression<String>? entityId,
+    Expression<int>? deletedAtMs,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (entityType != null) 'entity_type': entityType,
+      if (entityId != null) 'entity_id': entityId,
+      if (deletedAtMs != null) 'deleted_at_ms': deletedAtMs,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  SyncTombstonesCompanion copyWith({
+    Value<String>? entityType,
+    Value<String>? entityId,
+    Value<int>? deletedAtMs,
+    Value<int>? rowid,
+  }) {
+    return SyncTombstonesCompanion(
+      entityType: entityType ?? this.entityType,
+      entityId: entityId ?? this.entityId,
+      deletedAtMs: deletedAtMs ?? this.deletedAtMs,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (entityType.present) {
+      map['entity_type'] = Variable<String>(entityType.value);
+    }
+    if (entityId.present) {
+      map['entity_id'] = Variable<String>(entityId.value);
+    }
+    if (deletedAtMs.present) {
+      map['deleted_at_ms'] = Variable<int>(deletedAtMs.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SyncTombstonesCompanion(')
+          ..write('entityType: $entityType, ')
+          ..write('entityId: $entityId, ')
+          ..write('deletedAtMs: $deletedAtMs, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $SyncOutboxTable extends SyncOutbox
+    with TableInfo<$SyncOutboxTable, SyncOutboxItem> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SyncOutboxTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _entityTypeMeta = const VerificationMeta(
+    'entityType',
+  );
+  @override
+  late final GeneratedColumn<String> entityType = GeneratedColumn<String>(
+    'entity_type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _entityIdMeta = const VerificationMeta(
+    'entityId',
+  );
+  @override
+  late final GeneratedColumn<String> entityId = GeneratedColumn<String>(
+    'entity_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMsMeta = const VerificationMeta(
+    'updatedAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAtMs = GeneratedColumn<int>(
+    'updated_at_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [entityType, entityId, updatedAtMs];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'sync_outbox';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SyncOutboxItem> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('entity_type')) {
+      context.handle(
+        _entityTypeMeta,
+        entityType.isAcceptableOrUnknown(data['entity_type']!, _entityTypeMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_entityTypeMeta);
+    }
+    if (data.containsKey('entity_id')) {
+      context.handle(
+        _entityIdMeta,
+        entityId.isAcceptableOrUnknown(data['entity_id']!, _entityIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_entityIdMeta);
+    }
+    if (data.containsKey('updated_at_ms')) {
+      context.handle(
+        _updatedAtMsMeta,
+        updatedAtMs.isAcceptableOrUnknown(
+          data['updated_at_ms']!,
+          _updatedAtMsMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMsMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {entityType, entityId};
+  @override
+  SyncOutboxItem map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SyncOutboxItem(
+      entityType: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}entity_type'],
+      )!,
+      entityId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}entity_id'],
+      )!,
+      updatedAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at_ms'],
+      )!,
+    );
+  }
+
+  @override
+  $SyncOutboxTable createAlias(String alias) {
+    return $SyncOutboxTable(attachedDatabase, alias);
+  }
+}
+
+class SyncOutboxItem extends DataClass implements Insertable<SyncOutboxItem> {
+  final String entityType;
+  final String entityId;
+  final int updatedAtMs;
+  const SyncOutboxItem({
+    required this.entityType,
+    required this.entityId,
+    required this.updatedAtMs,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['entity_type'] = Variable<String>(entityType);
+    map['entity_id'] = Variable<String>(entityId);
+    map['updated_at_ms'] = Variable<int>(updatedAtMs);
+    return map;
+  }
+
+  SyncOutboxCompanion toCompanion(bool nullToAbsent) {
+    return SyncOutboxCompanion(
+      entityType: Value(entityType),
+      entityId: Value(entityId),
+      updatedAtMs: Value(updatedAtMs),
+    );
+  }
+
+  factory SyncOutboxItem.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SyncOutboxItem(
+      entityType: serializer.fromJson<String>(json['entityType']),
+      entityId: serializer.fromJson<String>(json['entityId']),
+      updatedAtMs: serializer.fromJson<int>(json['updatedAtMs']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'entityType': serializer.toJson<String>(entityType),
+      'entityId': serializer.toJson<String>(entityId),
+      'updatedAtMs': serializer.toJson<int>(updatedAtMs),
+    };
+  }
+
+  SyncOutboxItem copyWith({
+    String? entityType,
+    String? entityId,
+    int? updatedAtMs,
+  }) => SyncOutboxItem(
+    entityType: entityType ?? this.entityType,
+    entityId: entityId ?? this.entityId,
+    updatedAtMs: updatedAtMs ?? this.updatedAtMs,
+  );
+  SyncOutboxItem copyWithCompanion(SyncOutboxCompanion data) {
+    return SyncOutboxItem(
+      entityType: data.entityType.present
+          ? data.entityType.value
+          : this.entityType,
+      entityId: data.entityId.present ? data.entityId.value : this.entityId,
+      updatedAtMs: data.updatedAtMs.present
+          ? data.updatedAtMs.value
+          : this.updatedAtMs,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SyncOutboxItem(')
+          ..write('entityType: $entityType, ')
+          ..write('entityId: $entityId, ')
+          ..write('updatedAtMs: $updatedAtMs')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(entityType, entityId, updatedAtMs);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SyncOutboxItem &&
+          other.entityType == this.entityType &&
+          other.entityId == this.entityId &&
+          other.updatedAtMs == this.updatedAtMs);
+}
+
+class SyncOutboxCompanion extends UpdateCompanion<SyncOutboxItem> {
+  final Value<String> entityType;
+  final Value<String> entityId;
+  final Value<int> updatedAtMs;
+  final Value<int> rowid;
+  const SyncOutboxCompanion({
+    this.entityType = const Value.absent(),
+    this.entityId = const Value.absent(),
+    this.updatedAtMs = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  SyncOutboxCompanion.insert({
+    required String entityType,
+    required String entityId,
+    required int updatedAtMs,
+    this.rowid = const Value.absent(),
+  }) : entityType = Value(entityType),
+       entityId = Value(entityId),
+       updatedAtMs = Value(updatedAtMs);
+  static Insertable<SyncOutboxItem> custom({
+    Expression<String>? entityType,
+    Expression<String>? entityId,
+    Expression<int>? updatedAtMs,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (entityType != null) 'entity_type': entityType,
+      if (entityId != null) 'entity_id': entityId,
+      if (updatedAtMs != null) 'updated_at_ms': updatedAtMs,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  SyncOutboxCompanion copyWith({
+    Value<String>? entityType,
+    Value<String>? entityId,
+    Value<int>? updatedAtMs,
+    Value<int>? rowid,
+  }) {
+    return SyncOutboxCompanion(
+      entityType: entityType ?? this.entityType,
+      entityId: entityId ?? this.entityId,
+      updatedAtMs: updatedAtMs ?? this.updatedAtMs,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (entityType.present) {
+      map['entity_type'] = Variable<String>(entityType.value);
+    }
+    if (entityId.present) {
+      map['entity_id'] = Variable<String>(entityId.value);
+    }
+    if (updatedAtMs.present) {
+      map['updated_at_ms'] = Variable<int>(updatedAtMs.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SyncOutboxCompanion(')
+          ..write('entityType: $entityType, ')
+          ..write('entityId: $entityId, ')
+          ..write('updatedAtMs: $updatedAtMs, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -2002,6 +2827,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $PoopNotesTable poopNotes = $PoopNotesTable(this);
   late final $NoteTemplatesTable noteTemplates = $NoteTemplatesTable(this);
   late final $HolidaysTable holidays = $HolidaysTable(this);
+  late final $SyncTombstonesTable syncTombstones = $SyncTombstonesTable(this);
+  late final $SyncOutboxTable syncOutbox = $SyncOutboxTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -2012,6 +2839,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     poopNotes,
     noteTemplates,
     holidays,
+    syncTombstones,
+    syncOutbox,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
@@ -2036,6 +2865,8 @@ typedef $$PoopersTableCreateCompanionBuilder =
       Value<DateTime?> archivedAt,
       Value<int> sortOrder,
       Value<DateTime> createdAt,
+      Value<int> updatedAtMs,
+      Value<int> archiveUpdatedAtMs,
       Value<int> rowid,
     });
 typedef $$PoopersTableUpdateCompanionBuilder =
@@ -2049,6 +2880,8 @@ typedef $$PoopersTableUpdateCompanionBuilder =
       Value<DateTime?> archivedAt,
       Value<int> sortOrder,
       Value<DateTime> createdAt,
+      Value<int> updatedAtMs,
+      Value<int> archiveUpdatedAtMs,
       Value<int> rowid,
     });
 
@@ -2126,6 +2959,16 @@ class $$PoopersTableFilterComposer
 
   ColumnFilters<DateTime> get createdAt => $composableBuilder(
     column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get archiveUpdatedAtMs => $composableBuilder(
+    column: $table.archiveUpdatedAtMs,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -2208,6 +3051,16 @@ class $$PoopersTableOrderingComposer
     column: $table.createdAt,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get archiveUpdatedAtMs => $composableBuilder(
+    column: $table.archiveUpdatedAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$PoopersTableAnnotationComposer
@@ -2249,6 +3102,16 @@ class $$PoopersTableAnnotationComposer
 
   GeneratedColumn<DateTime> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get archiveUpdatedAtMs => $composableBuilder(
+    column: $table.archiveUpdatedAtMs,
+    builder: (column) => column,
+  );
 
   Expression<T> poopRecordsRefs<T extends Object>(
     Expression<T> Function($$PoopRecordsTableAnnotationComposer a) f,
@@ -2313,6 +3176,8 @@ class $$PoopersTableTableManager
                 Value<DateTime?> archivedAt = const Value.absent(),
                 Value<int> sortOrder = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
+                Value<int> updatedAtMs = const Value.absent(),
+                Value<int> archiveUpdatedAtMs = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => PoopersCompanion(
                 id: id,
@@ -2324,6 +3189,8 @@ class $$PoopersTableTableManager
                 archivedAt: archivedAt,
                 sortOrder: sortOrder,
                 createdAt: createdAt,
+                updatedAtMs: updatedAtMs,
+                archiveUpdatedAtMs: archiveUpdatedAtMs,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -2337,6 +3204,8 @@ class $$PoopersTableTableManager
                 Value<DateTime?> archivedAt = const Value.absent(),
                 Value<int> sortOrder = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
+                Value<int> updatedAtMs = const Value.absent(),
+                Value<int> archiveUpdatedAtMs = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => PoopersCompanion.insert(
                 id: id,
@@ -2348,6 +3217,8 @@ class $$PoopersTableTableManager
                 archivedAt: archivedAt,
                 sortOrder: sortOrder,
                 createdAt: createdAt,
+                updatedAtMs: updatedAtMs,
+                archiveUpdatedAtMs: archiveUpdatedAtMs,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
@@ -2413,6 +3284,7 @@ typedef $$PoopRecordsTableCreateCompanionBuilder =
       Value<DateTime?> endedAt,
       Value<bool> endUnknown,
       Value<DateTime> createdAt,
+      Value<int> updatedAtMs,
       Value<int> rowid,
     });
 typedef $$PoopRecordsTableUpdateCompanionBuilder =
@@ -2423,6 +3295,7 @@ typedef $$PoopRecordsTableUpdateCompanionBuilder =
       Value<DateTime?> endedAt,
       Value<bool> endUnknown,
       Value<DateTime> createdAt,
+      Value<int> updatedAtMs,
       Value<int> rowid,
     });
 
@@ -2497,6 +3370,11 @@ class $$PoopRecordsTableFilterComposer
 
   ColumnFilters<DateTime> get createdAt => $composableBuilder(
     column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -2583,6 +3461,11 @@ class $$PoopRecordsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $$PoopersTableOrderingComposer get pooperId {
     final $$PoopersTableOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -2632,6 +3515,11 @@ class $$PoopRecordsTableAnnotationComposer
 
   GeneratedColumn<DateTime> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => column,
+  );
 
   $$PoopersTableAnnotationComposer get pooperId {
     final $$PoopersTableAnnotationComposer composer = $composerBuilder(
@@ -2716,6 +3604,7 @@ class $$PoopRecordsTableTableManager
                 Value<DateTime?> endedAt = const Value.absent(),
                 Value<bool> endUnknown = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
+                Value<int> updatedAtMs = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => PoopRecordsCompanion(
                 id: id,
@@ -2724,6 +3613,7 @@ class $$PoopRecordsTableTableManager
                 endedAt: endedAt,
                 endUnknown: endUnknown,
                 createdAt: createdAt,
+                updatedAtMs: updatedAtMs,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -2734,6 +3624,7 @@ class $$PoopRecordsTableTableManager
                 Value<DateTime?> endedAt = const Value.absent(),
                 Value<bool> endUnknown = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
+                Value<int> updatedAtMs = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => PoopRecordsCompanion.insert(
                 id: id,
@@ -2742,6 +3633,7 @@ class $$PoopRecordsTableTableManager
                 endedAt: endedAt,
                 endUnknown: endUnknown,
                 createdAt: createdAt,
+                updatedAtMs: updatedAtMs,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
@@ -2838,6 +3730,7 @@ typedef $$PoopNotesTableCreateCompanionBuilder =
       required String content,
       required DateTime notedAt,
       Value<DateTime> createdAt,
+      Value<int> updatedAtMs,
       Value<int> rowid,
     });
 typedef $$PoopNotesTableUpdateCompanionBuilder =
@@ -2847,6 +3740,7 @@ typedef $$PoopNotesTableUpdateCompanionBuilder =
       Value<String> content,
       Value<DateTime> notedAt,
       Value<DateTime> createdAt,
+      Value<int> updatedAtMs,
       Value<int> rowid,
     });
 
@@ -2898,6 +3792,11 @@ class $$PoopNotesTableFilterComposer
 
   ColumnFilters<DateTime> get createdAt => $composableBuilder(
     column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -2954,6 +3853,11 @@ class $$PoopNotesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $$PoopRecordsTableOrderingComposer get recordId {
     final $$PoopRecordsTableOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -2998,6 +3902,11 @@ class $$PoopNotesTableAnnotationComposer
 
   GeneratedColumn<DateTime> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => column,
+  );
 
   $$PoopRecordsTableAnnotationComposer get recordId {
     final $$PoopRecordsTableAnnotationComposer composer = $composerBuilder(
@@ -3056,6 +3965,7 @@ class $$PoopNotesTableTableManager
                 Value<String> content = const Value.absent(),
                 Value<DateTime> notedAt = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
+                Value<int> updatedAtMs = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => PoopNotesCompanion(
                 id: id,
@@ -3063,6 +3973,7 @@ class $$PoopNotesTableTableManager
                 content: content,
                 notedAt: notedAt,
                 createdAt: createdAt,
+                updatedAtMs: updatedAtMs,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -3072,6 +3983,7 @@ class $$PoopNotesTableTableManager
                 required String content,
                 required DateTime notedAt,
                 Value<DateTime> createdAt = const Value.absent(),
+                Value<int> updatedAtMs = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => PoopNotesCompanion.insert(
                 id: id,
@@ -3079,6 +3991,7 @@ class $$PoopNotesTableTableManager
                 content: content,
                 notedAt: notedAt,
                 createdAt: createdAt,
+                updatedAtMs: updatedAtMs,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
@@ -3155,6 +4068,7 @@ typedef $$NoteTemplatesTableCreateCompanionBuilder =
       Value<int> useCount,
       Value<int> sortOrder,
       Value<DateTime> createdAt,
+      Value<int> updatedAtMs,
       Value<int> rowid,
     });
 typedef $$NoteTemplatesTableUpdateCompanionBuilder =
@@ -3164,6 +4078,7 @@ typedef $$NoteTemplatesTableUpdateCompanionBuilder =
       Value<int> useCount,
       Value<int> sortOrder,
       Value<DateTime> createdAt,
+      Value<int> updatedAtMs,
       Value<int> rowid,
     });
 
@@ -3198,6 +4113,11 @@ class $$NoteTemplatesTableFilterComposer
 
   ColumnFilters<DateTime> get createdAt => $composableBuilder(
     column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -3235,6 +4155,11 @@ class $$NoteTemplatesTableOrderingComposer
     column: $table.createdAt,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$NoteTemplatesTableAnnotationComposer
@@ -3260,6 +4185,11 @@ class $$NoteTemplatesTableAnnotationComposer
 
   GeneratedColumn<DateTime> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => column,
+  );
 }
 
 class $$NoteTemplatesTableTableManager
@@ -3298,6 +4228,7 @@ class $$NoteTemplatesTableTableManager
                 Value<int> useCount = const Value.absent(),
                 Value<int> sortOrder = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
+                Value<int> updatedAtMs = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => NoteTemplatesCompanion(
                 id: id,
@@ -3305,6 +4236,7 @@ class $$NoteTemplatesTableTableManager
                 useCount: useCount,
                 sortOrder: sortOrder,
                 createdAt: createdAt,
+                updatedAtMs: updatedAtMs,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -3314,6 +4246,7 @@ class $$NoteTemplatesTableTableManager
                 Value<int> useCount = const Value.absent(),
                 Value<int> sortOrder = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
+                Value<int> updatedAtMs = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => NoteTemplatesCompanion.insert(
                 id: id,
@@ -3321,6 +4254,7 @@ class $$NoteTemplatesTableTableManager
                 useCount: useCount,
                 sortOrder: sortOrder,
                 createdAt: createdAt,
+                updatedAtMs: updatedAtMs,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
@@ -3522,6 +4456,358 @@ typedef $$HolidaysTableProcessedTableManager =
       Holiday,
       PrefetchHooks Function()
     >;
+typedef $$SyncTombstonesTableCreateCompanionBuilder =
+    SyncTombstonesCompanion Function({
+      required String entityType,
+      required String entityId,
+      required int deletedAtMs,
+      Value<int> rowid,
+    });
+typedef $$SyncTombstonesTableUpdateCompanionBuilder =
+    SyncTombstonesCompanion Function({
+      Value<String> entityType,
+      Value<String> entityId,
+      Value<int> deletedAtMs,
+      Value<int> rowid,
+    });
+
+class $$SyncTombstonesTableFilterComposer
+    extends Composer<_$AppDatabase, $SyncTombstonesTable> {
+  $$SyncTombstonesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get entityType => $composableBuilder(
+    column: $table.entityType,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get entityId => $composableBuilder(
+    column: $table.entityId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get deletedAtMs => $composableBuilder(
+    column: $table.deletedAtMs,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$SyncTombstonesTableOrderingComposer
+    extends Composer<_$AppDatabase, $SyncTombstonesTable> {
+  $$SyncTombstonesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get entityType => $composableBuilder(
+    column: $table.entityType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get entityId => $composableBuilder(
+    column: $table.entityId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get deletedAtMs => $composableBuilder(
+    column: $table.deletedAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$SyncTombstonesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $SyncTombstonesTable> {
+  $$SyncTombstonesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get entityType => $composableBuilder(
+    column: $table.entityType,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get entityId =>
+      $composableBuilder(column: $table.entityId, builder: (column) => column);
+
+  GeneratedColumn<int> get deletedAtMs => $composableBuilder(
+    column: $table.deletedAtMs,
+    builder: (column) => column,
+  );
+}
+
+class $$SyncTombstonesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $SyncTombstonesTable,
+          SyncTombstone,
+          $$SyncTombstonesTableFilterComposer,
+          $$SyncTombstonesTableOrderingComposer,
+          $$SyncTombstonesTableAnnotationComposer,
+          $$SyncTombstonesTableCreateCompanionBuilder,
+          $$SyncTombstonesTableUpdateCompanionBuilder,
+          (
+            SyncTombstone,
+            BaseReferences<_$AppDatabase, $SyncTombstonesTable, SyncTombstone>,
+          ),
+          SyncTombstone,
+          PrefetchHooks Function()
+        > {
+  $$SyncTombstonesTableTableManager(
+    _$AppDatabase db,
+    $SyncTombstonesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SyncTombstonesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$SyncTombstonesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$SyncTombstonesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> entityType = const Value.absent(),
+                Value<String> entityId = const Value.absent(),
+                Value<int> deletedAtMs = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SyncTombstonesCompanion(
+                entityType: entityType,
+                entityId: entityId,
+                deletedAtMs: deletedAtMs,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String entityType,
+                required String entityId,
+                required int deletedAtMs,
+                Value<int> rowid = const Value.absent(),
+              }) => SyncTombstonesCompanion.insert(
+                entityType: entityType,
+                entityId: entityId,
+                deletedAtMs: deletedAtMs,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$SyncTombstonesTable, SyncTombstone>(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $SyncTombstonesTable,
+                    SyncTombstone
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$SyncTombstonesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $SyncTombstonesTable,
+      SyncTombstone,
+      $$SyncTombstonesTableFilterComposer,
+      $$SyncTombstonesTableOrderingComposer,
+      $$SyncTombstonesTableAnnotationComposer,
+      $$SyncTombstonesTableCreateCompanionBuilder,
+      $$SyncTombstonesTableUpdateCompanionBuilder,
+      (
+        SyncTombstone,
+        BaseReferences<_$AppDatabase, $SyncTombstonesTable, SyncTombstone>,
+      ),
+      SyncTombstone,
+      PrefetchHooks Function()
+    >;
+typedef $$SyncOutboxTableCreateCompanionBuilder =
+    SyncOutboxCompanion Function({
+      required String entityType,
+      required String entityId,
+      required int updatedAtMs,
+      Value<int> rowid,
+    });
+typedef $$SyncOutboxTableUpdateCompanionBuilder =
+    SyncOutboxCompanion Function({
+      Value<String> entityType,
+      Value<String> entityId,
+      Value<int> updatedAtMs,
+      Value<int> rowid,
+    });
+
+class $$SyncOutboxTableFilterComposer
+    extends Composer<_$AppDatabase, $SyncOutboxTable> {
+  $$SyncOutboxTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get entityType => $composableBuilder(
+    column: $table.entityType,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get entityId => $composableBuilder(
+    column: $table.entityId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$SyncOutboxTableOrderingComposer
+    extends Composer<_$AppDatabase, $SyncOutboxTable> {
+  $$SyncOutboxTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get entityType => $composableBuilder(
+    column: $table.entityType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get entityId => $composableBuilder(
+    column: $table.entityId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$SyncOutboxTableAnnotationComposer
+    extends Composer<_$AppDatabase, $SyncOutboxTable> {
+  $$SyncOutboxTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get entityType => $composableBuilder(
+    column: $table.entityType,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get entityId =>
+      $composableBuilder(column: $table.entityId, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => column,
+  );
+}
+
+class $$SyncOutboxTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $SyncOutboxTable,
+          SyncOutboxItem,
+          $$SyncOutboxTableFilterComposer,
+          $$SyncOutboxTableOrderingComposer,
+          $$SyncOutboxTableAnnotationComposer,
+          $$SyncOutboxTableCreateCompanionBuilder,
+          $$SyncOutboxTableUpdateCompanionBuilder,
+          (
+            SyncOutboxItem,
+            BaseReferences<_$AppDatabase, $SyncOutboxTable, SyncOutboxItem>,
+          ),
+          SyncOutboxItem,
+          PrefetchHooks Function()
+        > {
+  $$SyncOutboxTableTableManager(_$AppDatabase db, $SyncOutboxTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SyncOutboxTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$SyncOutboxTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$SyncOutboxTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> entityType = const Value.absent(),
+                Value<String> entityId = const Value.absent(),
+                Value<int> updatedAtMs = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SyncOutboxCompanion(
+                entityType: entityType,
+                entityId: entityId,
+                updatedAtMs: updatedAtMs,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String entityType,
+                required String entityId,
+                required int updatedAtMs,
+                Value<int> rowid = const Value.absent(),
+              }) => SyncOutboxCompanion.insert(
+                entityType: entityType,
+                entityId: entityId,
+                updatedAtMs: updatedAtMs,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$SyncOutboxTable, SyncOutboxItem>(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $SyncOutboxTable,
+                    SyncOutboxItem
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$SyncOutboxTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $SyncOutboxTable,
+      SyncOutboxItem,
+      $$SyncOutboxTableFilterComposer,
+      $$SyncOutboxTableOrderingComposer,
+      $$SyncOutboxTableAnnotationComposer,
+      $$SyncOutboxTableCreateCompanionBuilder,
+      $$SyncOutboxTableUpdateCompanionBuilder,
+      (
+        SyncOutboxItem,
+        BaseReferences<_$AppDatabase, $SyncOutboxTable, SyncOutboxItem>,
+      ),
+      SyncOutboxItem,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -3536,4 +4822,8 @@ class $AppDatabaseManager {
       $$NoteTemplatesTableTableManager(_db, _db.noteTemplates);
   $$HolidaysTableTableManager get holidays =>
       $$HolidaysTableTableManager(_db, _db.holidays);
+  $$SyncTombstonesTableTableManager get syncTombstones =>
+      $$SyncTombstonesTableTableManager(_db, _db.syncTombstones);
+  $$SyncOutboxTableTableManager get syncOutbox =>
+      $$SyncOutboxTableTableManager(_db, _db.syncOutbox);
 }

@@ -1,7 +1,5 @@
 import 'dart:async';
-import 'dart:ui';
 
-import 'package:drift/drift.dart' as drift;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,6 +13,7 @@ import '../../domain/record_state.dart';
 import '../../providers.dart';
 import '../../state/calendar_data.dart';
 import '../../state/calendar_view.dart';
+import '../../state/data_refresh.dart';
 import '../../theme/tokens.dart';
 import '../../widget/widget_snapshot_service.dart';
 import '../widgets/poop_button_icon.dart';
@@ -22,6 +21,7 @@ import '../widgets/pooper_picker.dart';
 import '../widgets/sheet_shell.dart';
 import '../widgets/time_card.dart';
 import 'pick_datetime.dart';
+import 'record_form_widgets.dart';
 
 /// 弹出新建记录弹窗（已融合现在开屙与补记，底部按钮固定吸底）。
 Future<void> showCreateRecordSheet(
@@ -112,10 +112,9 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
 
     final selectedPooper = poopers.where((p) => p.id == _pooperId).firstOrNull;
 
-    // 检查当前选中的成员是否有尚未结束的记录
-    final today = ref.watch(todayProvider);
-    final dayRecords = ref.watch(dayRecordsProvider(today)).value ?? [];
-    final activeRecordOfPooper = dayRecords.where((d) {
+    // 查全量未结束记录而非仅限 today，确保跨天（如昨晚开屙次日凌晨未结束）也能准确识别
+    final staleRecords = ref.watch(staleRecordsProvider).value ?? [];
+    final activeRecordOfPooper = staleRecords.where((d) {
       final r = d.record;
       return r.pooperId == _pooperId && r.endedAt == null && !r.endUnknown;
     }).firstOrNull;
@@ -442,7 +441,7 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
                     child: Row(
                       children: [
                         for (final mins in [5, 10, 15, 20, 30]) ...[
-                          _QuickDurationPill(
+                          RecordQuickDurationPill(
                             minutes: mins,
                             isSelected: _end != null &&
                                 minutesBetween(_start, _end!) == mins,
@@ -513,14 +512,14 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
                       return a.sortOrder.compareTo(b.sortOrder);
                     });
 
-                  final hasOverflow = sortedTemplates.length > 7;
+                  final hasOverflow = sortedTemplates.length > 8;
 
                   Widget wrapWidget = Wrap(
                     spacing: 8,
                     runSpacing: 8,
                     children: [
                       for (final item in sortedTemplates)
-                        _TopicChip(
+                        RecordTopicChip(
                           label: item.content,
                           selected: _selectedTags.contains(item.content),
                           onTap: () {
@@ -548,23 +547,28 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
                         curve: Curves.easeOutCubic,
                         alignment: Alignment.topCenter,
                         child: Stack(
-                          clipBehavior: Clip.hardEdge,
+                          clipBehavior: _tagsExpanded ? Clip.none : Clip.hardEdge,
                           children: [
                             ConstrainedBox(
                               constraints: _tagsExpanded
                                   ? const BoxConstraints()
-                                  : const BoxConstraints(maxHeight: 78),
+                                  : const BoxConstraints(maxHeight: 92),
                               child: ClipRect(
-                                child: wrapWidget,
+                                clipBehavior: _tagsExpanded ? Clip.none : Clip.hardEdge,
+                                child: Padding(
+                                  // 展开态预留 10px 底部间距，避免最后一行选中标签的下阴影被裁切
+                                  padding: EdgeInsets.only(bottom: _tagsExpanded ? 10 : 0),
+                                  child: wrapWidget,
+                                ),
                               ),
                             ),
-                            // 折叠状态下底部平滑渐隐遮罩（如被底色自然遮盖）
+                            // 折叠状态下底部平滑渐隐遮罩（仅柔化第三行边缘，前两行清晰直接可点）
                             if (!_tagsExpanded)
                               Positioned(
                                 left: 0,
                                 right: 0,
                                 bottom: 0,
-                                height: 38,
+                                height: 22,
                                 child: IgnorePointer(
                                   child: Container(
                                     decoration: BoxDecoration(
@@ -573,8 +577,10 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
                                         end: Alignment.bottomCenter,
                                         colors: [
                                           t.paper.withValues(alpha: 0.0),
-                                          t.paper.withValues(alpha: 0.96),
+                                          t.paper.withValues(alpha: 0.92),
+                                          t.paper,
                                         ],
+                                        stops: const [0.0, 0.65, 1.0],
                                       ),
                                     ),
                                   ),
@@ -740,6 +746,7 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
   }
 
   Future<void> _submit() async {
+    if (_saving) return;
     final pooperId = _pooperId;
     if (pooperId == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -775,12 +782,12 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
 
         if (res is StartPoopOk) {
           for (final tag in _selectedTags) {
-            await db.addNote(res.record.id, tag);
+            await db.addNote(res.record.id, tag, syncWidget: false);
             await db.bumpNoteTemplate(tag);
           }
           final customNote = _noteCtrl.text.trim();
           if (customNote.isNotEmpty) {
-            await db.addNote(res.record.id, customNote);
+            await db.addNote(res.record.id, customNote, syncWidget: false);
           }
         } else if (res is StartPoopAlreadyActive) {
           if (!mounted) return;
@@ -808,35 +815,28 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
           return;
         }
       } else {
-        // 补记或带结束时间记录：统一按分钟对齐入库
+        // 补记或带结束时间记录：统一走 addHistoricalRecord 确保纳入 syncOutbox 并统一按分钟对齐入库
         final cleanStart = toMinutePrecision(_start);
         final cleanEnd = _end == null ? null : toMinutePrecision(_end!);
-        final rec = await db.into(db.poopRecords).insertReturning(
-          PoopRecordsCompanion.insert(
-            pooperId: pooperId,
-            startedAt: cleanStart,
-            endedAt: drift.Value(cleanEnd),
-            endUnknown: drift.Value(cleanEnd == null),
-          ),
+        final rec = await db.addHistoricalRecord(
+          pooperId: pooperId,
+          startedAt: cleanStart,
+          endedAt: cleanEnd,
+          endUnknown: cleanEnd == null,
         );
 
         for (final tag in _selectedTags) {
-          await db.addNote(rec.id, tag);
+          await db.addNote(rec.id, tag, syncWidget: false);
           await db.bumpNoteTemplate(tag);
         }
         final customNote = _noteCtrl.text.trim();
         if (customNote.isNotEmpty) {
-          await db.addNote(rec.id, customNote);
+          await db.addNote(rec.id, customNote, syncWidget: false);
         }
       }
 
-      // 刷新所有相关缓存
-      ref.invalidate(monthBadgesProvider);
-      ref.invalidate(weekBadgesProvider);
-      ref.invalidate(dayRecordsProvider);
-      ref.invalidate(staleRecordsProvider);
-      ref.invalidate(activePoopersProvider);
-      ref.invalidate(noteTemplatesProvider);
+      // 刷新所有相关缓存（含历史列表、当日列表与角标）
+      invalidateAllRecordProviders(ref);
 
       // 主动推送最新数据快照至桌面小组件与状态栏灵动胶囊
       unawaited(WidgetSyncManager.sync(db));
@@ -872,102 +872,12 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
   }
 
   Future<void> _promptNewTopic(BuildContext context, WidgetRef ref) async {
-    final t = context.tokens;
-    final controller = TextEditingController();
-
-    final String? text;
-    try {
-      text = await showDialog<String>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          backgroundColor: t.paper,
-          surfaceTintColor: Colors.transparent,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-            side: BorderSide(color: t.lineSoft),
-          ),
-          title: Text(
-            '自定义便便感受',
-            style: displayStyle(
-              size: 17.5,
-              letterSpacing: 0.5,
-              color: t.ink,
-            ),
-          ),
-          content: TextField(
-            controller: controller,
-            autofocus: true,
-            maxLength: 20,
-            style: TextStyle(fontSize: 14.5, color: t.ink),
-            decoration: InputDecoration(
-              hintText: '比如：很顺畅、拉肚子、干硬',
-              hintStyle: TextStyle(fontSize: 13, color: t.ink3),
-              filled: true,
-              fillColor: t.surface,
-              counterText: '',
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: 12,
-              ),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(color: t.lineSoft),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(color: t.lineSoft),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(color: t.brandInk, width: 1.5),
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: Text(
-                '取消',
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w600,
-                  color: t.ink3,
-                ),
-              ),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: t.brandFill,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              ),
-              onPressed: () {
-                final val = controller.text.trim();
-                Navigator.of(ctx).pop(val.isEmpty ? null : val);
-              },
-              child: const Text(
-                '添加并选用',
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
-                  color: Colors.white,
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
-    } finally {
-      controller.dispose();
-    }
-
+    final text = await promptNewNoteTopicDialog(context);
     if (text == null || !mounted) return;
     await ref.read(databaseProvider).createNoteTemplate(text);
     ref.invalidate(noteTemplatesProvider);
     setState(() {
-      _selectedTags.add(text!);
+      _selectedTags.add(text);
     });
   }
 
@@ -978,159 +888,17 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
       const ['一', '二', '三', '四', '五', '六', '日'][d.weekday - 1];
 }
 
-class _TopicChip extends StatefulWidget {
-  const _TopicChip({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  State<_TopicChip> createState() => _TopicChipState();
-}
-
-class _TopicChipState extends State<_TopicChip> {
-  bool _pressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = context.tokens;
-    final isSelected = widget.selected;
-
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapDown: (_) => setState(() => _pressed = true),
-      onTapUp: (_) => setState(() => _pressed = false),
-      onTapCancel: () => setState(() => _pressed = false),
-      onTap: () {
-        HapticFeedback.selectionClick();
-        widget.onTap();
-      },
-      child: AnimatedScale(
-        scale: _pressed ? 0.94 : 1.0,
-        duration: const Duration(milliseconds: 100),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          curve: Curves.easeOutCubic,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-          decoration: BoxDecoration(
-            gradient: isSelected
-                ? LinearGradient(
-                    colors: [t.brand, t.brandFill],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  )
-                : null,
-            color: isSelected ? null : t.paperDeep,
-            borderRadius: BorderRadius.circular(PoopRadii.pill),
-            border: Border.all(
-              color: isSelected ? Colors.transparent : t.lineSoft,
-              width: 1.0,
-            ),
-            boxShadow: isSelected
-                ? [
-                    BoxShadow(
-                      color: t.brandFill.withValues(alpha: 0.35),
-                      blurRadius: 8,
-                      offset: const Offset(0, 2),
-                    ),
-                  ]
-                : null,
-          ),
-          child: Text(
-            widget.label,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-              color: isSelected ? Colors.white : t.ink,
-              letterSpacing: 0.2,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 补记/修改时间时的一键快捷时长胶囊（+5分、+10分、+15分等）。
-class _QuickDurationPill extends StatefulWidget {
-  const _QuickDurationPill({
-    required this.minutes,
-    required this.isSelected,
-    required this.onTap,
-  });
-
-  final int minutes;
-  final bool isSelected;
-  final VoidCallback onTap;
-
-  @override
-  State<_QuickDurationPill> createState() => _QuickDurationPillState();
-}
-
-class _QuickDurationPillState extends State<_QuickDurationPill> {
-  bool _pressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = context.tokens;
-    final isSelected = widget.isSelected;
-
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapDown: (_) => setState(() => _pressed = true),
-      onTapUp: (_) => setState(() => _pressed = false),
-      onTapCancel: () => setState(() => _pressed = false),
-      onTap: widget.onTap,
-      child: AnimatedScale(
-        scale: _pressed ? 0.92 : 1.0,
-        duration: PoopMotions.pressDuration,
-        curve: PoopMotions.pressCurve,
-        child: AnimatedContainer(
-          duration: PoopMotions.colorDuration,
-          curve: PoopMotions.colorCurve,
-          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
-          decoration: BoxDecoration(
-            color: isSelected ? t.brandSoft : t.paperDeep,
-            borderRadius: BorderRadius.circular(PoopRadii.pill),
-            border: Border.all(
-              color: isSelected
-                  ? t.brandInk.withValues(alpha: 0.6)
-                  : t.lineSoft,
-              width: isSelected ? 1.2 : 0.8,
-            ),
-          ),
-          child: Text(
-            '+${widget.minutes}分',
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-              color: isSelected ? t.brandInk : t.ink2,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _SubmitButton extends StatelessWidget {
   const _SubmitButton({
     required this.saving,
     required this.label,
-    this.icon,
-    this.iconWidget,
+    required this.iconWidget,
     required this.onTap,
   });
 
   final bool saving;
   final String label;
-  final IconData? icon;
-  final Widget? iconWidget;
+  final Widget iconWidget;
   final VoidCallback onTap;
 
   @override
@@ -1141,19 +909,9 @@ class _SubmitButton extends StatelessWidget {
       child: Container(
         height: 50,
         decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: [t.brand, t.brandFill],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
+          gradient: t.brandGradient,
           borderRadius: BorderRadius.circular(16),
-          boxShadow: [
-            BoxShadow(
-              color: t.brandFill.withValues(alpha: t.isDark ? 0.35 : 0.25),
-              blurRadius: 14,
-              offset: const Offset(0, 4),
-            ),
-          ],
+          boxShadow: t.brandShadow,
         ),
         alignment: Alignment.center,
         child: saving
@@ -1168,10 +926,7 @@ class _SubmitButton extends StatelessWidget {
             : Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  if (iconWidget != null)
-                    iconWidget!
-                  else if (icon != null)
-                    Icon(icon, size: 18, color: Colors.white),
+                  iconWidget,
                   const SizedBox(width: 8),
                   Text(
                     label,

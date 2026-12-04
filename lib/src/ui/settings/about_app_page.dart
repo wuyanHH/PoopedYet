@@ -277,17 +277,18 @@ class _AboutAppPageState extends ConsumerState<AboutAppPage> {
                 subtitle: AboutAppPage.repoUrl,
                 trailing: const SettingsChevron(),
                 onTap: () async {
-                  HapticFeedback.lightImpact();
+                  unawaited(HapticFeedback.lightImpact());
                   final ok = await UpdateService.openUrl(AboutAppPage.repoUrl);
                   if (!ok && context.mounted) {
                     await Clipboard.setData(
                       const ClipboardData(text: AboutAppPage.repoUrl),
                     );
+                    if (!context.mounted) return;
                     AboutAppPage._showSnack(context, '已复制仓库链接到剪贴板');
                   }
                 },
                 onLongPress: () async {
-                  HapticFeedback.mediumImpact();
+                  unawaited(HapticFeedback.mediumImpact());
                   await Clipboard.setData(
                     const ClipboardData(text: AboutAppPage.repoUrl),
                   );
@@ -366,20 +367,19 @@ class _AboutAppPageState extends ConsumerState<AboutAppPage> {
               Navigator.of(ctx).pop();
               final db = ref.read(databaseProvider);
               await DemoSeeder(db).run();
+              if (!context.mounted) return;
               ref.invalidate(monthBadgesProvider);
               ref.invalidate(weekBadgesProvider);
               ref.invalidate(dayRecordsProvider);
               ref.invalidate(activePoopersProvider);
               ref.invalidate(staleRecordsProvider);
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: const Text('演示数据已生成'),
-                    backgroundColor: t.ink,
-                    behavior: SnackBarBehavior.floating,
-                  ),
-                );
-              }
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: const Text('演示数据已生成'),
+                  backgroundColor: t.ink,
+                  behavior: SnackBarBehavior.floating,
+                ),
+              );
             },
             child: const Text('确认生成'),
           ),

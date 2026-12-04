@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -52,7 +53,11 @@ class _AvatarCropperPageState extends State<AvatarCropperPage> {
     setState(() => _loading = true);
     try {
       final image = await decodeImageFromList(bytes);
-      if (!mounted) return;
+      if (!mounted) {
+        image.dispose();
+        return;
+      }
+      final prevImage = _decodedImage;
       setState(() {
         _imageBytes = bytes;
         _decodedImage = image;
@@ -60,6 +65,8 @@ class _AvatarCropperPageState extends State<AvatarCropperPage> {
         _loading = false;
         _resetTransform();
       });
+      // 延迟释放上一张旧纹理，避免更换照片后产生 GPU 内存泄漏
+      prevImage?.dispose();
     } catch (_) {
       if (mounted) setState(() => _loading = false);
     }
@@ -107,7 +114,7 @@ class _AvatarCropperPageState extends State<AvatarCropperPage> {
     final initX = -(size.width - _cropSize) / 2;
     final initY = -(size.height - _cropSize) / 2;
     _transformController.value = Matrix4.identity()
-      ..translate(initX, initY, 0.0);
+      ..translateByDouble(initX, initY, 0.0, 1.0);
   }
 
   void _rotateClockwise() {
@@ -129,7 +136,7 @@ class _AvatarCropperPageState extends State<AvatarCropperPage> {
   /// 在当前页面内直接挑选新照片并无缝热更新，避免跳回上一层页面
   Future<void> _pickAnotherPhoto() async {
     try {
-      HapticFeedback.selectionClick();
+      unawaited(HapticFeedback.selectionClick());
       final picker = ImagePicker();
       final XFile? file = await picker.pickImage(
         source: ImageSource.gallery,
@@ -150,12 +157,17 @@ class _AvatarCropperPageState extends State<AvatarCropperPage> {
     }
   }
 
-  /// 完成截取：动态提取原图物理像素（选多大就是多大，零失真无损 1:1 矩形输出）
+  /// 头像输出统一压缩上限（192×192px），在高分屏保持清晰且控制单张体积 <40KB，
+  /// 防止超大原图撑爆 SQLite、Cloudflare 同步与小组件跨进程 Binder 限制。
+  static const int _kMaxAvatarOutputPx = 192;
+
+  /// 完成截取：按最大 192×192px 高清缩略图规范裁切并释放临时 GPU 图像。
   Future<void> _completeCrop() async {
     if (_cropping || _decodedImage == null) return;
-    HapticFeedback.mediumImpact();
+    unawaited(HapticFeedback.mediumImpact());
     setState(() => _cropping = true);
 
+    ui.Image? croppedImage;
     try {
       final matrix = _transformController.value;
       final double currentScale = matrix.getMaxScaleOnAxis().clamp(1.0, 10.0);
@@ -167,9 +179,10 @@ class _AvatarCropperPageState extends State<AvatarCropperPage> {
       final size = _contentSize;
       final double pixelPerUnit = _effW / size.width;
 
-      // 原图上被裁切的正方形区域真实物理像素边长（不虚假放大，也不粗暴压缩）
+      // 原图实际覆盖像素跨度，并按最大 192px 封顶压缩
       final double actualPixelSpan = cropSpanOnContent * pixelPerUnit;
-      final int outputSize = actualPixelSpan.round().clamp(1, 4096);
+      final int outputSize =
+          actualPixelSpan.round().clamp(1, _kMaxAvatarOutputPx);
 
       final recorder = ui.PictureRecorder();
       final canvas = Canvas(
@@ -182,7 +195,7 @@ class _AvatarCropperPageState extends State<AvatarCropperPage> {
         Rect.fromLTWH(0, 0, outputSize.toDouble(), outputSize.toDouble()),
       );
 
-      // 2. 将屏幕视口映射到输出高分辨率物理画布
+      // 2. 将屏幕视口映射到目标缩略图画布
       final double scaleFactor = outputSize / _cropSize;
       canvas.scale(scaleFactor);
       canvas.transform(matrix.storage);
@@ -208,7 +221,7 @@ class _AvatarCropperPageState extends State<AvatarCropperPage> {
       );
       canvas.restore();
 
-      final ui.Image croppedImage = await recorder.endRecording().toImage(
+      croppedImage = await recorder.endRecording().toImage(
         outputSize,
         outputSize,
       );
@@ -228,6 +241,7 @@ class _AvatarCropperPageState extends State<AvatarCropperPage> {
         );
       }
     } finally {
+      croppedImage?.dispose();
       if (mounted) setState(() => _cropping = false);
     }
   }

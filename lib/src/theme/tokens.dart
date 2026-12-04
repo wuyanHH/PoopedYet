@@ -560,19 +560,12 @@ abstract final class PoopMotions {
   /// 颜色过渡缓动曲线。
   static const Curve colorCurve = Curves.easeOutCubic;
 
-  /// 分段控件与高亮滑块统一的焦糖渐变背景。
-  static const LinearGradient brandGradient = LinearGradient(
-    colors: [Color(0xFFB05F2C), Color(0xFF9A5219)],
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-  );
+  /// 页面推入转场时长（轻快清晰的横向推进节奏）。
+  static const Duration pagePushDuration = Duration(milliseconds: 260);
 
-  /// 焦糖滑块与高亮胶囊统一的柔和焦糖投影。
-  static const List<BoxShadow> brandShadow = [
-    BoxShadow(
-      color: Color(0x38A85F29),
-      blurRadius: 5,
-      offset: Offset(0, 1.5),
-    ),
-  ];
+  /// 页面退场转场时长（比推入略短，松手或点击返回后干脆利落，杜绝慢动作感）。
+  static const Duration pagePopDuration = Duration(milliseconds: 220);
+
+  /// 页面转场主缓动曲线。
+  static const Curve pageTransitionCurve = Curves.easeOutCubic;
 }

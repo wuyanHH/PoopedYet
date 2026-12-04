@@ -210,6 +210,43 @@ void main() {
       final r = await reload();
       expect(r.pooperId, isNot(otherId), reason: '拒绝了就不能改');
     });
+
+    testWidgets('无关的已归档成员不出现在修改列表中；当前记录归属已归档成员时仅保留该成员并标注「已归档」',
+        (tester) async {
+      final archivedOther = await db.into(db.poopers).insertReturning(
+            PoopersCompanion.insert(
+              name: '已归档路人',
+              sortOrder: const Value(2),
+              archivedAt: Value(DateTime(2026, 10, 1)),
+            ),
+          );
+      final archivedOwner = await db.into(db.poopers).insertReturning(
+            PoopersCompanion.insert(
+              name: '已归档原主人',
+              sortOrder: const Value(3),
+              archivedAt: Value(DateTime(2026, 10, 2)),
+            ),
+          );
+
+      // 场景 1：记录当前属于活跃成员「我」，不应显示任何已归档成员
+      await pump(tester);
+      expect(find.text('已归档路人'), findsNothing);
+      expect(find.text('已归档原主人'), findsNothing);
+
+      // 场景 2：把记录改成属于「已归档原主人」，修改列表仅保留他自己并标注「已归档」，不显示「已归档路人」
+      await (db.update(db.poopRecords)..where((t) => t.id.equals(recordId)))
+          .write(PoopRecordsCompanion(pooperId: Value(archivedOwner.id)));
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(RecordDetailSheet)),
+      );
+      container.invalidate(recordDetailProvider(recordId));
+      await tester.pumpAndSettle();
+
+      expect(find.text('已归档原主人'), findsOneWidget);
+      expect(find.text('已归档'), findsOneWidget);
+      expect(find.text('已归档路人'), findsNothing);
+      expect(archivedOther.id, isNotEmpty);
+    });
   });
 
   group('备注增删', () {

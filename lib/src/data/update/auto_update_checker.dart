@@ -123,11 +123,16 @@ abstract final class AutoUpdateChecker {
 /// 失败、被节流、已是最新 —— 这些都在 UI 上保持完全无声，
 /// 只有 [AutoUpdateStatus.available] 才值得打扰用户。
 final autoUpdateCheckProvider = FutureProvider<AutoUpdateResult>((ref) async {
-  final prefs = ref.read(updatePrefsProvider);
-  final store = ref.read(updatePrefsProvider.notifier);
+  var disposed = false;
+  ref.onDispose(() => disposed = true);
 
   // 首屏与启动动画先跑完，别和桌面小组件同步抢带宽。
   await Future<void>.delayed(AutoUpdateChecker.startupDelay);
+  if (disposed) {
+    return const AutoUpdateResult(status: AutoUpdateStatus.disabled);
+  }
 
+  final prefs = ref.read(updatePrefsProvider);
+  final store = ref.read(updatePrefsProvider.notifier);
   return AutoUpdateChecker.run(prefs: prefs, store: store);
 });

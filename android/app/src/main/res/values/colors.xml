@@ -42,8 +42,11 @@
     <color name="widget_off">#B03A2E</color>
     <color name="widget_work">#3F6F80</color>
 
-    <!-- 换人浮层的遮罩。
-         不用系统 backgroundDim：它的变暗没有过渡，浮层一出来背景就"啪"地黑一下。
-         改成窗口背景自己画遮罩，跟着窗口 alpha 一起淡入，观感才是连续的。 -->
-    <color name="widget_scrim">#5C1A1613</color>
+    <!-- 换人抽屉的半透明遮罩色，挂在布局内部 scrim View 上由属性动画控制平滑淡入淡出。 -->
+    <color name="widget_scrim">#6614100D</color>
+
+    <!-- 实时通知专用配色（日间） -->
+    <color name="notif_btn_finish_bg">#2F7A4F</color>
+    <color name="notif_live_pill_bg">#1A2F7A4F</color>
+    <color name="notif_divider">#1A8A817A</color>
 </resources>

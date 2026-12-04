@@ -23,18 +23,22 @@ class PooperPickerRow extends ConsumerWidget {
 
   final ValueChanged<Pooper> onPick;
 
-  /// 是否把已归档的人也算进来。
+  /// 是否把「当前已选中且已归档」的那一位也放出来。
   ///
-  /// 记录详情里要算：这条记录可能本来就属于一个已归档的人，
-  /// 不放出来的话那个"当前选中"的高亮就没地方落。
+  /// 记录详情里要算：这条记录可能原本就属于某个已归档的成员，
+  /// 仅当 `p.id == selectedId` 时才把 TA 放出来保留"当前选中"的高亮落点并标注「已归档」；
+  /// 其他未绑定的已归档成员一律不出现在选项中，避免误选。
   final bool includeArchived;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final all = ref.watch(allPoopersProvider).value ?? const <Pooper>[];
-    final people = includeArchived
-        ? all
-        : all.where((p) => p.archivedAt == null).toList();
+    final people = all
+        .where(
+          (p) =>
+              p.archivedAt == null || (includeArchived && p.id == selectedId),
+        )
+        .toList();
 
     if (people.isEmpty) {
       return Text(
@@ -125,6 +129,27 @@ class _PooperChipState extends State<_PooperChip> {
                   color: widget.selected ? t.brandInk : t.ink2,
                 ),
               ),
+              if (widget.pooper.archivedAt != null) ...[
+                const SizedBox(width: 5),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4.5,
+                    vertical: 1,
+                  ),
+                  decoration: BoxDecoration(
+                    color: t.paperDeep,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    '已归档',
+                    style: TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w600,
+                      color: t.ink4,
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),

@@ -24,6 +24,13 @@ class MediumWidgetProvider : AppWidgetProvider() {
         updateWidgets(context, appWidgetManager, appWidgetIds)
     }
 
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        super.onDeleted(context, appWidgetIds)
+        for (id in appWidgetIds) {
+            WidgetDataProvider.clearWidgetPooperId(context, id)
+        }
+    }
+
     companion object {
 
         fun updateWidgets(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
@@ -97,7 +104,7 @@ class MediumWidgetProvider : AppWidgetProvider() {
             }
             views.setTextViewText(R.id.tv_m_status, statusParts.joinToString(" · "))
 
-            val switchPendingIntent = SmallWidgetProvider.buildConfigPendingIntent(context, widgetId, 20000)
+            val switchPendingIntent = SmallWidgetProvider.buildConfigPendingIntent(context, widgetId, 1)
             views.setOnClickPendingIntent(R.id.btn_m_switch_pooper, switchPendingIntent)
             views.setOnClickPendingIntent(R.id.iv_m_chevron, switchPendingIntent)
 
@@ -117,7 +124,11 @@ class MediumWidgetProvider : AppWidgetProvider() {
             // ③ 卡片整体点击（打开主页）
             views.setOnClickPendingIntent(
                 R.id.widget_medium_root,
-                SmallWidgetProvider.buildOpenAppPendingIntent(context, "poopedyet://main", 2000),
+                SmallWidgetProvider.buildOpenAppPendingIntent(
+                    context,
+                    "poopedyet://main",
+                    SmallWidgetProvider.widgetRequestCode(widgetId, 0),
+                ),
             )
 
             // ④ 左侧行动舱：距上次多久 / 实时计时
@@ -146,7 +157,7 @@ class MediumWidgetProvider : AppWidgetProvider() {
 
                 views.setOnClickPendingIntent(
                     R.id.btn_m_action,
-                    SmallWidgetProvider.buildFinishPendingIntent(context, recordId, widgetId, 2001),
+                    SmallWidgetProvider.buildFinishPendingIntent(context, recordId, widgetId, 2),
                 )
             } else {
                 views.setChronometer(R.id.chrono_m_timer, SystemClock.elapsedRealtime(), "%s", false)
@@ -181,7 +192,7 @@ class MediumWidgetProvider : AppWidgetProvider() {
 
                 views.setOnClickPendingIntent(
                     R.id.btn_m_action,
-                    SmallWidgetProvider.buildStartPendingIntent(context, targetId, widgetId, 2002),
+                    SmallWidgetProvider.buildStartPendingIntent(context, targetId, widgetId, 3),
                 )
             }
 
@@ -255,7 +266,7 @@ class MediumWidgetProvider : AppWidgetProvider() {
                         SmallWidgetProvider.buildOpenAppPendingIntent(
                             context,
                             "poopedyet://calendar?date=$dateStr",
-                            30000 + widgetId * 10 + i,
+                            SmallWidgetProvider.widgetRequestCode(widgetId, 30 + i),
                         ),
                     )
                 }

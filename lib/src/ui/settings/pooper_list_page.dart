@@ -11,6 +11,7 @@ import '../../state/calendar_data.dart';
 import '../../theme/tokens.dart';
 import '../widgets/pooper_avatar.dart';
 import '../widgets/settings_widgets.dart';
+import '../widgets/sheet_shell.dart';
 import '../widgets/smooth_page_route.dart';
 import 'pooper_edit_page.dart';
 
@@ -94,6 +95,7 @@ class PooperListPage extends ConsumerWidget {
                         TextButton(
                           onPressed: () async {
                             await ref.read(databaseProvider).unarchivePooper(p.id);
+                            if (!context.mounted) return;
                             _refresh(ref);
                           },
                           child: const Text('恢复'),
@@ -136,38 +138,22 @@ class PooperListPage extends ConsumerWidget {
     final recordCount = await db.countRecordsOf(pooper.id);
     if (!context.mounted) return;
 
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('彻底删除「${pooper.name}」？'),
-        content: Text(
-          recordCount > 0
-              ? 'TA 名下的 $recordCount 条记录会一并删掉，删除后无法恢复。\n\n'
-                  '如果只是不想再在打卡列表里看到他，请改用「恢复」旁边的归档 —— '
-                  '历史记录会完整保留。'
-              : '「${pooper.name}」名下还没有任何记录，删除后无法恢复。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(
-              recordCount > 0 ? '永久删除 $recordCount 条' : '永久删除',
-              style: TextStyle(color: context.tokens.danger),
-            ),
-          ),
-        ],
-      ),
+    final ok = await showPoopConfirmDialog(
+      context,
+      title: '彻底删除「${pooper.name}」？',
+      content: recordCount > 0
+          ? 'TA 名下的 $recordCount 条记录会一并删掉，删除后无法恢复。\n\n'
+              '如果只是不想再在打卡列表里看到他，请改用「恢复」旁边的归档 —— '
+              '历史记录会完整保留。'
+          : '「${pooper.name}」名下还没有任何记录，删除后无法恢复。',
+      confirmLabel: recordCount > 0 ? '永久删除 $recordCount 条' : '永久删除',
+      destructive: true,
     );
-    if (ok != true) return;
+    if (ok != true || !context.mounted) return;
 
     final deleted = await db.purgePooperAndDetachWidgets(pooper.id);
-    _refresh(ref);
-
     if (!context.mounted) return;
+    _refresh(ref);
     ScaffoldMessenger.of(context)
       ..clearSnackBars()
       ..showSnackBar(
@@ -367,6 +353,7 @@ class _PooperRow extends ConsumerWidget {
           onArchive: () => _confirmArchive(context, ref),
           onSetDefault: () async {
             await db.setDefaultPooper(pooper.id);
+            if (!context.mounted) return;
             onChanged();
           },
         ),
@@ -375,34 +362,20 @@ class _PooperRow extends ConsumerWidget {
   }
 
   Future<void> _confirmArchive(BuildContext context, WidgetRef ref) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('归档「${pooper.name}」？'),
-        content: const Text(
-          '归档后不再出现在新建选择列表中，桌面上绑定他的小组件会自动改为跟随默认成员；'
+    final ok = await showPoopConfirmDialog(
+      context,
+      title: '归档「${pooper.name}」？',
+      content: '归档后不再出现在新建选择列表中，桌面上绑定他的小组件会自动改为跟随默认成员；'
           '日历历史记录与统计照常保留，可随时在列表下方恢复。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(
-              '确认归档',
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
-          ),
-        ],
-      ),
+      confirmLabel: '确认归档',
+      destructive: true,
     );
-    if (ok != true) return;
+    if (ok != true || !context.mounted) return;
 
     // 走带清理的版本：归档之后还要把指向 TA 的小组件绑定一并收回，
     // 否则那些组件会静默变成「显示默认成员」，用户只会觉得头像不对。
     await ref.read(databaseProvider).archivePooperAndDetachWidgets(pooper.id);
+    if (!context.mounted) return;
     onChanged();
   }
 }

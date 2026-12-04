@@ -26,6 +26,8 @@ void main() {
         archivedAt: archived == null ? null : DateTime(2026, 1, 1),
         sortOrder: 0,
         createdAt: DateTime(2026, 1, 1),
+        updatedAtMs: 0,
+        archiveUpdatedAtMs: 0,
       );
 
   Widget host({

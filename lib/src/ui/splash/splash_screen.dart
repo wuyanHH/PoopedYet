@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,14 +8,11 @@ import '../../state/calendar_data.dart';
 import '../../theme/tokens.dart';
 import '../home_page.dart';
 
-/// 记录进程内是否已经完成过首启流程（防止热恢复时重复走全套启动动画）
-bool _hasAppEverStarted = false;
-
 /// 屙了么 (PoopedYet) 官方方案 A 定稿启动屏（Splash Screen）。
 ///
 /// 视觉与业务规范特性（Strict Gemini Brand Spec）：
 ///   - 温暖燕麦白背景（#FAF8F5）；
-///   - 核心插画采用官方 65% 安全区高精手绘「卷纸时钟 + 萌萌便便君」（assets/images/splash_logo_safezone.png）；
+///   - 核心插画采用官方透明底高精手绘「卷纸时钟 + 萌萌便便君」（assets/images/splash_logo_transparent.png）；
 ///   - 品牌大字：「屙了么」（42px，得意黑 Smiley Sans，焦糖深棕 #5C4033）+「PoopedYet」（22px）；
 ///   - 品牌正式标语：「“日理万机，屙了有记”」+「Every Poop, Accounted For.」；
 ///   - 底部单行随机幽默提示语轮播（按业务规范严禁展示版本号）；
@@ -33,7 +31,7 @@ class _SplashTip {
 }
 
 class _SplashScreenState extends ConsumerState<SplashScreen>
-    with TickerProviderStateMixin {
+    with SingleTickerProviderStateMixin {
   static const List<_SplashTip> _randomTips = [
     _SplashTip(
       icon: LucideIcons.timer,
@@ -54,10 +52,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
   ];
 
   late final _SplashTip _currentTip;
-  late final AnimationController _enterController;
   late final AnimationController _floatController;
-  late final Animation<double> _scaleAnimation;
-  late final Animation<double> _fadeAnimation;
   late final Animation<double> _floatAnimation;
 
   bool _navigated = false;
@@ -67,16 +62,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     super.initState();
     _currentTip = _randomTips[Random().nextInt(_randomTips.length)];
 
-    // 1. 入场缩放与淡入控制器：起始即为 1.0 满不透明度，像素级无缝承接原生启动窗口，消除任何突兀的空白感
-    _enterController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 350),
-    );
-
-    _scaleAnimation = Tween<double>(begin: 1.0, end: 1.0).animate(_enterController);
-    _fadeAnimation = Tween<double>(begin: 1.0, end: 1.0).animate(_enterController);
-
-    // 2. 轻盈微浮呼吸控制器 (2400ms 循环)
+    // 轻盈微浮呼吸控制器 (2400ms 循环)
     _floatController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 2400),
@@ -89,18 +75,13 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
       ),
     );
 
-    _enterController.forward().then((_) {
-      if (mounted) {
-        _floatController.repeat(reverse: true);
-      }
-    });
+    _floatController.repeat(reverse: true);
 
     _checkBootstrapAndNavigate();
   }
 
   @override
   void dispose() {
-    _enterController.dispose();
     _floatController.dispose();
     super.dispose();
   }
@@ -114,32 +95,35 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
 
     if (!mounted || _navigated) return;
     _navigated = true;
-    _hasAppEverStarted = true;
 
-    Navigator.of(context).pushReplacement(
-      PageRouteBuilder(
-        transitionDuration: const Duration(milliseconds: 400),
-        pageBuilder: (_, __, ___) => const HomePage(),
-        transitionsBuilder: (_, animation, __, child) {
-          final fade = CurvedAnimation(
-            parent: animation,
-            curve: Curves.easeOutCubic,
-          );
-          final slide = Tween<Offset>(
-            begin: const Offset(0, 0.02),
-            end: Offset.zero,
-          ).animate(CurvedAnimation(
-            parent: animation,
-            curve: Curves.easeOutCubic,
-          ));
-          return SlideTransition(
-            position: slide,
-            child: FadeTransition(
-              opacity: fade,
-              child: child,
-            ),
-          );
-        },
+    unawaited(
+      Navigator.of(context).pushReplacement(
+        PageRouteBuilder<void>(
+          transitionDuration: const Duration(milliseconds: 400),
+          pageBuilder: (_, _, _) => const HomePage(),
+          transitionsBuilder: (_, animation, _, child) {
+            final fade = CurvedAnimation(
+              parent: animation,
+              curve: Curves.easeOutCubic,
+            );
+            final slide = Tween<Offset>(
+              begin: const Offset(0, 0.02),
+              end: Offset.zero,
+            ).animate(
+              CurvedAnimation(
+                parent: animation,
+                curve: Curves.easeOutCubic,
+              ),
+            );
+            return SlideTransition(
+              position: slide,
+              child: FadeTransition(
+                opacity: fade,
+                child: child,
+              ),
+            );
+          },
+        ),
       ),
     );
   }
@@ -152,48 +136,47 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     final effectiveBg = t.paper; // 严格对齐 Android 原生 WindowBackground，零色差无缝衔接
     final effectivePrimary = isDark ? t.ink : const Color(0xFF5C4033);
     final textSecondary = isDark ? t.ink3 : const Color(0xFF8D7B68);
-    final textDisabled = isDark ? t.ink4 : const Color(0xFFB5A998);
+    final textDisabled = isDark ? t.ink3 : const Color(0xFFB5A998);
 
-    // 动态沉浸式系统栏与底部手势条（深浅色完美统一，杜绝暗色模式闪白条）
-    SystemChrome.setSystemUIOverlayStyle(
-      SystemUiOverlayStyle(
-        statusBarColor: Colors.transparent,
-        statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
-        statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
-        systemNavigationBarColor: effectiveBg,
-        systemNavigationBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
-        systemNavigationBarDividerColor: Colors.transparent,
-      ),
+    final overlayStyle = SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+      statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
+      systemNavigationBarColor: effectiveBg,
+      systemNavigationBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+      systemNavigationBarDividerColor: Colors.transparent,
     );
 
-    return Scaffold(
-      backgroundColor: effectiveBg,
-      body: SafeArea(
-        child: AnimatedBuilder(
-          animation: Listenable.merge([_enterController, _floatController]),
-          builder: (context, _) {
-            return FadeTransition(
-              opacity: _fadeAnimation,
-              child: SizedBox(
-                width: double.infinity,
-                height: double.infinity,
-                child: Column(
-                  children: [
-                    const Spacer(flex: 3),
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: overlayStyle,
+      child: Scaffold(
+        backgroundColor: effectiveBg,
+        body: SafeArea(
+          child: SizedBox(
+            width: double.infinity,
+            height: double.infinity,
+            child: Column(
+              children: [
+                const Spacer(flex: 3),
 
-                    // 1. 核心主角插画：官方纯透明底高精插画（卷纸时钟 + 焦糖便便君 + 鼠尾草绿星光）
-                    Transform.translate(
+                // 1. 核心主角插画：官方纯透明底高精插画（卷纸时钟 + 焦糖便便君 + 鼠尾草绿星光）
+                AnimatedBuilder(
+                  animation: _floatController,
+                  builder: (context, child) {
+                    return Transform.translate(
                       offset: Offset(0, _floatAnimation.value),
-                      child: ScaleTransition(
-                        scale: _scaleAnimation,
-                        child: Image.asset(
-                          'assets/images/splash_logo_transparent.png',
-                          width: 220,
-                          height: 220,
-                          fit: BoxFit.contain,
-                        ),
-                      ),
-                    ),
+                      child: child,
+                    );
+                  },
+                  child: Image.asset(
+                    'assets/images/splash_logo_transparent.png',
+                    width: 220,
+                    height: 220,
+                    cacheWidth:
+                        (220 * MediaQuery.devicePixelRatioOf(context)).round(),
+                    fit: BoxFit.contain,
+                  ),
+                ),
                     const SizedBox(height: 12),
 
                     // 2. 品牌大标题：「屙了么」
@@ -252,7 +235,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                           Icon(
                             _currentTip.icon,
                             size: 13.5,
-                            color: (isDark ? t.ink4 : textDisabled).withValues(alpha: 0.85),
+                            color: textDisabled.withValues(alpha: 0.85),
                           ),
                           const SizedBox(width: 6),
                           Flexible(
@@ -260,7 +243,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                               _currentTip.text,
                               style: TextStyle(
                                 fontSize: 12,
-                                color: isDark ? t.ink4 : textDisabled,
+                                color: textDisabled,
                                 letterSpacing: 0.2,
                               ),
                               textAlign: TextAlign.center,
@@ -275,10 +258,8 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                   ],
                 ),
               ),
-            );
-          },
-        ),
-      ),
-    );
+            ),
+          ),
+        );
   }
 }

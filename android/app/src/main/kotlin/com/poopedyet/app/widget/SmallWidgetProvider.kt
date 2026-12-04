@@ -1,11 +1,13 @@
 package com.poopedyet.app.widget
 
+import android.app.ActivityOptions
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.SystemClock
 import android.view.View
 import android.widget.RemoteViews
@@ -32,6 +34,13 @@ class SmallWidgetProvider : AppWidgetProvider() {
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
         updateWidgets(context, appWidgetManager, appWidgetIds)
+    }
+
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        super.onDeleted(context, appWidgetIds)
+        for (id in appWidgetIds) {
+            WidgetDataProvider.clearWidgetPooperId(context, id)
+        }
     }
 
     companion object {
@@ -79,14 +88,14 @@ class SmallWidgetProvider : AppWidgetProvider() {
             // ④ 成员区整块点击 → 原地换人（无需删掉再重新添加）。
             //    三款组件统一成「点成员区 + 右侧一条下拉线」这一套暗示，
             //    不能有的能点、有的连提示都没有。
-            val switchPendingIntent = buildConfigPendingIntent(context, widgetId, 10000)
+            val switchPendingIntent = buildConfigPendingIntent(context, widgetId, 1)
             views.setOnClickPendingIntent(R.id.btn_switch_pooper, switchPendingIntent)
             views.setOnClickPendingIntent(R.id.iv_small_chevron, switchPendingIntent)
 
             // ⑤ 卡片整体点击（打开主页）—— 只有这一处是有意进 App 的
             views.setOnClickPendingIntent(
                 R.id.widget_root,
-                buildOpenAppPendingIntent(context, "poopedyet://main", 1001),
+                buildOpenAppPendingIntent(context, "poopedyet://main", widgetRequestCode(widgetId, 0)),
             )
 
             if (isLive) {
@@ -121,7 +130,7 @@ class SmallWidgetProvider : AppWidgetProvider() {
 
                 views.setOnClickPendingIntent(
                     R.id.btn_action,
-                    buildFinishPendingIntent(context, recordId, widgetId, 1002),
+                    buildFinishPendingIntent(context, recordId, widgetId, 2),
                 )
             } else {
                 // ── 常态 ──
@@ -130,21 +139,31 @@ class SmallWidgetProvider : AppWidgetProvider() {
                 views.setViewVisibility(R.id.layout_normal, View.VISIBLE)
                 views.setViewVisibility(R.id.layout_live, View.GONE)
 
-                val dayNum = todaySummary?.optInt("dayNum", 1) ?: 1
-                val weekdayName = todaySummary?.optString("weekdayName", "周一") ?: "周一"
-                val monthLabel = SimpleDateFormat("M月", Locale.CHINA).format(Date())
+                val now = Date()
+                val todayDateStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now)
+                val snapDateStr = todaySummary?.optString("dateStr", "") ?: ""
+                val isSameDay = snapDateStr.isEmpty() || snapDateStr == todayDateStr
+
+                val dayNum = if (isSameDay) {
+                    todaySummary?.optInt("dayNum", SimpleDateFormat("d", Locale.CHINA).format(now).toInt())
+                        ?: SimpleDateFormat("d", Locale.CHINA).format(now).toInt()
+                } else {
+                    SimpleDateFormat("d", Locale.CHINA).format(now).toInt()
+                }
+                val weekdayName = if (isSameDay) {
+                    todaySummary?.optString("weekdayName", "")?.takeIf { it.isNotEmpty() }
+                        ?: SimpleDateFormat("EEE", Locale.CHINA).format(now)
+                } else {
+                    SimpleDateFormat("EEE", Locale.CHINA).format(now)
+                }
+                val monthLabel = SimpleDateFormat("M月", Locale.CHINA).format(now)
 
                 views.setTextViewText(R.id.tv_day_num, dayNum.toString())
                 views.setTextViewText(R.id.tv_weekday, "$monthLabel · $weekdayName")
 
                 // 统计一律取**这位成员自己的**。
-                //
-                // 不能因为「TA 今天没记录」就退回全家汇总 —— 那会让绑定 haohao 的
-                // 组件显示 xiaojie 的次数，正是「信息没跟着人走」的老毛病。
-                // 注意数据要从 familyMembers 里按 id 查：未绑定时 targetMember 是
-                // 顶层的 defaultPooper，那个对象身上并没有统计字段。
                 val memberData = findMember(familyMembers, targetId)
-                val totalCount = memberData?.optInt("todayCount", 0) ?: 0
+                val totalCount = if (isSameDay) (memberData?.optInt("todayCount", 0) ?: 0) else 0
                 val hoursSinceLast = memberData?.optInt("hoursSinceLast", -1) ?: -1
 
                 // 成员区副行：2×2 宽度只有 127dp，放不下「姓名 + 次数胶囊 +
@@ -167,7 +186,7 @@ class SmallWidgetProvider : AppWidgetProvider() {
 
                 views.setOnClickPendingIntent(
                     R.id.btn_action,
-                    buildStartPendingIntent(context, targetId, widgetId, 1003),
+                    buildStartPendingIntent(context, targetId, widgetId, 3),
                 )
             }
 
@@ -187,7 +206,10 @@ class SmallWidgetProvider : AppWidgetProvider() {
             val intent = Intent(context, com.poopedyet.app.MainActivity::class.java).apply {
                 action = Intent.ACTION_VIEW
                 data = Uri.parse(uri)
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                // 配合 singleTask + CLEAR_TOP，确保清栈并复用唯一主界面实例，杜绝叠加第二页日历
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
             }
             return PendingIntent.getActivity(
                 context,
@@ -214,41 +236,38 @@ class SmallWidgetProvider : AppWidgetProvider() {
          * `RESULT_CANCELED` 回传（"Activity is launching as a new task"），
          * 结果就是组件永远放不上桌面。所以「添加」走真实 Activity、「换人」走别名。
          */
-        private val FLOAT_CONFIG_ACTIVITY: String =
-            WidgetConfigActivity::class.java.name.substringBeforeLast('.') +
-                ".WidgetConfigFloatActivity"
+        /** 统一按 widgetId * 100 + slot 分配独立 requestCode，杜绝多实例覆盖碰撞。 */
+        internal fun widgetRequestCode(widgetId: Int, slot: Int): Int =
+            widgetId * 100 + (slot % 100)
 
-        /** 原地拉起「选择屙屎人」浮层，requestCode 以 offset+widgetId 保证多实例互不覆盖。 */
-        internal fun buildConfigPendingIntent(context: Context, widgetId: Int, offset: Int): PendingIntent {
-            val intent = Intent().apply {
-                setClassName(context.packageName, FLOAT_CONFIG_ACTIVITY)
+        /** 原地拉起「选择屙屎人」独立任务抽屉，requestCode 以 widgetId*100+slot 保证多实例互不覆盖。 */
+        internal fun buildConfigPendingIntent(context: Context, widgetId: Int, slot: Int): PendingIntent {
+            val intent = Intent(context, WidgetFloatConfigActivity::class.java).apply {
                 putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_NO_ANIMATION
             }
-            // 别名万一被某个定制 ROM 的清单合并吃掉，就退回真实 Activity：
-            // 至少换人还能用，代价只是会把 App 一并带到前台。
-            if (context.packageManager.resolveActivity(intent, 0) == null) {
-                intent.setClass(context, WidgetConfigActivity::class.java)
-            }
+            // 从 Launcher 侧显式指定零过渡动画，避免桌面点击小组件时触发默认缩放与壁纸抖动。
+            // 注意：Android 15/16 禁止在创建 PendingIntent 时设置 pendingIntentBackgroundActivityStartMode。
+            val options = ActivityOptions.makeCustomAnimation(context, 0, 0)
             return PendingIntent.getActivity(
                 context,
-                offset + widgetId,
+                widgetRequestCode(widgetId, slot),
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                options.toBundle(),
             )
         }
 
         /**
          * 「开屙」：**广播给 [WidgetActionReceiver] 在后台写库**，不打开 App。
-         *
-         * requestCode 用 `offset + widgetId` 区分不同组件实例；同一实例重复
-         * 设置时靠 FLAG_UPDATE_CURRENT 覆盖 extras。
          */
         internal fun buildStartPendingIntent(
             context: Context,
             pooperId: String,
             widgetId: Int,
-            offset: Int,
+            slot: Int,
         ): PendingIntent {
             val intent = Intent(context, WidgetActionReceiver::class.java).apply {
                 action = WidgetActionReceiver.ACTION_START
@@ -256,7 +275,7 @@ class SmallWidgetProvider : AppWidgetProvider() {
             }
             return PendingIntent.getBroadcast(
                 context,
-                offset + widgetId,
+                widgetRequestCode(widgetId, slot),
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
@@ -267,7 +286,7 @@ class SmallWidgetProvider : AppWidgetProvider() {
             context: Context,
             recordId: String,
             widgetId: Int,
-            offset: Int,
+            slot: Int,
         ): PendingIntent {
             val intent = Intent(context, WidgetActionReceiver::class.java).apply {
                 action = WidgetActionReceiver.ACTION_FINISH
@@ -275,7 +294,7 @@ class SmallWidgetProvider : AppWidgetProvider() {
             }
             return PendingIntent.getBroadcast(
                 context,
-                offset + widgetId,
+                widgetRequestCode(widgetId, slot),
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )

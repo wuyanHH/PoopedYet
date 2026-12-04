@@ -4,6 +4,7 @@ import 'package:drift/drift.dart';
 
 import '../widget/widget_snapshot_service.dart';
 import 'database.dart';
+import 'tables.dart';
 
 /// 编辑一条记录的结果。
 ///
@@ -70,8 +71,16 @@ extension RecordEdits on AppDatabase {
     final end = rec.endedAt;
     if (end != null && end.isBefore(at)) return const EditEndBeforeStart();
 
-    await (update(poopRecords)..where((t) => t.id.equals(id)))
-        .write(PoopRecordsCompanion(startedAt: Value(at)));
+    await transaction(() async {
+      final ts = nextUpdatedAtMs(rec.updatedAtMs);
+      await (update(poopRecords)..where((t) => t.id.equals(id))).write(
+        PoopRecordsCompanion(
+          startedAt: Value(at),
+          updatedAtMs: Value(ts),
+        ),
+      );
+      await markSyncOutbox(SyncEntityTypes.record, id, atMs: ts);
+    });
     unawaited(WidgetSyncManager.sync(this));
     return const EditOk();
   }
@@ -84,12 +93,17 @@ extension RecordEdits on AppDatabase {
     if (rec == null) return const EditOk();
     if (at.isBefore(rec.startedAt)) return const EditEndBeforeStart();
 
-    await (update(poopRecords)..where((t) => t.id.equals(id))).write(
-      PoopRecordsCompanion(
-        endedAt: Value(at),
-        endUnknown: const Value(false),
-      ),
-    );
+    await transaction(() async {
+      final ts = nextUpdatedAtMs(rec.updatedAtMs);
+      await (update(poopRecords)..where((t) => t.id.equals(id))).write(
+        PoopRecordsCompanion(
+          endedAt: Value(at),
+          endUnknown: const Value(false),
+          updatedAtMs: Value(ts),
+        ),
+      );
+      await markSyncOutbox(SyncEntityTypes.record, id, atMs: ts);
+    });
     unawaited(WidgetSyncManager.sync(this));
     return const EditOk();
   }
@@ -99,39 +113,58 @@ extension RecordEdits on AppDatabase {
   /// 对应视觉稿里的"清除结束时间"。这是"手滑点了结束"的补救路径，
   /// 所以要检查唯一索引 —— 这个人可能已经开了新的一条。
   Future<RecordEditResult> reopenRecord(String id) async {
-    final rec = await _find(id);
-    if (rec == null) return const EditOk();
+    final res = await transaction<RecordEditResult>(() async {
+      final rec = await _find(id);
+      if (rec == null) return const EditOk();
 
-    final conflict = await _activeFor(rec.pooperId, id);
-    if (conflict != null) return EditPooperAlreadyActive(conflict);
+      final conflict = await _activeFor(rec.pooperId, id);
+      if (conflict != null) return EditPooperAlreadyActive(conflict);
 
-    await (update(poopRecords)..where((t) => t.id.equals(id))).write(
-      const PoopRecordsCompanion(
-        endedAt: Value(null),
-        endUnknown: Value(false),
-      ),
-    );
-    unawaited(WidgetSyncManager.sync(this));
-    return const EditOk();
+      final ts = nextUpdatedAtMs(rec.updatedAtMs);
+      await (update(poopRecords)..where((t) => t.id.equals(id))).write(
+        PoopRecordsCompanion(
+          endedAt: const Value(null),
+          endUnknown: const Value(false),
+          updatedAtMs: Value(ts),
+        ),
+      );
+      await markSyncOutbox(SyncEntityTypes.record, id, atMs: ts);
+      return const EditOk();
+    });
+    if (res is EditOk) {
+      unawaited(WidgetSyncManager.sync(this));
+    }
+    return res;
   }
 
   /// 换一个人。这条记录的归属不变，只是记到别人头上。
   ///
   /// 如果这条是进行中的，目标人不能已经有进行中的记录。
   Future<RecordEditResult> changePooper(String id, String pooperId) async {
-    final rec = await _find(id);
-    if (rec == null) return const EditOk();
-    if (rec.pooperId == pooperId) return const EditOk();
+    final res = await transaction<RecordEditResult>(() async {
+      final rec = await _find(id);
+      if (rec == null) return const EditOk();
+      if (rec.pooperId == pooperId) return const EditOk();
 
-    if (_isActive(rec)) {
-      final conflict = await _activeFor(pooperId, id);
-      if (conflict != null) return EditPooperAlreadyActive(conflict);
+      if (_isActive(rec)) {
+        final conflict = await _activeFor(pooperId, id);
+        if (conflict != null) return EditPooperAlreadyActive(conflict);
+      }
+
+      final ts = nextUpdatedAtMs(rec.updatedAtMs);
+      await (update(poopRecords)..where((t) => t.id.equals(id))).write(
+        PoopRecordsCompanion(
+          pooperId: Value(pooperId),
+          updatedAtMs: Value(ts),
+        ),
+      );
+      await markSyncOutbox(SyncEntityTypes.record, id, atMs: ts);
+      return const EditOk();
+    });
+    if (res is EditOk) {
+      unawaited(WidgetSyncManager.sync(this));
     }
-
-    await (update(poopRecords)..where((t) => t.id.equals(id)))
-        .write(PoopRecordsCompanion(pooperId: Value(pooperId)));
-    unawaited(WidgetSyncManager.sync(this));
-    return const EditOk();
+    return res;
   }
 
   /// 改一条备注的内容。
@@ -140,10 +173,27 @@ extension RecordEdits on AppDatabase {
   Future<bool> updateNote(String noteId, String content) async {
     final text = content.trim();
     if (text.isEmpty) return false;
-    final n = await (update(poopNotes)..where((t) => t.id.equals(noteId)))
-        .write(PoopNotesCompanion(content: Value(text)));
-    if (n > 0) unawaited(WidgetSyncManager.sync(this));
-    return n > 0;
+    final updated = await transaction(() async {
+      final existing = await (select(poopNotes)
+            ..where((t) => t.id.equals(noteId)))
+          .getSingleOrNull();
+      if (existing == null) return false;
+
+      final ts = nextUpdatedAtMs(existing.updatedAtMs);
+      final n = await (update(poopNotes)..where((t) => t.id.equals(noteId)))
+          .write(
+        PoopNotesCompanion(
+          content: Value(text),
+          updatedAtMs: Value(ts),
+        ),
+      );
+      if (n > 0) {
+        await markSyncOutbox(SyncEntityTypes.note, noteId, atMs: ts);
+      }
+      return n > 0;
+    });
+    if (updated) unawaited(WidgetSyncManager.sync(this));
+    return updated;
   }
 
   /// 改一条备注的**时刻**。
@@ -151,9 +201,26 @@ extension RecordEdits on AppDatabase {
   /// 需求里备注是"带实时时间"的实体，所以时间本身也应该是可改的 ——
   /// 补记的时候经常是事后才想起来，时刻会写错。
   Future<bool> updateNoteTime(String noteId, DateTime at) async {
-    final n = await (update(poopNotes)..where((t) => t.id.equals(noteId)))
-        .write(PoopNotesCompanion(notedAt: Value(at)));
-    if (n > 0) unawaited(WidgetSyncManager.sync(this));
-    return n > 0;
+    final updated = await transaction(() async {
+      final existing = await (select(poopNotes)
+            ..where((t) => t.id.equals(noteId)))
+          .getSingleOrNull();
+      if (existing == null) return false;
+
+      final ts = nextUpdatedAtMs(existing.updatedAtMs);
+      final n = await (update(poopNotes)..where((t) => t.id.equals(noteId)))
+          .write(
+        PoopNotesCompanion(
+          notedAt: Value(at),
+          updatedAtMs: Value(ts),
+        ),
+      );
+      if (n > 0) {
+        await markSyncOutbox(SyncEntityTypes.note, noteId, atMs: ts);
+      }
+      return n > 0;
+    });
+    if (updated) unawaited(WidgetSyncManager.sync(this));
+    return updated;
   }
 }

@@ -86,7 +86,18 @@ class SettingsScaffold extends StatelessWidget {
                 ],
               ),
             ),
-            Expanded(child: child),
+            Expanded(
+              // 在设置根骨架统一注入高刷顺滑滚动物理，确保一级设置页与所有二级设置页
+              // 的滚动手感与主页、历史页完全一致（不覆盖内部显式声明的 NeverScrollableScrollPhysics）
+              child: ScrollConfiguration(
+                behavior: ScrollConfiguration.of(context).copyWith(
+                  physics: const AlwaysScrollableScrollPhysics(
+                    parent: BouncingScrollPhysics(),
+                  ),
+                ),
+                child: child,
+              ),
+            ),
           ],
         ),
       ),
@@ -245,29 +256,33 @@ class SettingsCard extends StatelessWidget {
     final t = context.tokens;
     final cardRadius = BorderRadius.circular(PoopRadii.card);
 
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 16),
-      decoration: BoxDecoration(
-        borderRadius: cardRadius,
-        border: Border.all(color: t.isDark ? t.line : t.lineSoft),
-      ),
-      child: ClipRRect(
-        borderRadius: cardRadius,
-        child: Material(
-          color: t.surface,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (var i = 0; i < children.length; i++) ...[
-                if (i > 0)
-                  Container(
-                    height: 1,
-                    margin: const EdgeInsets.symmetric(horizontal: 16),
-                    color: t.lineSoft,
-                  ),
-                children[i],
+    return RepaintBoundary(
+      child: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 16),
+        decoration: BoxDecoration(
+          borderRadius: cardRadius,
+          border: Border.all(color: t.isDark ? t.line : t.lineSoft),
+        ),
+        child: ClipRRect(
+          borderRadius: cardRadius,
+          // 外层已有 1px 描边覆盖圆角边缘，改用 hardEdge 免除滚动时整卡抗锯齿离屏裁剪开销
+          clipBehavior: Clip.hardEdge,
+          child: Material(
+            color: t.surface,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var i = 0; i < children.length; i++) ...[
+                  if (i > 0)
+                    Container(
+                      height: 1,
+                      margin: const EdgeInsets.symmetric(horizontal: 16),
+                      color: t.lineSoft,
+                    ),
+                  children[i],
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),

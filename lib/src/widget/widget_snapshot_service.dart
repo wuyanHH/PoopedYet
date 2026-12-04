@@ -134,8 +134,11 @@ class WidgetSnapshotService {
       lastRemark: lastRemark,
     );
 
-    // 4. 计算本周 7 天排班（周一到周日）
-    final weekStart = WeekStart.monday;
+    // 4. 计算本周 7 天排班（跟随用户配置的每周起始日：周一或周日）
+    final rawWeekStart = prefs.getString('settings.weekStart');
+    final weekStart = rawWeekStart == WeekStart.sunday.name
+        ? WeekStart.sunday
+        : WeekStart.monday;
     final weekDaysList = weekDaysOf(now, weekStart);
     final weekFrom = startOfDay(weekDaysList.first);
     final weekTo = startOfDay(weekDaysList.last).add(const Duration(days: 1));
@@ -151,7 +154,7 @@ class WidgetSnapshotService {
         .get();
     final holidayMap = {for (final h in holidayRows) h.date: h.isOffDay};
 
-    const weekLabels = ['一', '二', '三', '四', '五', '六', '日'];
+    const weekdayShortLabels = ['一', '二', '三', '四', '五', '六', '日'];
     final widgetWeekDays = <WidgetWeekDay>[];
 
     for (var i = 0; i < weekDaysList.length; i++) {
@@ -177,7 +180,7 @@ class WidgetSnapshotService {
           dateStr: dateIso,
           dayNum: day.day,
           weekday: day.weekday,
-          weekdayLabel: weekLabels[i % 7],
+          weekdayLabel: weekdayShortLabels[(day.weekday - 1) % 7],
           isToday: isSameDay(day, now),
           isHoliday: isHoliday,
           isWorkday: isWorkday,
@@ -246,7 +249,36 @@ class WidgetSnapshotService {
       todayStart: todayStart,
     );
 
-    // 6. 聚合所有家庭成员状态（含已归档 —— 归档的人仍可能被某个小组件绑着）
+    // 6. 聚合所有家庭成员状态（含已归档）：按成员精确查询最新 1 条记录，避免全表拉取入内存
+    final latestRecordByPooper = <String, PoopRecord>{};
+    final latestList = await Future.wait(
+      allPoopers.map(
+        (p) => (_db.select(_db.poopRecords)
+              ..where((t) => t.pooperId.equals(p.id))
+              ..orderBy([(t) => OrderingTerm.desc(t.startedAt)])
+              ..limit(1))
+            .getSingleOrNull(),
+      ),
+    );
+    for (final rec in latestList) {
+      if (rec != null) {
+        latestRecordByPooper[rec.pooperId] = rec;
+      }
+    }
+
+    final latestRecordIds =
+        latestRecordByPooper.values.map((r) => r.id).toList();
+    final firstNoteByRecordId = <String, String>{};
+    if (latestRecordIds.isNotEmpty) {
+      final notesRows = await (_db.select(_db.poopNotes)
+            ..where((t) => t.recordId.isIn(latestRecordIds))
+            ..orderBy([(t) => OrderingTerm.asc(t.notedAt)]))
+          .get();
+      for (final n in notesRows) {
+        firstNoteByRecordId.putIfAbsent(n.recordId, () => n.content);
+      }
+    }
+
     final familyMembers = <WidgetFamilyMember>[];
     for (final pooper in allPoopers) {
       final memberTodayRecords =
@@ -256,32 +288,21 @@ class WidgetSnapshotService {
       int? memberHoursSinceLast;
       String? memberLastRemark;
 
-      PoopRecord? memberMostRecent =
-          memberTodayRecords.isNotEmpty ? memberTodayRecords.first : null;
+      final PoopRecord? memberMostRecent = memberTodayRecords.isNotEmpty
+          ? memberTodayRecords.first
+          : latestRecordByPooper[pooper.id];
 
-      if (memberMostRecent != null) {
+      if (memberTodayRecords.isNotEmpty && memberMostRecent != null) {
         lastDesc =
             '今日 ${memberTodayRecords.length} 次 · ${DateFormat('HH:mm').format(memberMostRecent.startedAt)}';
-      } else {
-        // 查历史最近一条
-        final lastHist = await (_db.select(_db.poopRecords)
-              ..where((t) => t.pooperId.equals(pooper.id))
-              ..orderBy([(t) => OrderingTerm.desc(t.startedAt)])
-              ..limit(1))
-            .get();
-        if (lastHist.isNotEmpty) {
-          memberMostRecent = lastHist.first;
-          // 按**自然日**算差，不是按时长整除：
-          // 昨晚 23:50 到今天 00:10 只隔 20 分钟，时长整除会得到 0 天，
-          // 于是显示成「0天前」；按自然日则是「昨天」。
-          final diffDays =
-              todayStart.difference(startOfDay(memberMostRecent.startedAt)).inDays;
-          lastDesc = switch (diffDays) {
-            <= 0 => '今天',
-            1 => '昨天',
-            _ => '$diffDays天前',
-          };
-        }
+      } else if (memberMostRecent != null) {
+        final diffDays =
+            todayStart.difference(startOfDay(memberMostRecent.startedAt)).inDays;
+        lastDesc = switch (diffDays) {
+          <= 0 => '今天',
+          1 => '昨天',
+          _ => '$diffDays天前',
+        };
       }
 
       if (memberMostRecent != null) {
@@ -289,14 +310,7 @@ class WidgetSnapshotService {
             DateFormat('HH:mm').format(memberMostRecent.startedAt);
         memberHoursSinceLast =
             now.difference(memberMostRecent.startedAt).inHours;
-
-        final mNotes = await (_db.select(_db.poopNotes)
-              ..where((t) => t.recordId.equals(memberMostRecent!.id))
-              ..orderBy([(t) => OrderingTerm.asc(t.notedAt)]))
-            .get();
-        if (mNotes.isNotEmpty) {
-          memberLastRemark = mNotes.first.content;
-        }
+        memberLastRemark = firstNoteByRecordId[memberMostRecent.id];
       }
 
       final scheme = avatarColorFor(pooper.id);
@@ -399,17 +413,44 @@ class WidgetSnapshotService {
   }
 }
 
-/// 全局单例门面，供业务层极简调用
+/// 全局快照同步门面，按调用方传入的 [AppDatabase] 绑定，并带有串行合并锁防止并发旧快照覆盖新快照。
 class WidgetSyncManager {
   static WidgetSnapshotService? _service;
+  static AppDatabase? _boundDb;
+  static Future<void>? _inFlight;
+  static bool _pendingAgain = false;
 
   static void initialize(AppDatabase db) {
+    if (!db.enableWidgetSync) return;
+    _boundDb = db;
     _service = WidgetSnapshotService(db);
   }
 
   static Future<void> sync(AppDatabase db) async {
-    _service ??= WidgetSnapshotService(db);
-    await _service?.sync();
+    if (!db.enableWidgetSync) return;
+    if (!identical(_boundDb, db) || _service == null) {
+      _boundDb = db;
+      _service = WidgetSnapshotService(db);
+    }
+    if (_inFlight != null) {
+      _pendingAgain = true;
+      await _inFlight;
+      return;
+    }
+
+    Future<void> runLoop() async {
+      do {
+        _pendingAgain = false;
+        await _service?.sync();
+      } while (_pendingAgain && identical(_boundDb, db));
+    }
+
+    _inFlight = runLoop();
+    try {
+      await _inFlight;
+    } finally {
+      _inFlight = null;
+    }
   }
 }
 
@@ -455,17 +496,20 @@ class _AvatarBase64Entry {
 String? encodeAvatarBase64(String pooperId, List<int>? blob) {
   if (blob == null || blob.isEmpty) return null;
 
-  final fingerprint = Object.hash(
-    blob.length,
-    blob[0],
-    blob[blob.length ~/ 2],
-    blob[blob.length - 1],
-  );
+  final len = blob.length;
+  final fingerprint = Object.hashAll([
+    len,
+    for (var i = 0; i < 8; i++) blob[(len - 1) * i ~/ 7],
+  ]);
   final cached = _avatarBase64Cache[pooperId];
   if (cached != null && cached.fingerprint == fingerprint) {
     return cached.encoded;
   }
 
+  if (_avatarBase64Cache.length >= 64 &&
+      !_avatarBase64Cache.containsKey(pooperId)) {
+    _avatarBase64Cache.remove(_avatarBase64Cache.keys.first);
+  }
   final encoded = base64Encode(blob);
   _avatarBase64Cache[pooperId] = _AvatarBase64Entry(fingerprint, encoded);
   return encoded;

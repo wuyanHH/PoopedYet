@@ -45,6 +45,15 @@ enum RecordSortOrder {
   asc;
 }
 
+/// 实时如厕通知卡片样式。
+enum LiveNotificationStyle {
+  /// 原生头像样式（MessagingStyle）：最左侧直接展示成员头像，单层结构无套娃（默认）。
+  messaging,
+
+  /// 自定义快捷卡片：系统顶栏展示状态与计时，右侧直接外露绿色「完成打卡」按钮。
+  custom;
+}
+
 /// 用户设置。
 class Settings {
   const Settings({
@@ -59,6 +68,7 @@ class Settings {
     this.defaultCalendarMode = CalendarMode.month,
     this.recordSortOrder = RecordSortOrder.desc,
     this.liveIslandEnabled = true,
+    this.liveNotificationStyle = LiveNotificationStyle.messaging,
   });
 
   /// 每周起始日。日历网格的偏移量直接依赖它。
@@ -97,6 +107,9 @@ class Settings {
   /// 关闭后，开屙时不展示前台通知，不调用前台服务。
   final bool liveIslandEnabled;
 
+  /// 实时如厕通知卡片样式（默认原生头像气泡样式）。
+  final LiveNotificationStyle liveNotificationStyle;
+
   Settings copyWith({
     WeekStart? weekStart,
     bool? showBadges,
@@ -109,6 +122,7 @@ class Settings {
     CalendarMode? defaultCalendarMode,
     RecordSortOrder? recordSortOrder,
     bool? liveIslandEnabled,
+    LiveNotificationStyle? liveNotificationStyle,
   }) {
     return Settings(
       weekStart: weekStart ?? this.weekStart,
@@ -122,6 +136,8 @@ class Settings {
       defaultCalendarMode: defaultCalendarMode ?? this.defaultCalendarMode,
       recordSortOrder: recordSortOrder ?? this.recordSortOrder,
       liveIslandEnabled: liveIslandEnabled ?? this.liveIslandEnabled,
+      liveNotificationStyle:
+          liveNotificationStyle ?? this.liveNotificationStyle,
     );
   }
 }
@@ -137,6 +153,7 @@ const _kThemeColor = 'settings.themeColor';
 const _kDefaultCalMode = 'settings.defaultCalendarMode';
 const _kRecordSortOrder = 'settings.recordSortOrder';
 const _kLiveIslandEnabled = 'settings.liveIslandEnabled';
+const _kLiveNotificationStyle = 'settings.liveNotificationStyle';
 
 /// 首启的「已自动创建『我』」提示条是否已被关掉。
 /// 关过就永不再出现。
@@ -156,6 +173,7 @@ class SettingsNotifier extends Notifier<Settings> {
     final tc = p.getString(_kThemeColor);
     final dcm = p.getString(_kDefaultCalMode);
     final rso = p.getString(_kRecordSortOrder);
+    final lns = p.getString(_kLiveNotificationStyle);
 
     return Settings(
       weekStart: WeekStart.values.firstWhere(
@@ -187,6 +205,10 @@ class SettingsNotifier extends Notifier<Settings> {
         orElse: () => RecordSortOrder.desc,
       ),
       liveIslandEnabled: p.getBool(_kLiveIslandEnabled) ?? true,
+      liveNotificationStyle: LiveNotificationStyle.values.firstWhere(
+        (e) => e.name == lns,
+        orElse: () => LiveNotificationStyle.messaging,
+      ),
     );
   }
 
@@ -245,6 +267,11 @@ class SettingsNotifier extends Notifier<Settings> {
   void setLiveIslandEnabled(bool v) {
     state = state.copyWith(liveIslandEnabled: v);
     _p.setBool(_kLiveIslandEnabled, v);
+  }
+
+  void setLiveNotificationStyle(LiveNotificationStyle v) {
+    state = state.copyWith(liveNotificationStyle: v);
+    _p.setString(_kLiveNotificationStyle, v.name);
   }
 }
 

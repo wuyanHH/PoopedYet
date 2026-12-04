@@ -68,9 +68,8 @@ class _UnifiedRollIconPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final s = size.width / 24.0;
 
-    // 深色按钮（如焦糖棕底）和普通浅色底时的描边色彩策略：
-    // 在深色按钮上使用高对比度的深焦糖棕或柔白反差边，确保卷纸层次分明
-    final strokeColor = onDarkButton ? colorCaramel : colorCaramel;
+    // 统一采用深焦糖棕描边，确保燕麦白纸身在焦糖及浅色背景上均层次分明
+    const strokeColor = colorCaramel;
     final paperFillColor = colorOatmeal;
 
     final strokePaint = Paint()

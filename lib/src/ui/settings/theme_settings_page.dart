@@ -143,20 +143,14 @@ class _ThemeLivePreviewCard extends StatelessWidget {
     final t = context.tokens;
     final primary = settings.themeColor.primaryColor;
 
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: t.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: t.lineSoft),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x0C2D1B0D),
-            blurRadius: 10,
-            offset: Offset(0, 3),
-          ),
-        ],
-      ),
+    return RepaintBoundary(
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: t.surface,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: t.isDark ? t.line : t.lineSoft),
+        ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -252,6 +246,7 @@ class _ThemeLivePreviewCard extends StatelessWidget {
           ),
         ],
       ),
+    ),
     );
   }
 }

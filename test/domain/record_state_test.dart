@@ -19,6 +19,7 @@ PoopRecord _rec({
     endedAt: endedAt,
     endUnknown: endUnknown,
     createdAt: DateTime(2026, 2, 11, 9, 12),
+    updatedAtMs: 0,
   );
 }
 

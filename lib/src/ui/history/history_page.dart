@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -9,10 +10,13 @@ import '../../domain/history_filter.dart';
 import '../../domain/record_state.dart';
 import '../../providers.dart';
 import '../../state/calendar_data.dart';
+import '../../state/data_refresh.dart';
 import '../../state/history.dart';
 import '../../theme/tokens.dart';
+import '../records/active_minute_ticker.dart';
 import '../records/record_card.dart';
 import '../records/record_detail_sheet.dart';
+import '../widgets/manual_sync_helper.dart';
 import '../widgets/smooth_page_route.dart';
 import '../widgets/undo_snack_bar.dart';
 import 'history_filter_page.dart';
@@ -163,10 +167,11 @@ class _PooperFilterStrip extends ConsumerWidget {
     final notifier = ref.read(historyFilterProvider.notifier);
 
     return SizedBox(
-      height: 42,
+      height: 44,
       child: ListView(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
+        clipBehavior: Clip.none,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
         children: [
           _Chip(
             key: const ValueKey('historyChip:all'),
@@ -238,13 +243,13 @@ class _ChipState extends State<_Chip> {
             curve: PoopMotions.colorCurve,
             padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
             decoration: BoxDecoration(
-              gradient: widget.selected ? PoopMotions.brandGradient : null,
+              gradient: widget.selected ? t.brandGradient : null,
               color: widget.selected ? null : t.surface,
               borderRadius: BorderRadius.circular(PoopRadii.pill),
               border: Border.all(
                 color: widget.selected ? Colors.transparent : t.lineSoft,
               ),
-              boxShadow: widget.selected ? PoopMotions.brandShadow : null,
+              boxShadow: widget.selected ? t.brandShadow : null,
             ),
             child: Text(
               widget.label,
@@ -333,31 +338,35 @@ class _Timeline extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final t = context.tokens;
     final db = ref.read(databaseProvider);
-    final filter = ref.watch(historyFilterProvider);
 
     void refresh() {
-      ref.invalidate(historyRecordsProvider(filter));
-      ref.invalidate(historyCountProvider(filter));
-      ref.invalidate(monthBadgesProvider);
-      ref.invalidate(weekBadgesProvider);
-      ref.invalidate(dayRecordsProvider);
-      ref.invalidate(staleRecordsProvider);
+      invalidateAllRecordProviders(ref);
     }
 
     final bottomInset = MediaQuery.paddingOf(context).bottom;
-    // 整条时间线共用同一个「现在」，避免每张卡片各自 DateTime.now()。
-    final now = DateTime.now();
-
-    return ListView.builder(
-      // 600 会让离屏两屏的卡片都保持挂载；RecordCard 有头像、徽标、
-      // 备注气泡，构建成本不低，收到 400 能让滚动更稳。
-      cacheExtent: 400.0,
-      physics: const AlwaysScrollableScrollPhysics(
-        parent: BouncingScrollPhysics(),
+    final checkNow = DateTime.now();
+    final hasActiveRecord = groups.any(
+      (g) => g.$2.any(
+        (d) => recordStateOf(d.record, now: checkNow) == RecordState.active,
       ),
-      padding: EdgeInsets.fromLTRB(14, 8, 14, 32 + bottomInset),
-      itemCount: groups.length + 1,
-      itemBuilder: (context, i) {
+    );
+
+    return RefreshIndicator(
+      color: t.brandFill,
+      backgroundColor: t.surface,
+      onRefresh: () => triggerManualRefreshAndSync(context, ref),
+      child: ActiveMinuteTicker(
+        hasActive: hasActiveRecord,
+        builder: (context, now) => ListView.builder(
+        // 600 会让离屏两屏的卡片都保持挂载；RecordCard 有头像、徽标、
+        // 备注气泡，构建成本不低，收到 400 能让滚动更稳。
+        scrollCacheExtent: const ScrollCacheExtent.pixels(400.0),
+        physics: const AlwaysScrollableScrollPhysics(
+          parent: BouncingScrollPhysics(),
+        ),
+        padding: EdgeInsets.fromLTRB(14, 8, 14, 32 + bottomInset),
+        itemCount: groups.length + 1,
+        itemBuilder: (context, i) {
         if (i == 0) {
           return Padding(
             padding: const EdgeInsets.fromLTRB(6, 2, 6, 10),
@@ -388,12 +397,14 @@ class _Timeline extends ConsumerWidget {
                   now: now,
                   onTap: () => onTap(d.record.id),
                   onAddNote: () => onTap(d.record.id),
-                  onQuickEnd: d.record.endedAt == null
+                  // 未记结束 (endUnknown) 同样视作已收敛状态，左滑应触发删除而非误写入当前结束时间
+                  onQuickEnd: (d.record.endedAt == null && !d.record.endUnknown)
                       ? () async {
                           final endedAt = DateTime.now();
                           final backupDetail = d;
+                          final container = ProviderScope.containerOf(context, listen: false);
                           await db.endPoop(d.record.id, at: endedAt);
-                          refresh();
+                          if (context.mounted) refresh();
                           if (context.mounted) {
                             final mins = minutesBetween(d.record.startedAt, endedAt);
                             final durStr = formatDuration(Duration(minutes: mins));
@@ -403,7 +414,10 @@ class _Timeline extends ConsumerWidget {
                               subtitle: '本次打卡历时约 $durStr · 如需恢复可点击撤销',
                               onUndo: () async {
                                 await db.restoreRecord(backupDetail);
-                                refresh();
+                                invalidateAllRecordProviders(
+                                  container,
+                                  recordId: backupDetail.record.id,
+                                );
                               },
                             );
                           }
@@ -411,8 +425,9 @@ class _Timeline extends ConsumerWidget {
                       : null,
                   onDelete: () async {
                     final backupDetail = d;
+                    final container = ProviderScope.containerOf(context, listen: false);
                     await db.deleteRecord(d.record.id);
-                    refresh();
+                    if (context.mounted) refresh();
                     if (context.mounted) {
                       showUndoSnackBar(
                         context,
@@ -422,7 +437,10 @@ class _Timeline extends ConsumerWidget {
                             : '若为误触，可立即恢复此记录',
                         onUndo: () async {
                           await db.restoreRecord(backupDetail);
-                          refresh();
+                          invalidateAllRecordProviders(
+                            container,
+                            recordId: backupDetail.record.id,
+                          );
                         },
                       );
                     }
@@ -435,6 +453,8 @@ class _Timeline extends ConsumerWidget {
           ],
         );
       },
+      ),
+    ),
     );
   }
 }
@@ -483,49 +503,68 @@ class _EmptyHistory extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = context.tokens;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.only(bottom: 60),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 76,
-              height: 76,
-              decoration: BoxDecoration(
-                color: t.brandSoft,
-                borderRadius: BorderRadius.circular(26),
-              ),
-              alignment: Alignment.center,
-              child: Icon(
-                hasFilter ? LucideIcons.search : LucideIcons.notebookPen,
-                size: 32,
-                color: t.brandInk,
+    return RefreshIndicator(
+      color: t.brandFill,
+      backgroundColor: t.surface,
+      onRefresh: () => triggerManualRefreshAndSync(context, ref),
+      child: LayoutBuilder(
+        builder: (context, constraints) => SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(
+            parent: BouncingScrollPhysics(),
+          ),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: constraints.maxHeight),
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 60),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 76,
+                      height: 76,
+                      decoration: BoxDecoration(
+                        color: t.brandSoft,
+                        borderRadius: BorderRadius.circular(26),
+                      ),
+                      alignment: Alignment.center,
+                      child: Icon(
+                        hasFilter ? LucideIcons.search : LucideIcons.notebookPen,
+                        size: 32,
+                        color: t.brandInk,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      hasFilter ? '没有符合条件的记录' : '还没有任何记录',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: t.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    if (hasFilter)
+                      TextButton(
+                        onPressed: () =>
+                            ref.read(historyFilterProvider.notifier).clear(),
+                        child: const Text('清空筛选条件'),
+                      )
+                    else
+                      Text(
+                        '去日历页点「现在开屙」，\n或者长按日历上的某一天补录一条。',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: t.ink3,
+                          height: 1.6,
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
-            const SizedBox(height: 14),
-            Text(
-              hasFilter ? '没有符合条件的记录' : '还没有任何记录',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w800,
-                color: t.ink,
-              ),
-            ),
-            const SizedBox(height: 6),
-            if (hasFilter)
-              TextButton(
-                onPressed: () =>
-                    ref.read(historyFilterProvider.notifier).clear(),
-                child: const Text('清空筛选条件'),
-              )
-            else
-              Text(
-                '去日历页点「现在开屙」，\n或者长按日历上的某一天补录一条。',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 11.5, color: t.ink3, height: 1.6),
-              ),
-          ],
+          ),
         ),
       ),
     );

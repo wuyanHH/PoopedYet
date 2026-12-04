@@ -24,6 +24,19 @@ class ChangelogItem {
 /// 离线版本历史更新日志
 const List<ChangelogItem> kAppChangelogs = [
   ChangelogItem(
+    version: '1.2.0',
+    date: '2026年12月',
+    title: '统一云同步中心 · Cloudflare D1 实时同步与同步 v2 内核',
+    isMilestone: true,
+    highlights: [
+      '【新增 Cloudflare Workers + D1 增量同步】接入自建 Cloudflare 云端增量推拉通道：本地改动 2 秒防抖上传、切后台自动冲刷、回前台静默拉取，支持多设备毫秒级 LWW 冲突裁决与跨端即时同步。',
+      '【WebDAV 同步彻底升级为 v2】数据库底层全面升级为 Schema v2，引入实体修改时间戳与物理删除墓碑表（sync_tombstones）：删除、改名、换头像、修改起止时间/所属人、改短备注均可准确双向同步，彻底解决删除复活与覆盖回退问题；新增 HTTP ETag 乐观锁并发重试，防止多端同时写入互相覆盖。',
+      '【不同成员支持并行「正在屙」】修复多端合并和本地约束边界，家里不同成员可同时各自进行中计时；若归档成员在另一端有更晚新记录会自动唤醒，避免历史记录变成孤儿。',
+      '【修复】农历历法计算修复带闰月年份下半年循环锁死与夏令时偏移问题，传统大节与超范围日期稳定精确；修复左滑未记结束记录误填当前时间、跨天进行中漏检、历史筛选“本周”及小组件周起始日与用户设置不一致的问题。',
+      '【隐私安全与内存优化】导出本地备份 JSON 默认剔除 WebDAV 明文密码与同步密钥，防范分享文件泄露凭据；头像裁剪输出封顶 192×192px 并及时释放离屏 GPU 图像纹理；收紧 Android FileProvider 共享目录与外链协议白名单校验。',
+    ],
+  ),
+  ChangelogItem(
     version: '1.1.5',
     date: '2026年10月',
     title: '关于页新增开源主页入口 · 自动检查间隔缩短至 6 小时',
@@ -251,24 +264,18 @@ class _TimelineNode extends StatelessWidget {
           Expanded(
             child: Padding(
               padding: const EdgeInsets.only(bottom: 20),
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: t.surface,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(
-                    color: item.isMilestone
-                        ? t.brandInk.withValues(alpha: 0.35)
-                        : t.lineSoft,
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0x0A2D1B0D),
-                      blurRadius: 6,
-                      offset: const Offset(0, 2),
+              child: RepaintBoundary(
+                child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: t.surface,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: item.isMilestone
+                          ? t.brandInk.withValues(alpha: 0.35)
+                          : (t.isDark ? t.line : t.lineSoft),
                     ),
-                  ],
-                ),
+                  ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -344,6 +351,7 @@ class _TimelineNode extends StatelessWidget {
                   ],
                 ),
               ),
+            ),
             ),
           ),
         ],

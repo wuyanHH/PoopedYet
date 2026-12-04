@@ -1,62 +1,66 @@
 package com.poopedyet.app.widget
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.view.LayoutInflater
+import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
+import android.view.animation.AccelerateInterpolator
 import android.view.animation.DecelerateInterpolator
-import android.widget.FrameLayout
+import android.view.animation.PathInterpolator
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowCompat
 import com.poopedyet.app.R
 import org.json.JSONObject
 
 /**
- * 屙了么 · 桌面小组件「选择屙屎人」浮层。
+ * 屙了么 · 桌面小组件「选择屙屎人」底部抽屉。
  *
  * 同一套界面服务两个入口：
+ * 1. 添加到桌面时的系统配置流程（[WidgetConfigActivity]）；
+ * 2. 点击已放置小组件的成员区（[WidgetFloatConfigActivity]，独立 taskAffinity 隔离运行）。
  *
- * **① 添加到桌面时的系统配置流程**
- * 由 `android:configure` 声明拉起（系统会带上 `EXTRA_APPWIDGET_ID`）。
- * 系统约定：只要没有 `setResult(RESULT_OK)`，这次添加就作废，
- * 所以 [onCreate] 第一件事就是把自己标成 `RESULT_CANCELED` ——
- * 用户中途按返回键时，桌面上不会留下一个「没配好的」空组件。
- *
- * **② 点击已放置小组件的成员区**
- * 由 `WidgetConfigFloatActivity` 这个 **activity-alias** 拉起，跑在独立的空
- * affinity 任务里。为什么必须隔离，见 `AndroidManifest.xml` 里那段注释：
- * 不隔离的话换人会把整个 App 一起拽到前台。
- *
- * 「跟随默认成员」这一项**永远可用**：即便 App 从未启动过、跨进程快照还是空的，
- * 也能先把小组件放到桌面上，等 App 跑起来再回来细化。
- *
- * ## 观感上的三条硬要求（v1.1.2 重做）
- *
- * 1. **有动画**：整窗遮罩由主题里的 `windowAnimationStyle` 淡入，
- *    卡片再由 [playEnterAnimation] 从下方 26dp 处上滑淡入 —— 两段叠加成
- *    「桌面渐暗 + 卡片浮上来」的现代 bottom sheet 手感。
- * 2. **不卡**：成员头像走 [WidgetAvatarHelper.loadAvatarAsync]，
- *    列表首帧不再被十几次 base64 解码堵住。
- * 3. **不抖**：列表高度交给 `MaxHeightScrollView` 在 `onMeasure` 里一次算完，
- *    去掉了旧实现那句 `post { layoutParams.height = ... }` —— 那会让浮层
- *    先铺满再缩回去，看起来就是「弹出来还跳一下」。
+ * 动效与样式设计：
+ * - 窗口背景设为完全透明并禁用系统默认缩放转场，避免系统先闪灰块再放动画的割裂感；
+ * - 遮罩（`config_scrim_touch`）与贴底抽屉（`config_card`）在首帧测量完成后
+ *   严格同步入场（遮罩淡入 + 抽屉自底部平滑滑出）；
+ * - 关闭时（点遮罩、点取消、返回键、下滑手势或选完成员）同步播放反向退场动画后再 finish。
  */
-class WidgetConfigActivity : Activity() {
+open class WidgetConfigActivity : Activity() {
 
     /** 当前正在配置的小组件实例 ID。 */
     private var appWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
 
-    /** 入场动画只播一次：onNewIntent 换人时不该再滑一遍。 */
+    /** 入场动画只播一次：onNewIntent 换人时不该重播。 */
     private var enterAnimationPlayed = false
 
+    /** 防止退场动画期间重复触发 finish。 */
+    private var isDismissing = false
+
+    private var backCallback: Any? = null
+
+    private val sheetEnterInterpolator = PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
+    private val sheetExitInterpolator = AccelerateInterpolator(1.35f)
+    private val scrimInterpolator = DecelerateInterpolator(1.4f)
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        disableOpenSystemTransition()
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         super.onCreate(savedInstanceState)
 
         // 系统约定：配置未成功前一律按「取消」处理，避免留下未配置的空组件。
@@ -68,36 +72,39 @@ class WidgetConfigActivity : Activity() {
         ) ?: AppWidgetManager.INVALID_APPWIDGET_ID
 
         if (id == AppWidgetManager.INVALID_APPWIDGET_ID) {
-            // 极少数启动器不传 appWidgetId，此时无法绑定，直接退出并提示。
             Toast.makeText(this, "无法识别小组件实例，请重新添加", Toast.LENGTH_SHORT).show()
-            finish()
+            finishImmediately()
             return
         }
         appWidgetId = id
 
         setContentView(R.layout.widget_config)
         applySystemBarInsets()
+        setupDragToDismiss()
+        registerBackHandler()
 
-        findViewById<TextView>(R.id.config_btn_cancel).setOnClickListener { finish() }
-        // 点遮罩空白处等同于取消 —— 不这样的话用户只能去找那颗「取消」按钮。
-        findViewById<View>(R.id.config_scrim_touch).setOnClickListener { finish() }
+        findViewById<TextView>(R.id.config_btn_cancel).setOnClickListener {
+            dismissWithAnimation()
+        }
+        findViewById<View>(R.id.config_scrim_touch).setOnClickListener {
+            dismissWithAnimation()
+        }
 
         renderMemberList()
+        prepareAndPlayEnterAnimation()
     }
 
-    override fun onResume() {
-        super.onResume()
-        // 入场动画放在 onResume 才播：onCreate 时窗口往往还没真正可见，
-        // 在那里 start 动画会白白跑掉大半段，用户看到的就是"没有动画"。
-        playEnterAnimation()
+    override fun onDestroy() {
+        unregisterBackHandler()
+        super.onDestroy()
     }
 
-    /**
-     * 浮层已经在屏幕上时，用户又点了另一个组件的成员区。
-     *
-     * 别名声明成 `singleInstance`，所以系统会复用这个实例并回调到这里；
-     * 换掉目标实例、重画列表即可，不新建 Activity、不重播入场动画。
-     */
+    @Deprecated("Deprecated in Java")
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        dismissWithAnimation()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -112,52 +119,239 @@ class WidgetConfigActivity : Activity() {
         renderMemberList()
     }
 
-    /**
-     * 让卡片避开状态栏 / 导航栏。
-     *
-     * 遮罩是刻意铺满整屏的（包括状态栏区域），但卡片不能贴到导航栏底下 ——
-     * 三键导航的机型上「取消」按钮会被系统手势条压住，点都点不到。
-     *
-     * 用 `systemWindowInsetBottom` 而不是 `WindowInsetsCompat.Type.systemBars()`：
-     * 后者要 androidx.core 1.5+，而本工程的 androidx 版本是从各 Flutter 插件
-     * 传递上来的、并没有在 build.gradle 里钉死。这两个读数在所有 API 上等价，
-     * 没必要为一个 inset 去绑定库版本。
-     */
+    /** 禁用系统默认的半透明 Activity 开屏过渡（防止缩放与闪灰）。 */
     @Suppress("DEPRECATION")
+    private fun disableOpenSystemTransition() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        } else {
+            overridePendingTransition(0, 0)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun finishImmediately() {
+        super.finish()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        } else {
+            overridePendingTransition(0, 0)
+        }
+    }
+
+    private fun registerBackHandler() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val cb = OnBackInvokedCallback { dismissWithAnimation() }
+            backCallback = cb
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                cb,
+            )
+        }
+    }
+
+    private fun unregisterBackHandler() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val cb = backCallback as? OnBackInvokedCallback ?: return
+            onBackInvokedDispatcher.unregisterOnBackInvokedCallback(cb)
+            backCallback = null
+        }
+    }
+
+    /**
+     * 抽屉底部叠加系统手势条/导航栏 inset，让白底/深底无缝铺满最底端，
+     * 同时保证「取消」按钮稳稳位于安全区上方。
+     */
     private fun applySystemBarInsets() {
         val root = findViewById<View>(R.id.config_root) ?: return
         val card = findViewById<View>(R.id.config_card) ?: return
-        val baseBottomMargin = (card.layoutParams as? FrameLayout.LayoutParams)?.bottomMargin ?: 0
+        val basePaddingBottom = card.paddingBottom
+
+        // 同步读取当前已知的底部导航栏 inset，避免首帧入场动画途中因异步 inset 到达产生高度跳变
+        val initialInsets = ViewCompat.getRootWindowInsets(root)
+        if (initialInsets != null) {
+            val navBottom = initialInsets
+                .getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+                .bottom
+            val targetBottom = basePaddingBottom + navBottom
+            if (card.paddingBottom != targetBottom) {
+                card.setPadding(
+                    card.paddingLeft,
+                    card.paddingTop,
+                    card.paddingRight,
+                    targetBottom,
+                )
+            }
+        }
 
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
-            val lp = card.layoutParams as? FrameLayout.LayoutParams
-            if (lp != null) {
-                val target = baseBottomMargin + insets.systemWindowInsetBottom
-                if (lp.bottomMargin != target) {
-                    lp.bottomMargin = target
-                    card.layoutParams = lp
-                }
+            val navBottom = insets
+                .getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+                .bottom
+            val targetBottom = basePaddingBottom + navBottom
+            if (card.paddingBottom != targetBottom) {
+                card.setPadding(
+                    card.paddingLeft,
+                    card.paddingTop,
+                    card.paddingRight,
+                    targetBottom,
+                )
             }
             insets
         }
         ViewCompat.requestApplyInsets(root)
     }
 
-    /** 卡片从下方 26dp 处上滑 + 淡入；遮罩的淡入由主题转场负责。 */
-    private fun playEnterAnimation() {
+    /** 在首帧绘制前把抽屉藏到底部，再同步播放遮罩淡入 + 抽屉丝滑上滑。 */
+    private fun prepareAndPlayEnterAnimation() {
         if (enterAnimationPlayed) return
-        enterAnimationPlayed = true
-
         val card = findViewById<View>(R.id.config_card) ?: return
-        card.translationY = 26f * resources.displayMetrics.density
-        card.alpha = 0f
-        card.animate()
-            .translationY(0f)
-            .alpha(1f)
-            .setStartDelay(40L)
-            .setDuration(280L)
-            .setInterpolator(DecelerateInterpolator(1.8f))
+        val scrim = findViewById<View>(R.id.config_scrim_touch) ?: return
+
+        scrim.alpha = 0f
+        card.visibility = View.INVISIBLE
+
+        card.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (!card.viewTreeObserver.isAlive) return true
+                card.viewTreeObserver.removeOnPreDrawListener(this)
+                if (enterAnimationPlayed || isFinishing || isDestroyed) return true
+                enterAnimationPlayed = true
+
+                val sheetHeight = card.height.toFloat()
+                    .coerceAtLeast(240f * resources.displayMetrics.density)
+                card.translationY = sheetHeight
+                card.visibility = View.VISIBLE
+
+                scrim.animate()
+                    .alpha(1f)
+                    .setDuration(240L)
+                    .setInterpolator(scrimInterpolator)
+                    .start()
+
+                card.animate()
+                    .translationY(0f)
+                    .setDuration(300L)
+                    .setInterpolator(sheetEnterInterpolator)
+                    .start()
+
+                return false
+            }
+        })
+    }
+
+    /** 统一的丝滑退场动画：遮罩同步淡出，抽屉向下滑回底部后关闭 Activity 并执行收尾回调。 */
+    private fun dismissWithAnimation(onAfterDismiss: (() -> Unit)? = null) {
+        if (isDismissing || isFinishing || isDestroyed) return
+        isDismissing = true
+
+        val card = findViewById<View>(R.id.config_card)
+        val scrim = findViewById<View>(R.id.config_scrim_touch)
+
+        if (card == null || scrim == null) {
+            onAfterDismiss?.invoke()
+            finishImmediately()
+            return
+        }
+
+        val targetY = card.height.toFloat()
+            .coerceAtLeast(240f * resources.displayMetrics.density)
+
+        scrim.animate().cancel()
+        card.animate().cancel()
+
+        scrim.animate()
+            .alpha(0f)
+            .setDuration(190L)
+            .setInterpolator(scrimInterpolator)
             .start()
+
+        card.animate()
+            .translationY(targetY)
+            .setDuration(210L)
+            .setInterpolator(sheetExitInterpolator)
+            .setListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    // 等退场动画完全结束后再刷新桌面小组件，彻底消除遮罩下方的桌面闪烁抖动
+                    onAfterDismiss?.invoke()
+                    finishImmediately()
+                }
+            })
+            .start()
+    }
+
+    /** 支持在抽屉顶部把手与标题区下滑收起。 */
+    private fun setupDragToDismiss() {
+        val dragArea = findViewById<View>(R.id.config_drag_area) ?: return
+        val card = findViewById<View>(R.id.config_card) ?: return
+        val scrim = findViewById<View>(R.id.config_scrim_touch) ?: return
+        val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
+        val dismissDistancePx = 72f * resources.displayMetrics.density
+
+        var downRawY = 0f
+        var dragging = false
+        var velocityTracker: VelocityTracker? = null
+
+        dragArea.setOnTouchListener { _, event ->
+            if (isDismissing) return@setOnTouchListener false
+
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawY = event.rawY
+                    dragging = false
+                    velocityTracker?.recycle()
+                    velocityTracker = VelocityTracker.obtain().apply { addMovement(event) }
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    velocityTracker?.addMovement(event)
+                    val dy = event.rawY - downRawY
+                    if (!dragging && dy > touchSlop) {
+                        dragging = true
+                        card.animate().cancel()
+                        scrim.animate().cancel()
+                    }
+                    if (dragging) {
+                        val clamped = dy.coerceAtLeast(0f)
+                        card.translationY = clamped
+                        val h = card.height.toFloat().coerceAtLeast(1f)
+                        scrim.alpha = (1f - (clamped / h)).coerceIn(0f, 1f)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    velocityTracker?.addMovement(event)
+                    velocityTracker?.computeCurrentVelocity(1000)
+                    val vy = velocityTracker?.yVelocity ?: 0f
+                    velocityTracker?.recycle()
+                    velocityTracker = null
+
+                    if (dragging) {
+                        val shouldDismiss = event.actionMasked == MotionEvent.ACTION_UP &&
+                            (card.translationY > dismissDistancePx || vy > 700f)
+                        if (shouldDismiss) {
+                            dismissWithAnimation()
+                        } else {
+                            // 弹性回弹复位
+                            scrim.animate()
+                                .alpha(1f)
+                                .setDuration(200L)
+                                .setInterpolator(scrimInterpolator)
+                                .start()
+                            card.animate()
+                                .translationY(0f)
+                                .setDuration(220L)
+                                .setInterpolator(sheetEnterInterpolator)
+                                .start()
+                        }
+                    }
+                    dragging = false
+                    true
+                }
+                else -> false
+            }
+        }
     }
 
     /**
@@ -170,12 +364,10 @@ class WidgetConfigActivity : Activity() {
         val listContainer = findViewById<LinearLayout>(R.id.config_member_list)
         val inflater = LayoutInflater.from(this)
 
-        // singleInstance 复用时会重画，先把上一轮的行清掉。
         listContainer.removeAllViews()
 
-        // 高度上限提前交给 ScrollView 的 onMeasure，避免第二次布局导致的跳动。
         findViewById<MaxHeightScrollView>(R.id.config_scroll)?.maxHeightPx =
-            (resources.displayMetrics.heightPixels * 0.40f).toInt()
+            (resources.displayMetrics.heightPixels * 0.44f).toInt()
 
         val snapshot = WidgetDataProvider.getSnapshot(this)
         val familyMembers = snapshot?.optJSONArray("familyMembers")
@@ -205,11 +397,7 @@ class WidgetConfigActivity : Activity() {
             },
         )
 
-        // ② 具体的家庭成员。
-        //
-        // 归档的人不再出现在可选项里 —— 唯一例外是「当前正绑着他」：
-        // 那种情况必须显式展示并置灰，否则用户会看到一个没有任何选中项的
-        // 列表，只会以为界面坏了。
+        // ② 具体的家庭成员：仅当归档成员正好是当前绑定者时才保留并置灰。
         var rendered = 0
         if (familyMembers != null && familyMembers.length() > 0) {
             for (i in 0 until familyMembers.length()) {
@@ -223,7 +411,7 @@ class WidgetConfigActivity : Activity() {
                 val todayCount = member.optInt("todayCount", 0)
                 val lastTime = WidgetDataProvider.optNullableString(member, "lastTimeStr")
                 val desc = if (isArchived) {
-                    "已归档 · 换选下面任意一位即可替换"
+                    "已归档 · 换选上方或下方任意成员即可替换"
                 } else {
                     when {
                         todayCount > 0 && lastTime != null -> "今日 $todayCount 次 · 上次 $lastTime"
@@ -252,8 +440,6 @@ class WidgetConfigActivity : Activity() {
         }
 
         if (rendered == 0) {
-            // 空快照、或者成员全被归档、或者只剩一个「跟随默认」可选项时，
-            // 给一句人话解释，而不是让用户对着一个孤零零的列表发愣。
             hint.visibility = View.VISIBLE
             hint.text = "还没读到可用的家庭成员。先选「跟随默认成员」也能正常用；" +
                 "打开一次屙了么之后，这里就会列出全部成员。"
@@ -283,7 +469,6 @@ class WidgetConfigActivity : Activity() {
         if (member != null) {
             bindAvatar(avatar, member)
         } else {
-            // 「跟随默认成员」用中性人形图标，避免误以为是某个具体成员。
             avatar.setImageResource(R.drawable.ic_widget_avatar_placeholder)
         }
 
@@ -292,22 +477,14 @@ class WidgetConfigActivity : Activity() {
         row.findViewById<ImageView>(R.id.item_member_check).visibility =
             if (selected) View.VISIBLE else View.INVISIBLE
 
-        // 已归档却仍被绑着的那一项置灰：能看见、能认清是谁，但不该显得可选。
         if (archived) {
-            row.alpha = 0.45f
+            row.alpha = 0.52f
         }
 
         row.setOnClickListener { onClick() }
         return row
     }
 
-    /**
-     * 头像异步填充。
-     *
-     * 主线程只做「查缓存 → 命中就换上、没命中先挂占位图」，
-     * 真正的 base64 解码 + 圆角裁剪全在后台线程做完再回主线程 setImageBitmap。
-     * 成员一多时，这一条就是「打开换人弹窗不再卡一下」的关键。
-     */
     private fun bindAvatar(avatar: ImageView, member: JSONObject) {
         avatar.setImageResource(R.drawable.ic_widget_avatar_placeholder)
         WidgetAvatarHelper.loadAvatarAsync(this, member, 44) { bitmap ->
@@ -316,13 +493,14 @@ class WidgetConfigActivity : Activity() {
         }
     }
 
-    /** 保存完成：刷新桌面上所有小组件，并按系统约定回传 `RESULT_OK`。 */
+    /** 保存完成：立即设定返回结果，待丝滑收起动画结束后精准更新当前小组件实例并退出。 */
     private fun finishWithSuccess() {
-        WidgetDataProvider.triggerUpdateAll(this)
         setResult(
             RESULT_OK,
             Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId),
         )
-        finish()
+        dismissWithAnimation {
+            WidgetDataProvider.triggerUpdateWidget(this, appWidgetId)
+        }
     }
 }

@@ -5,6 +5,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../calendar/calendar_math.dart';
 import '../../data/database.dart';
+import '../../data/sync/cloudflare_sync_config.dart';
 import '../../data/update/apk_downloader.dart';
 import '../../data/update/app_version.dart';
 import '../../state/backup_state.dart';
@@ -42,6 +43,8 @@ class SettingsPage extends ConsumerWidget {
 
     final poopers = ref.watch(activePoopersProvider).value ?? const [];
     final templates = ref.watch(noteTemplatesProvider).value ?? const [];
+    final syncMode = ref.watch(syncBackendModeProvider);
+    final cfConfig = ref.watch(cloudflareSyncConfigProvider);
     final webDavConfig = ref.watch(webDavConfigProvider);
     final download = ref.watch(updateDownloadProvider);
 
@@ -156,14 +159,22 @@ class SettingsPage extends ConsumerWidget {
                 leading: LucideIcons.cloud,
                 leadingColor: t.brandInk,
                 leadingBackground: t.brandSoft,
-                title: 'WebDAV 云同步',
-                subtitle: webDavConfig.isConfigured
-                    ? (webDavConfig.lastSyncAt != null
-                        ? '已配置 · 上次同步：${DateFormat('MM-dd HH:mm').format(webDavConfig.lastSyncAt!)}'
-                        : '已配置 · 坚果云/Nextcloud等')
-                    : '支持坚果云、Nextcloud、群晖等私有云',
+                title: '云同步',
+                subtitle: switch (syncMode) {
+                  SyncBackendMode.cloudflare => cfConfig.isConfigured
+                      ? (cfConfig.lastSyncAt != null
+                          ? 'Cloudflare D1 · 上次同步：${DateFormat('MM-dd HH:mm').format(cfConfig.lastSyncAt!)}'
+                          : 'Cloudflare D1 · 已配置')
+                      : 'Cloudflare 自建同步（未完成配置）',
+                  SyncBackendMode.webdav => webDavConfig.isConfigured
+                      ? (webDavConfig.lastSyncAt != null
+                          ? 'WebDAV v2 · 上次同步：${DateFormat('MM-dd HH:mm').format(webDavConfig.lastSyncAt!)}'
+                          : 'WebDAV v2 · 已配置')
+                      : 'WebDAV 网盘同步（未完成配置）',
+                  SyncBackendMode.none => '支持 Cloudflare 自建 D1（推荐）或 WebDAV',
+                },
                 trailing: const SettingsChevron(),
-                onTap: () => _push(context, const WebDavSyncPage()),
+                onTap: () => _push(context, const CloudSyncPage()),
               ),
             ],
           ),
@@ -214,10 +225,11 @@ class SettingsPage extends ConsumerWidget {
     final displayPoopers = poopers.take(3).toList();
     final remaining = poopers.length - displayPoopers.length;
 
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      physics: const BouncingScrollPhysics(),
-      child: Row(
+    return RepaintBoundary(
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(),
+        child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           for (final p in displayPoopers) ...[
@@ -274,6 +286,7 @@ class SettingsPage extends ConsumerWidget {
             ),
         ],
       ),
+    ),
     );
   }
 
@@ -289,10 +302,11 @@ class SettingsPage extends ConsumerWidget {
     final displayTemplates = templates.take(3).toList();
     final remaining = templates.length - displayTemplates.length;
 
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      physics: const BouncingScrollPhysics(),
-      child: Row(
+    return RepaintBoundary(
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(),
+        child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           for (final item in displayTemplates) ...[
@@ -334,6 +348,7 @@ class SettingsPage extends ConsumerWidget {
             ),
         ],
       ),
+    ),
     );
   }
 }

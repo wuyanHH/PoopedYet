@@ -11,6 +11,7 @@
 ## 🌟 核心特性与功能
 
 ### 1. 手帐式日历主界面（月视图 / 周视图）
+
 - **动态行高自适应网格**：依据每个月的 1 号星期与天数实算（5 或 6 行），彻底杜绝月底日期被截断丢失的 bug。
 - **卷帘式高度折叠切换**：底部物理阻尼拖动小白条（Handle Bar），支持上下拖动与点击在月视图与周视图之间丝滑折叠展开。
 - **对称视差翻页动效**：左右横向切月/切周具备手帐翻页层级感与轻微微缩放。
@@ -21,6 +22,7 @@
   - 成员头像徽标：日历格内按成员顺序排布头像与当日打卡次数，支持超出「+N」折叠。
 
 ### 2. 精准而人性化的打卡记录
+
 - **一键开屙（实时打卡）**：主页右下角悬浮按钮（FAB），支持一键开启计时，打卡状态即时呈现（呼吸动效与翡翠绿柔光）。
 - **四态记录状态机**：
   - **正在屙 (Active)**：打卡计时中，带脉冲呼吸光效；
@@ -31,17 +33,20 @@
 - **补录历史记录**：支持选择任意历史日期、开始时刻、结束时刻与备注补录，不影响默认成员与当前进行中的打卡。
 
 ### 3. 多成员（屙屎人）管理
+
 - **自动建档保护**：全新安装或归档最后一人时，静默自动补齐「我」作为默认成员，杜绝空白崩溃。
 - **丰富头像支持**：内置精选 Lucide 矢量图标头像、姓名首字色彩兜底，同时底层支持 96px 照片缩略图直接 BLOB 入库。
 - **归档而非真删**：成员删除默认为归档，历史数据、日历统计完整保留，归档成员随时可恢复；设置页另提供级联清理的物理删除操作。
 - **拖拽排序落库**：成员列表支持长按拖拽排序，日历徽标顺序严格按成员权重排布，避免因每天打卡频次不同而位置跳动。
 
 ### 4. 独立带时刻的感受备注与模板
+
 - **每条备注独立时间戳**：单次打卡支持追加多条独立备注（如“开冲，很顺畅”、“昨晚吃辣了”），记录真实发生时间。
 - **常用模板与自动沉淀**：内置常用备注模板，手打的新备注自动沉淀为模板，支持按使用频次一键排序。
 - **Chip 快捷追加**：文本框上方的模板 Chip 点击直接以顿号追加进多行文本域，提交后整段保存为一条带时间戳的完整备注。
 
 ### 5. 数据安全与 WebDAV 私有云同步
+
 - **纯本地 SQLite 存储**：使用 Drift 框架构建，数据全程存放在本地，无任何第三方追踪或未经许可的公有云上传。
 - **本地备份与恢复**：支持一键导出结构化 JSON 备份文件、系统剪贴板导入导出，支持“增量合并”与“全量覆盖”两种还原模式。
 - **纯 Dart 原生 WebDAV 同步**：支持坚果云、自建 NAS（群晖、QNAP、Nextcloud、WebDAV Server）等，具备 PROPFIND、MKCOL 自动逐级建目、Basic 认证、自签名证书兼容与修改时间对齐。
@@ -51,17 +56,20 @@
 - **自动与手动泾渭分明**：同步负责「两端一致」（会改动本地数据），归档备份负责「留一份存档」（只读本地、绝不改动），两者入口与文案彻底分开，并可通过「自动同步」开关随时关闭自动部分。
 
 ### 6. 视觉规范与设计系统 (Design System)
+
 - **严格符合 WCAG 2.1 AA**：全界面文本对比度 ≥4.5:1，图标与大字对比度 ≥3.0:1，深浅模式下全部达标。
 - **五套温润主题色**：经典焦糖、抹茶森林、深海微风、烟雨丁香、落日陶土，随心切换。
 - **得意黑 Smiley Sans 展示字体**：标题、日期栏、FAB、大数字应用 SIL OFL 授权的得意黑，正文字体交由系统平滑渲染。
 
 ### 7. 桌面小组件与锁屏实时灵动胶囊 (Desktop Widget & Live Capsule)
+
 - **多尺寸手帐撕历小组件**：支持小号 2×2（撕历打卡戳 + 零阻力开屙）、中号 4×2（即时行动舱 + 7 天迷你周历）、大号 4×3（全家状态便签与多人透视）。
 - **锁屏前台实时灵动服务 (`PoopLiveService`)**：打卡中通过前台常驻通知实时刷新计时与状态，打卡结束自动注销。
 - **体面防社死暗号模式**：支持一键隐藏敏感词，将排便术语替换为体面日程术语。
 - **全链路 Deep Link 调度**：支持从小组件点击即时直达主界面指定成员、补录底表或一键开屙/完成。
 
 ### 8. 克制而可靠的版本更新
+
 - **启动静默检查**：冷启动几秒后自动比对 GitHub Releases 最新正式版，**6 小时内最多一次**；无更新或网络失败时全程无声，不打扰。
 - **只在有新版时出现**：手帐风更新弹窗按本机 CPU 架构（`arm64-v8a` / `armeabi-v7a` / `x86_64`）智能推荐安装包，正文以富文本渲染（标题、列表、加粗、代码、链接），顶部给出体积与「新增 / 优化 / 修复」条目计数。
 - **应用内直下，不再跳浏览器**：点「立即下载」由应用流式下载 APK，实时显示百分比、速度与剩余时间；支持断点续传，网络中断后可从已下载处继续。
@@ -96,25 +104,29 @@ PoopedYet/
 │       ├── providers.dart       # 全局单例数据库提供者 (databaseProvider)
 │       ├── calendar/            # 日历算法核心
 │       │   ├── calendar_math.dart # 纯 Dart 日期数学（行列计算、周数算法、日期范围、无 Flutter 依赖）
-│       │   └── layout.dart      # 栅格尺寸与字体缩放上限（避免系统大字挤爆布局）
-│       ├── data/                # 本地数据持久化 (Drift SQLite)
-│       │   ├── tables.dart      # 表定义 (Poopers, PoopRecords, PoopNotes, NoteTemplates, Holidays)
-│       │   ├── database.dart    # 数据库连接、唯一索引、外键约束、种子数据与生命周期
+│       │   ├── layout.dart        # 栅格尺寸与字体缩放上限（避免系统大字挤爆布局）
+│       │   └── lunar_calendar.dart# 纯 Dart 1900~2100 农历与传统大节换算
+│       ├── data/                # 本地数据持久化 (Drift SQLite v2)
+│       │   ├── tables.dart      # 表定义 (Poopers, PoopRecords, PoopNotes, NoteTemplates, Holidays, SyncTombstones, SyncOutbox)
+│       │   ├── database.dart    # 数据库连接、v1→v2 迁移、唯一索引、外键约束与同步记账
 │       │   ├── queries.dart     # 聚合查询、范围计数、关联装配 (Hydrate) 与复合筛选
-│       │   ├── record_actions.dart # 打卡生命周期（一键开屙、结束打卡、收敛、软恢复）
+│       │   ├── record_actions.dart # 打卡生命周期（一键开屙、结束打卡、收敛、墓碑/恢复）
 │       │   ├── record_edits.dart   # 历史记录修改（调整时刻、重新打开、人员划转）
 │       │   ├── pooper_actions.dart # 成员管理（增改、排序、重名提示）
 │       │   ├── note_template_actions.dart # 模板管理（增改删排、按频次权重排序）
 │       │   ├── holiday_loader.dart # 节假日离线装载与开源 API 在线同步
-│       │   └── backup/          # 备份与云同步子系统
-│       │       ├── backup_model.dart  # 全量备份 JSON 数据结构与版本元数据
-│       │       ├── backup_service.dart# 本地文件导出、目录管理、剪贴板交互、增量/覆盖还原
-│       │       ├── webdav_config.dart # WebDAV 连接配置、自动同步开关与持久化
-│       │       └── webdav_client.dart # 纯 Dart 原生实现的 WebDAV HTTP 客户端
-│       │   └── sync/            # 多端双向自动同步子系统
-│       │       ├── sync_model.dart   # 同步文件契约（固定文件名、协议版本、设备元信息）
-│       │       ├── sync_merger.dart  # 纯函数合并引擎（UUID 优先 + 内容指纹兜底 + 幂等收敛）
-│       │       └── sync_service.dart # 编排：下载、事务内合并落库、按需回写云端
+│       │   ├── backup/          # 本地备份与 WebDAV 客户端子系统
+│       │   │   ├── backup_model.dart  # 全量备份 JSON 数据结构与版本元数据
+│       │   │   ├── backup_service.dart# 本地文件导出（脱敏密码）、剪贴板交互、增量/覆盖还原
+│       │   │   ├── webdav_config.dart # WebDAV 连接配置、自动同步开关与持久化
+│       │   │   └── webdav_client.dart # 纯 Dart 原生 WebDAV HTTP 客户端（支持 ETag If-Match）
+│       │   ├── sync/            # 多端双向增量同步内核 (v2)
+│       │   │   ├── sync_model.dart         # v2 同步契约（含墓碑与设备元信息）
+│       │   │   ├── sync_merger.dart        # 对称 LWW + 墓碑融合引擎
+│       │   │   ├── cloudflare_sync_config.dart # 活跃通道模式与 Cloudflare 连接配置
+│       │   │   ├── cloudflare_sync_client.dart # Cloudflare Workers + D1 HTTP 增量推拉客户端
+│       │   │   └── sync_service.dart       # 编排：Cloudflare 增量推拉 & WebDAV 乐观锁并发重试
+│       │   └── update/          # 应用内版本检测、Release 解析与断点续传安装
 │       ├── dev/
 │       │   └── demo_seeder.dart # 开发模式演示数据生成器（覆盖四态记录与角标）
 │       ├── domain/              # 领域模型
@@ -127,23 +139,24 @@ PoopedYet/
 │       │   ├── calendar_view.dart # 日历视图状态联动（选中日、可见月、周/月模式）
 │       │   ├── history.dart       # 历史检索状态与本地日期分组
 │       │   ├── settings.dart      # 用户设置响应式状态与 SharedPreferences 同步
-│       │   ├── backup_state.dart  # 备份服务与 WebDAV 配置提供者
-│       │   └── sync_state.dart    # 同步状态与自动同步协调器（启动 / 回前台 / 写入防抖）
+│       │   ├── backup_state.dart  # 备份服务、同步通道切换与 Cloudflare / WebDAV 配置
+│       │   └── sync_state.dart    # 同步状态与自适应防抖协调器（含切后台自动冲刷）
 │       ├── theme/               # 设计令牌
 │       │   ├── tokens.dart      # ThemeExtension 色板（焦糖三分、深浅模式、动态品牌色）
 │       │   └── pooper_icons.dart# 精选成员 Lucide 矢量图标字典与历史兼容
 │       ├── ui/                  # 视图界面实现
 │       │   ├── home_page.dart   # 主页：顶部栏、日历卡、当日打卡列表、悬浮开屙按钮
 │       │   ├── calendar/        # 日历卡片视图（网格、星期头、滑动导航、年月选择弹窗）
-│       │   ├── records/         # 打卡相关弹层与卡片（开屙、详情、补录、时间选择、备注器）
+│       │   ├── records/         # 打卡相关弹层与共享表单控件（开屙、详情、补录、时间选择）
 │       │   ├── history/         # 历史时间线浏览与复合多维筛选页
-│       │   ├── settings/        # 设置主页、成员管理、模板编辑、数据备份、WebDAV 同步
+│       │   ├── settings/        # 设置主页、成员/模板管理、数据备份与统一云同步中心
 │       │   ├── splash/          # 启动屏（笑脸便便君呼吸浮动效与平滑过渡）
 │       │   └── widgets/         # 统一封装的高复用通用控件
 │       └── widget/              # 桌面小组件与前台服务桥接
 │           ├── widget_snapshot.dart        # 桌面小组件极简只读 JSON 契约模型
 │           ├── widget_snapshot_service.dart# 小组件快照聚合计算与跨进程 Channel 通信
 │           └── widget_deep_link_handler.dart# 小组件外部 Deep Link 路由分发器
+├── cloudflare/                  # Cloudflare Workers + D1 多端增量同步后端（wrangler.jsonc + schema.sql）
 ├── test/                        # 自动化质量防护网
 │   ├── calendar/calendar_math_test.dart # 2026 全年逐月与 1900~2300 年跨度日期断言
 │   ├── data/database_test.dart          # 内存库外键约束、归档、唯一索引与状态机测试
@@ -155,16 +168,16 @@ PoopedYet/
 
 ## 🛠 技术栈与依赖说明
 
-| 技术组件 | 版本 / 约束 | 作用与选择依据 |
-|---|---|---|
-| **Flutter SDK** | `^3.12.0` (Dart 3.13+) | 跨平台框架，UI 高度定制化与自绘制支持 |
-| **flutter_riverpod** | `^3.4.3` | 依赖注入与单向数据流，保证状态与 UI 严格解耦 |
-| **drift / drift_flutter** | `^2.35.2` | 强类型响应式本地 SQLite 数据库，零网络请求 |
-| **shared_preferences** | `^2.5.6` | 轻量级偏好配置持久化（起始日、字号、主题色等） |
-| **lucide_icons_flutter** | `^3.1.25` | 精致严谨的 Lucide 矢量图标库，全局禁止粗糙 emoji |
-| **intl** | `^0.20.3` | 日期格式化与本地化支持 |
-| **flutter_localizations** | SDK 内置 | Material 日期与时间选择器中文语言包 |
-| **uuid** | `^4.5.1` | 全局无冲突主键生成 |
+| 技术组件                  | 版本 / 约束            | 作用与选择依据                                   |
+| ------------------------- | ---------------------- | ------------------------------------------------ |
+| **Flutter SDK**           | `^3.12.0` (Dart 3.13+) | 跨平台框架，UI 高度定制化与自绘制支持            |
+| **flutter_riverpod**      | `^3.4.3`               | 依赖注入与单向数据流，保证状态与 UI 严格解耦     |
+| **drift / drift_flutter** | `^2.35.2`              | 强类型响应式本地 SQLite 数据库，零网络请求       |
+| **shared_preferences**    | `^2.5.6`               | 轻量级偏好配置持久化（起始日、字号、主题色等）   |
+| **lucide_icons_flutter**  | `^3.1.25`              | 精致严谨的 Lucide 矢量图标库，全局禁止粗糙 emoji |
+| **intl**                  | `^0.20.3`              | 日期格式化与本地化支持                           |
+| **flutter_localizations** | SDK 内置               | Material 日期与时间选择器中文语言包              |
+| **uuid**                  | `^4.5.1`               | 全局无冲突主键生成                               |
 
 ---
 

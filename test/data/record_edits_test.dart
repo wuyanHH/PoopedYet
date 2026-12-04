@@ -2,8 +2,10 @@ import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pooped_yet/src/data/database.dart';
+import 'package:pooped_yet/src/data/note_template_actions.dart';
 import 'package:pooped_yet/src/data/record_actions.dart';
 import 'package:pooped_yet/src/data/record_edits.dart';
+import 'package:pooped_yet/src/data/tables.dart';
 
 /// 记录编辑的约束边界。
 ///
@@ -286,6 +288,116 @@ void main() {
         autoSettlePrevious: false,
       );
       expect(blocked, isA<StartPoopAlreadyActive>());
+    });
+  });
+
+  group('删除墓碑跨端时钟保护', () {
+    test('deleteRecord / deleteNote 在原实体 updatedAtMs 领先本机时钟时仍生成更晚墓碑', () async {
+      final a = await person('阿狗');
+      final futureMs = DateTime.now().millisecondsSinceEpoch + 3600 * 1000;
+
+      final r = await db.into(db.poopRecords).insertReturning(
+            PoopRecordsCompanion.insert(
+              pooperId: a.id,
+              startedAt: DateTime(2026, 2, 11, 9, 12),
+              updatedAtMs: Value(futureMs),
+            ),
+          );
+      final n1 = await db.into(db.poopNotes).insertReturning(
+            PoopNotesCompanion.insert(
+              recordId: r.id,
+              content: '单删备注',
+              notedAt: DateTime(2026, 2, 11, 9, 13),
+              updatedAtMs: Value(futureMs + 100),
+            ),
+          );
+      final n2 = await db.into(db.poopNotes).insertReturning(
+            PoopNotesCompanion.insert(
+              recordId: r.id,
+              content: '随记录级联删的备注',
+              notedAt: DateTime(2026, 2, 11, 9, 14),
+              updatedAtMs: Value(futureMs + 500),
+            ),
+          );
+
+      await db.deleteNote(n1.id);
+      final noteTomb = await (db.select(db.syncTombstones)
+            ..where(
+              (t) =>
+                  t.entityType.equals(SyncEntityTypes.note) &
+                  t.entityId.equals(n1.id),
+            ))
+          .getSingle();
+      expect(noteTomb.deletedAtMs, greaterThan(futureMs + 100));
+
+      await db.deleteRecord(r.id);
+      final recTomb = await (db.select(db.syncTombstones)
+            ..where(
+              (t) =>
+                  t.entityType.equals(SyncEntityTypes.record) &
+                  t.entityId.equals(r.id),
+            ))
+          .getSingle();
+      final cascadeNoteTomb = await (db.select(db.syncTombstones)
+            ..where(
+              (t) =>
+                  t.entityType.equals(SyncEntityTypes.note) &
+                  t.entityId.equals(n2.id),
+            ))
+          .getSingle();
+      expect(recTomb.deletedAtMs, greaterThan(futureMs + 500));
+      expect(cascadeNoteTomb.deletedAtMs, greaterThan(futureMs + 500));
+    });
+
+    test('purgePooper 与 deleteNoteTemplate 在实体 updatedAtMs 超前时仍生成更晚墓碑', () async {
+      final futureMs = DateTime.now().millisecondsSinceEpoch + 7200 * 1000;
+      final p = await db.into(db.poopers).insertReturning(
+            PoopersCompanion.insert(
+              name: '未来人',
+              updatedAtMs: Value(futureMs),
+            ),
+          );
+      final r = await db.into(db.poopRecords).insertReturning(
+            PoopRecordsCompanion.insert(
+              pooperId: p.id,
+              startedAt: DateTime(2026, 2, 11, 9, 12),
+              updatedAtMs: Value(futureMs + 200),
+            ),
+          );
+      final tpl = await db.into(db.noteTemplates).insertReturning(
+            NoteTemplatesCompanion.insert(
+              content: '未来模板',
+              updatedAtMs: Value(futureMs + 300),
+            ),
+          );
+
+      await db.purgePooper(p.id);
+      final pooperTomb = await (db.select(db.syncTombstones)
+            ..where(
+              (t) =>
+                  t.entityType.equals(SyncEntityTypes.pooper) &
+                  t.entityId.equals(p.id),
+            ))
+          .getSingle();
+      final recTomb = await (db.select(db.syncTombstones)
+            ..where(
+              (t) =>
+                  t.entityType.equals(SyncEntityTypes.record) &
+                  t.entityId.equals(r.id),
+            ))
+          .getSingle();
+      expect(pooperTomb.deletedAtMs, greaterThan(futureMs + 200));
+      expect(recTomb.deletedAtMs, greaterThan(futureMs + 200));
+
+      await db.deleteNoteTemplate(tpl.id);
+      final tplTomb = await (db.select(db.syncTombstones)
+            ..where(
+              (t) =>
+                  t.entityType.equals(SyncEntityTypes.template) &
+                  t.entityId.equals(tpl.id),
+            ))
+          .getSingle();
+      expect(tplTomb.deletedAtMs, greaterThan(futureMs + 300));
     });
   });
 }

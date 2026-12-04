@@ -3,22 +3,28 @@ package com.poopedyet.app
 import android.Manifest
 import android.app.Activity
 import android.appwidget.AppWidgetManager
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import com.poopedyet.app.service.PoopLiveService
 import com.poopedyet.app.widget.LargeWidgetProvider
 import com.poopedyet.app.widget.MediumWidgetProvider
 import com.poopedyet.app.widget.SmallWidgetProvider
+import com.poopedyet.app.widget.WidgetActionRunner
 import com.poopedyet.app.widget.WidgetChannelHandler
+import com.poopedyet.app.widget.WidgetDataProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -50,6 +56,15 @@ class MainActivity : FlutterActivity() {
      */
     private var dartReady = false
 
+    /** 监听通知栏或桌面小组件后台引擎完成写库后的广播，实时通知前台 Flutter UI 刷新。 */
+    private val widgetDataChangedReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == WidgetActionRunner.ACTION_WIDGET_DATA_CHANGED && dartReady) {
+                methodChannel?.invokeMethod("onDeepLink", "poopedyet://sync")
+            }
+        }
+    }
+
     companion object {
         private const val REQUEST_CODE_PICK_FILE = 10086
         private const val REQUEST_CODE_NOTIFICATION = 10087
@@ -58,16 +73,45 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         super.onCreate(savedInstanceState)
+        // 防止通过安装包「打开」或外部入口启动后再点击桌面图标时在任务栈顶叠出第二个 MainActivity
+        if (!isTaskRoot &&
+            intent?.hasCategory(Intent.CATEGORY_LAUNCHER) == true &&
+            intent?.action == Intent.ACTION_MAIN
+        ) {
+            finish()
+            return
+        }
         PoopLiveService.createNotificationChannel(this)
         handleIntent(intent)
         checkAndRequestNotificationPermission()
+        ContextCompat.registerReceiver(
+            this,
+            widgetDataChangedReceiver,
+            IntentFilter(WidgetActionRunner.ACTION_WIDGET_DATA_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+    }
+
+    override fun onDestroy() {
+        runCatching { unregisterReceiver(widgetDataChangedReceiver) }
+        methodChannel?.setMethodCallHandler(null)
+        methodChannel = null
+        backupChannel?.setMethodCallHandler(null)
+        backupChannel = null
+        super.onDestroy()
     }
 
     private fun checkAndRequestNotificationPermission() {
-        // 在 Android 13+ (vivo OriginOS 6 基于 Android 15) 上，动态请求通知权限，否则所有前台通知与原子岛胶囊均会被系统静默拦截
+        // 在 Android 13+ (vivo OriginOS 6 基于 Android 15) 上，仅在首次引导时动态请求通知权限，
+        // 避免用户拒绝后每次冷启动都无意义重复触发系统权限回调
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_CODE_NOTIFICATION)
+                val sp = getSharedPreferences("pooped_yet_perm_pref", MODE_PRIVATE)
+                val requested = sp.getBoolean("asked_notifications", false)
+                if (!requested || shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+                    sp.edit().putBoolean("asked_notifications", true).apply()
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_CODE_NOTIFICATION)
+                }
             }
         }
     }
@@ -122,19 +166,20 @@ class MainActivity : FlutterActivity() {
             val callback = pendingFilePickerResult
             pendingFilePickerResult = null
             if (resultCode == Activity.RESULT_OK && data?.data != null) {
-                try {
-                    val fileUri = data.data!!
-                    val inputStream = contentResolver.openInputStream(fileUri)
-                    if (inputStream != null) {
-                        val reader = BufferedReader(InputStreamReader(inputStream, Charsets.UTF_8))
-                        val content = reader.use { it.readText() }
-                        callback?.success(content)
-                    } else {
-                        callback?.error("READ_FAIL", "无法打开所选文件数据流", null)
+                val fileUri = data.data!!
+                Thread {
+                    try {
+                        val inputStream = contentResolver.openInputStream(fileUri)
+                        if (inputStream != null) {
+                            val content = BufferedReader(InputStreamReader(inputStream, Charsets.UTF_8)).use { it.readText() }
+                            runOnUiThread { callback?.success(content) }
+                        } else {
+                            runOnUiThread { callback?.error("READ_FAIL", "无法打开所选文件数据流", null) }
+                        }
+                    } catch (e: Exception) {
+                        runOnUiThread { callback?.error("READ_ERROR", "读取文件失败: ${e.message}", null) }
                     }
-                } catch (e: Exception) {
-                    callback?.error("READ_ERROR", "读取文件失败: ${e.message}", null)
-                }
+                }.start()
             } else {
                 // 用户取消选择
                 callback?.success(null)
@@ -191,6 +236,11 @@ class MainActivity : FlutterActivity() {
                     com.poopedyet.app.service.PoopLiveService.stop(this)
                     result.success(true)
                 }
+                "setLiveNotificationStyle" -> {
+                    val style = call.argument<String>("style") ?: WidgetDataProvider.STYLE_MESSAGING
+                    WidgetDataProvider.setLiveNotificationStyle(this, style)
+                    result.success(true)
+                }
                 "isNotificationEnabled" -> {
                     val enabled = NotificationManagerCompat.from(this).areNotificationsEnabled()
                     result.success(enabled)
@@ -244,10 +294,16 @@ class MainActivity : FlutterActivity() {
                     result.success(abi)
                 }
                 "openUrl" -> {
-                    val urlStr = call.argument<String>("url")
+                    val urlStr = call.argument<String>("url")?.trim()
                     if (!urlStr.isNullOrBlank()) {
                         try {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(urlStr)).apply {
+                            val uri = Uri.parse(urlStr)
+                            val scheme = uri.scheme?.lowercase()
+                            if (scheme != "http" && scheme != "https") {
+                                result.error("INVALID_SCHEME", "仅允许打开 http 或 https 链接", null)
+                                return@setMethodCallHandler
+                            }
+                            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
                                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
                             }
                             startActivity(intent)
@@ -408,6 +464,10 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 "pickFile" -> {
+                    if (pendingFilePickerResult != null) {
+                        result.error("PICK_IN_PROGRESS", "已有文件选择正在进行中", null)
+                        return@setMethodCallHandler
+                    }
                     try {
                         pendingFilePickerResult = result
                         val pickIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {

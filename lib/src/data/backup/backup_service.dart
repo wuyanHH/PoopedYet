@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../state/settings.dart';
 import '../../widget/widget_snapshot_service.dart';
 import '../database.dart';
+import '../tables.dart';
 import 'backup_model.dart';
 import 'webdav_config.dart';
 
@@ -75,6 +76,8 @@ class BackupService {
                 archivedAt: p.archivedAt,
                 sortOrder: p.sortOrder,
                 createdAt: p.createdAt,
+                updatedAtMs: p.updatedAtMs,
+                archiveUpdatedAtMs: p.archiveUpdatedAtMs,
               ),
             )
             .toList()
@@ -91,6 +94,7 @@ class BackupService {
                 endedAt: r.endedAt,
                 endUnknown: r.endUnknown,
                 createdAt: r.createdAt,
+                updatedAtMs: r.updatedAtMs,
               ),
             )
             .toList()
@@ -106,6 +110,7 @@ class BackupService {
                 content: n.content,
                 notedAt: n.notedAt,
                 createdAt: n.createdAt,
+                updatedAtMs: n.updatedAtMs,
               ),
             )
             .toList()
@@ -121,12 +126,13 @@ class BackupService {
                 useCount: t.useCount,
                 sortOrder: t.sortOrder,
                 createdAt: t.createdAt,
+                updatedAtMs: t.updatedAtMs,
               ),
             )
             .toList()
         : <BackupNoteTemplate>[];
 
-    // 5. 序列化应用设置与同步配置
+    // 5. 序列化应用设置（安全策略：默认不导出明文同步密码与 Token，防止分享备份文件时泄露凭据）
     final settingsMap = includeSettings
         ? <String, dynamic>{
             'weekStart': settings.weekStart.name,
@@ -141,7 +147,6 @@ class BackupService {
               'webDav': {
                 'serverUrl': webDavConfig.serverUrl,
                 'username': webDavConfig.username,
-                'password': webDavConfig.password,
                 'remotePath': webDavConfig.remotePath,
                 'allowSelfSignedCert': webDavConfig.allowSelfSignedCert,
               },
@@ -196,48 +201,88 @@ class BackupService {
         if (restorePoopers) {
           if (restoreRecords) {
             await db.delete(db.poopers).go();
+          } else {
+            // 未清空记录时，仅删除没有历史记录外键依赖的人员，防止 restrict 约束失败
+            final referencedIds = (await (db.selectOnly(db.poopRecords)
+                      ..addColumns([db.poopRecords.pooperId]))
+                    .map((r) => r.read(db.poopRecords.pooperId)!)
+                    .get())
+                .toSet();
+            if (referencedIds.isEmpty) {
+              await db.delete(db.poopers).go();
+            } else {
+              await (db.delete(db.poopers)
+                    ..where((t) => t.id.isIn(referencedIds).not()))
+                  .go();
+            }
           }
         }
         if (restoreTemplates) {
           await db.delete(db.noteTemplates).go();
         }
 
+        // 若是全量覆盖还原，清掉旧同步墓碑与 Outbox，让本机数据作为新状态同步
+        if (restorePoopers && restoreRecords && restoreTemplates) {
+          await db.delete(db.syncTombstones).go();
+          await db.delete(db.syncOutbox).go();
+        }
+
         // 插入所有人员
         if (restorePoopers) {
+          if (!restoreRecords) {
+            // 先清空残留人员的 isDefault，避免导入新默认人时撞 ux_default_pooper
+            await db.update(db.poopers).write(
+                  const PoopersCompanion(isDefault: drift.Value(false)),
+                );
+          }
           var assignedDefault = false;
           final sanitizedPoopers = data.poopers.map((p) {
-            final shouldBeDefault = !assignedDefault && p.isDefault && p.archivedAt == null;
+            final shouldBeDefault =
+                !assignedDefault && p.isDefault && p.archivedAt == null;
             if (shouldBeDefault) assignedDefault = true;
             return (pooper: p, isDefault: shouldBeDefault);
           }).toList();
 
-          await db.batch((b) {
-            for (final item in sanitizedPoopers) {
-              final p = item.pooper;
-              b.insert(
-                db.poopers,
-                PoopersCompanion.insert(
-                  id: drift.Value(p.id),
-                  name: p.name,
-                  iconKey: drift.Value(p.iconKey),
-                  avatarBlob: drift.Value(p.avatarBlob),
-                  remark: drift.Value(p.remark),
-                  isDefault: drift.Value(item.isDefault),
-                  archivedAt: drift.Value(p.archivedAt),
-                  sortOrder: drift.Value(p.sortOrder),
-                  createdAt: drift.Value(p.createdAt),
-                ),
-                mode: drift.InsertMode.insertOrReplace,
-              );
-            }
-          });
+          for (final item in sanitizedPoopers) {
+            final p = item.pooper;
+            // 使用 insertOnConflictUpdate 而非 insertOrReplace，
+            // 避免底层 DELETE 触发 ON DELETE RESTRICT 外键约束失败
+            await db.into(db.poopers).insertOnConflictUpdate(
+                  PoopersCompanion.insert(
+                    id: drift.Value(p.id),
+                    name: p.name,
+                    iconKey: drift.Value(p.iconKey),
+                    avatarBlob: drift.Value(p.avatarBlob),
+                    remark: drift.Value(p.remark),
+                    isDefault: drift.Value(item.isDefault),
+                    archivedAt: drift.Value(p.archivedAt),
+                    sortOrder: drift.Value(p.sortOrder),
+                    createdAt: drift.Value(p.createdAt),
+                    updatedAtMs: drift.Value(p.updatedAtMs),
+                    archiveUpdatedAtMs: drift.Value(p.archiveUpdatedAtMs),
+                  ),
+                );
+            await db.markSyncOutbox(
+              SyncEntityTypes.pooper,
+              p.id,
+              atMs: p.updatedAtMs,
+            );
+          }
         }
 
         // 插入所有记录
         if (restoreRecords) {
+          final validPooperIds = (await (db.selectOnly(db.poopers)
+                    ..addColumns([db.poopers.id]))
+                  .map((r) => r.read(db.poopers.id)!)
+                  .get())
+              .toSet();
+
           final activePooperRecorded = <String>{};
-          final sortedRecords = [...data.records]
-            ..sort((a, b) => b.startedAt.compareTo(a.startedAt)); // 最新的排在前面
+          final sortedRecords = data.records
+              .where((r) => validPooperIds.contains(r.pooperId))
+              .toList()
+            ..sort((a, b) => b.startedAt.compareTo(a.startedAt));
 
           final sanitizedRecords = sortedRecords.map((r) {
             final isLive = r.endedAt == null && !r.endUnknown;
@@ -259,17 +304,32 @@ class BackupService {
                   id: drift.Value(r.id),
                   pooperId: r.pooperId,
                   startedAt: r.startedAt,
-                  endedAt: drift.Value(r.endedAt),
+                  endedAt: drift.Value(item.endUnknown ? null : r.endedAt),
                   endUnknown: drift.Value(item.endUnknown),
                   createdAt: drift.Value(r.createdAt),
+                  updatedAtMs: drift.Value(r.updatedAtMs),
                 ),
               );
             }
           });
+          for (final item in sanitizedRecords) {
+            await db.markSyncOutbox(
+              SyncEntityTypes.record,
+              item.record.id,
+              atMs: item.record.updatedAtMs,
+            );
+          }
+
+          final validRecordIds = sanitizedRecords
+              .map((e) => e.record.id)
+              .toSet();
+          final validNotes = data.notes
+              .where((n) => validRecordIds.contains(n.recordId))
+              .toList();
 
           // 插入所有备注
           await db.batch((b) {
-            for (final n in data.notes) {
+            for (final n in validNotes) {
               b.insert(
                 db.poopNotes,
                 PoopNotesCompanion.insert(
@@ -278,10 +338,18 @@ class BackupService {
                   content: n.content,
                   notedAt: n.notedAt,
                   createdAt: drift.Value(n.createdAt),
+                  updatedAtMs: drift.Value(n.updatedAtMs),
                 ),
               );
             }
           });
+          for (final n in validNotes) {
+            await db.markSyncOutbox(
+              SyncEntityTypes.note,
+              n.id,
+              atMs: n.updatedAtMs,
+            );
+          }
         }
 
         // 插入所有模板
@@ -296,14 +364,21 @@ class BackupService {
                   useCount: drift.Value(t.useCount),
                   sortOrder: drift.Value(t.sortOrder),
                   createdAt: drift.Value(t.createdAt),
+                  updatedAtMs: drift.Value(t.updatedAtMs),
                 ),
               );
             }
           });
+          for (final t in data.templates) {
+            await db.markSyncOutbox(
+              SyncEntityTypes.template,
+              t.id,
+              atMs: t.updatedAtMs,
+            );
+          }
         }
       } else {
         // ---- 增量合并模式 ----
-        // 1. 合并人员（按 id，若存在则更新，若不存在则插入）
         if (restorePoopers) {
           final existingPooperIds = (await (db.selectOnly(db.poopers)
                     ..addColumns([db.poopers.id]))
@@ -311,21 +386,31 @@ class BackupService {
                   .get())
               .toSet();
 
-          // 检查本地是否已存在活跃的默认成员，防止增量合并时违反 ux_default_pooper 唯一索引
-          final localHasDefault = (await db.activePoopers()).any((p) => p.isDefault);
+          var currentDefaultId = (await (db.select(db.poopers)
+                    ..where((t) => t.isDefault.equals(true)))
+                  .getSingleOrNull())
+              ?.id;
 
           for (final p in data.poopers) {
-            final shouldKeepDefault = p.isDefault && (!localHasDefault || existingPooperIds.contains(p.id));
+            // 严格避免已有其他默认人时撞 ux_default_pooper 唯一索引
+            final canBeDefault =
+                p.isDefault &&
+                p.archivedAt == null &&
+                (currentDefaultId == null || currentDefaultId == p.id);
+            if (canBeDefault) currentDefaultId = p.id;
+
             final comp = PoopersCompanion.insert(
               id: drift.Value(p.id),
               name: p.name,
               iconKey: drift.Value(p.iconKey),
               avatarBlob: drift.Value(p.avatarBlob),
               remark: drift.Value(p.remark),
-              isDefault: drift.Value(shouldKeepDefault),
+              isDefault: drift.Value(canBeDefault),
               archivedAt: drift.Value(p.archivedAt),
               sortOrder: drift.Value(p.sortOrder),
               createdAt: drift.Value(p.createdAt),
+              updatedAtMs: drift.Value(p.updatedAtMs),
+              archiveUpdatedAtMs: drift.Value(p.archiveUpdatedAtMs),
             );
             if (existingPooperIds.contains(p.id)) {
               await (db.update(db.poopers)..where((t) => t.id.equals(p.id)))
@@ -333,74 +418,96 @@ class BackupService {
             } else {
               await db.into(db.poopers).insert(comp);
             }
+            await db.markSyncOutbox(
+              SyncEntityTypes.pooper,
+              p.id,
+              atMs: p.updatedAtMs,
+            );
           }
         }
 
-        // 2. 合并记录与备注（若 id 不存在则插入）
         if (restoreRecords) {
           final existingRecordIds = (await (db.selectOnly(db.poopRecords)
-                  ..addColumns([db.poopRecords.id]))
-                .map((r) => r.read(db.poopRecords.id)!)
-                .get())
-            .toSet();
+                    ..addColumns([db.poopRecords.id]))
+                  .map((r) => r.read(db.poopRecords.id)!)
+                  .get())
+              .toSet();
 
-        // 收集本地当前各成员是否有正在进行中的记录，防止增量导入时撞上 ux_active_record 唯一索引
-        final livePooperSet = (await (db.selectOnly(db.poopRecords)
-                  ..addColumns([db.poopRecords.pooperId])
-                  ..where(db.poopRecords.endedAt.isNull() & db.poopRecords.endUnknown.equals(false)))
-                .map((r) => r.read(db.poopRecords.pooperId)!)
-                .get())
-            .toSet();
+          final livePooperSet = (await (db.selectOnly(db.poopRecords)
+                    ..addColumns([db.poopRecords.pooperId])
+                    ..where(db.poopRecords.endedAt.isNull() &
+                        db.poopRecords.endUnknown.equals(false)))
+                  .map((r) => r.read(db.poopRecords.pooperId)!)
+                  .get())
+              .toSet();
 
-        for (final r in data.records) {
-          if (!existingRecordIds.contains(r.id)) {
-            var endUnknown = r.endUnknown;
-            final isLive = r.endedAt == null && !r.endUnknown;
-            if (isLive) {
-              if (livePooperSet.contains(r.pooperId)) {
-                // 本地或同批次该成员已有进行中记录，自动收敛为未记结束以规避冲突
-                endUnknown = true;
-              } else {
-                livePooperSet.add(r.pooperId);
+          final validPooperIds = (await (db.selectOnly(db.poopers)
+                    ..addColumns([db.poopers.id]))
+                  .map((r) => r.read(db.poopers.id)!)
+                  .get())
+              .toSet();
+
+          for (final r in data.records) {
+            if (!existingRecordIds.contains(r.id) &&
+                validPooperIds.contains(r.pooperId)) {
+              var endUnknown = r.endUnknown;
+              final isLive = r.endedAt == null && !r.endUnknown;
+              if (isLive) {
+                if (livePooperSet.contains(r.pooperId)) {
+                  endUnknown = true;
+                } else {
+                  livePooperSet.add(r.pooperId);
+                }
               }
+
+              await db.into(db.poopRecords).insert(
+                    PoopRecordsCompanion.insert(
+                      id: drift.Value(r.id),
+                      pooperId: r.pooperId,
+                      startedAt: r.startedAt,
+                      endedAt: drift.Value(endUnknown ? null : r.endedAt),
+                      endUnknown: drift.Value(endUnknown),
+                      createdAt: drift.Value(r.createdAt),
+                      updatedAtMs: drift.Value(r.updatedAtMs),
+                    ),
+                  );
+              await db.markSyncOutbox(
+                SyncEntityTypes.record,
+                r.id,
+                atMs: r.updatedAtMs,
+              );
+              existingRecordIds.add(r.id);
             }
+          }
 
-            await db.into(db.poopRecords).insert(
-                  PoopRecordsCompanion.insert(
-                    id: drift.Value(r.id),
-                    pooperId: r.pooperId,
-                    startedAt: r.startedAt,
-                    endedAt: drift.Value(endUnknown ? null : r.endedAt),
-                    endUnknown: drift.Value(endUnknown),
-                    createdAt: drift.Value(r.createdAt),
-                  ),
-                );
+          final existingNoteIds = (await (db.selectOnly(db.poopNotes)
+                    ..addColumns([db.poopNotes.id]))
+                  .map((r) => r.read(db.poopNotes.id)!)
+                  .get())
+              .toSet();
+
+          for (final n in data.notes) {
+            if (!existingNoteIds.contains(n.id) &&
+                existingRecordIds.contains(n.recordId)) {
+              await db.into(db.poopNotes).insert(
+                    PoopNotesCompanion.insert(
+                      id: drift.Value(n.id),
+                      recordId: n.recordId,
+                      content: n.content,
+                      notedAt: n.notedAt,
+                      createdAt: drift.Value(n.createdAt),
+                      updatedAtMs: drift.Value(n.updatedAtMs),
+                    ),
+                  );
+              await db.markSyncOutbox(
+                SyncEntityTypes.note,
+                n.id,
+                atMs: n.updatedAtMs,
+              );
+            }
           }
         }
 
-        // 3. 合并备注
-        final existingNoteIds = (await (db.selectOnly(db.poopNotes)
-                  ..addColumns([db.poopNotes.id]))
-                .map((r) => r.read(db.poopNotes.id)!)
-                .get())
-            .toSet();
-
-        for (final n in data.notes) {
-          if (!existingNoteIds.contains(n.id)) {
-            await db.into(db.poopNotes).insert(
-                  PoopNotesCompanion.insert(
-                    id: drift.Value(n.id),
-                    recordId: n.recordId,
-                    content: n.content,
-                    notedAt: n.notedAt,
-                    createdAt: drift.Value(n.createdAt),
-                  ),
-                );
-          }
-        }
-      }
-
-      // 4. 合并模板（按内容 content 去重）
         if (restoreTemplates) {
           final existingTplContents = (await (db.selectOnly(db.noteTemplates)
                     ..addColumns([db.noteTemplates.content]))
@@ -417,8 +524,14 @@ class BackupService {
                       useCount: drift.Value(t.useCount),
                       sortOrder: drift.Value(t.sortOrder),
                       createdAt: drift.Value(t.createdAt),
+                      updatedAtMs: drift.Value(t.updatedAtMs),
                     ),
                   );
+              await db.markSyncOutbox(
+                SyncEntityTypes.template,
+                t.id,
+                atMs: t.updatedAtMs,
+              );
               existingTplContents.add(t.content);
             }
           }
@@ -429,44 +542,60 @@ class BackupService {
       await db.ensureDefaultPooper();
     });
 
-    // 还原应用设置
-    if (restoreSettings && data.settings != null && overrideAll) {
+    // 还原应用设置（支持覆盖与增量模式按勾选恢复，并严格 await 落盘）
+    if (restoreSettings && data.settings != null) {
       final s = data.settings!;
       if (s['weekStart'] is String) {
-        prefs.setString('settings.weekStart', s['weekStart'] as String);
+        await prefs.setString('settings.weekStart', s['weekStart'] as String);
       }
       if (s['showBadges'] is bool) {
-        prefs.setBool('settings.showBadges', s['showBadges'] as bool);
+        await prefs.setBool('settings.showBadges', s['showBadges'] as bool);
       }
       if (s['showHolidayTags'] is bool) {
-        prefs.setBool('settings.showHolidayTags', s['showHolidayTags'] as bool);
+        await prefs.setBool(
+          'settings.showHolidayTags',
+          s['showHolidayTags'] as bool,
+        );
       }
       if (s['weekendBrandColor'] is bool) {
-        prefs.setBool(
-            'settings.weekendBrandColor', s['weekendBrandColor'] as bool);
+        await prefs.setBool(
+          'settings.weekendBrandColor',
+          s['weekendBrandColor'] as bool,
+        );
       }
       if (s['hideArchivedPoopers'] is bool) {
-        prefs.setBool(
-            'settings.hideArchivedPoopers', s['hideArchivedPoopers'] as bool);
+        await prefs.setBool(
+          'settings.hideArchivedPoopers',
+          s['hideArchivedPoopers'] as bool,
+        );
       }
       if (s['calendarTextSize'] is String) {
-        prefs.setString(
-            'settings.calendarTextSize', s['calendarTextSize'] as String);
+        await prefs.setString(
+          'settings.calendarTextSize',
+          s['calendarTextSize'] as String,
+        );
       }
       if (s['themeMode'] is String) {
-        prefs.setString('settings.themeMode', s['themeMode'] as String);
+        await prefs.setString('settings.themeMode', s['themeMode'] as String);
       }
       if (s['themeColor'] is String) {
-        prefs.setString('settings.themeColor', s['themeColor'] as String);
+        await prefs.setString('settings.themeColor', s['themeColor'] as String);
       }
       if (s['webDav'] is Map<String, dynamic>) {
         final davMap = s['webDav'] as Map<String, dynamic>;
+        final existing = WebDavConfig.load(prefs);
+        final importedPass = davMap['password'] as String?;
         final cfg = WebDavConfig(
           serverUrl: davMap['serverUrl'] as String? ?? '',
           username: davMap['username'] as String? ?? '',
-          password: davMap['password'] as String? ?? '',
+          // 备份文件不含明文密码时，不擦除本机已存密码
+          password: (importedPass != null && importedPass.isNotEmpty)
+              ? importedPass
+              : existing.password,
           remotePath: davMap['remotePath'] as String? ?? kDefaultRemoteFolder,
-          allowSelfSignedCert: davMap['allowSelfSignedCert'] as bool? ?? false,
+          allowSelfSignedCert:
+              davMap['allowSelfSignedCert'] as bool? ?? false,
+          autoSync: existing.autoSync,
         );
         await cfg.save(prefs);
       }

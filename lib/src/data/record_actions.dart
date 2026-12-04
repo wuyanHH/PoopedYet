@@ -6,6 +6,7 @@ import 'package:drift/drift.dart';
 import '../widget/widget_snapshot_service.dart';
 import 'database.dart';
 import 'queries.dart';
+import 'tables.dart';
 
 /// 「一键开屙」的结果。
 ///
@@ -28,11 +29,6 @@ class StartPoopAlreadyActive extends StartPoopResult {
   final PoopRecord existing;
 }
 
-/// 一个屙屎人都没有，而且自动建档也失败了（理论上不该发生）。
-class StartPoopNoPooper extends StartPoopResult {
-  const StartPoopNoPooper();
-}
-
 /// 记录的增删改。
 extension RecordActions on AppDatabase {
   /// 一键开屙。
@@ -43,73 +39,118 @@ extension RecordActions on AppDatabase {
     String? pooperId,
     DateTime? at,
     bool autoSettlePrevious = true,
+    bool syncWidget = true,
   }) async {
     final now = at ?? DateTime.now();
 
-    final String targetId;
-    if (pooperId != null) {
-      targetId = pooperId;
-    } else {
-      final me = await ensureDefaultPooper();
-      targetId = me.id;
-    }
-
-    // 先把超过 24 小时还挂着的收敛成「未记结束」。
-    await settleStaleRecords(now: now);
-
-    final existingList = await (select(poopRecords)
-          ..where(
-            (t) =>
-                t.pooperId.equals(targetId) &
-                t.endedAt.isNull() &
-                t.endUnknown.equals(false),
-          ))
-        .get();
-    if (existingList.isNotEmpty) {
-      if (autoSettlePrevious) {
-        for (final existing in existingList) {
-          final diff = now.difference(existing.startedAt);
-          if (diff.inHours >= 1) {
-            await markEndUnknown(existing.id);
-          } else {
-            await endPoop(existing.id, at: now);
-          }
-        }
+    final result = await transaction<StartPoopResult>(() async {
+      final String targetId;
+      if (pooperId != null) {
+        targetId = pooperId;
       } else {
-        return StartPoopAlreadyActive(existingList.first);
+        final me = await ensureDefaultPooper();
+        targetId = me.id;
       }
-    }
 
-    final rec = await into(poopRecords).insertReturning(
-      PoopRecordsCompanion.insert(pooperId: targetId, startedAt: now),
-    );
-    unawaited(WidgetSyncManager.sync(this));
-    return StartPoopOk(rec);
+      // 先把超过 24 小时还挂着的收敛成「未记结束」。
+      await settleStaleRecords(now: now);
+
+      final existingList = await (select(poopRecords)
+            ..where(
+              (t) =>
+                  t.pooperId.equals(targetId) &
+                  t.endedAt.isNull() &
+                  t.endUnknown.equals(false),
+            ))
+          .get();
+      if (existingList.isNotEmpty) {
+        if (autoSettlePrevious) {
+          for (final existing in existingList) {
+            final diff = now.difference(existing.startedAt);
+            // 若新记录时间早于旧记录或挂起已超 1 小时，收敛为未记结束，避免产生负时长
+            if (diff.isNegative || diff.inHours >= 1) {
+              await markEndUnknown(existing.id, syncWidget: false);
+            } else {
+              await endPoop(existing.id, at: now, syncWidget: false);
+            }
+          }
+        } else {
+          return StartPoopAlreadyActive(existingList.first);
+        }
+      }
+
+      final ts = nowEpochMs();
+      final created = await into(poopRecords).insertReturning(
+        PoopRecordsCompanion.insert(
+          pooperId: targetId,
+          startedAt: now,
+          updatedAtMs: Value(ts),
+        ),
+      );
+      await markSyncOutbox(SyncEntityTypes.record, created.id, atMs: ts);
+      return StartPoopOk(created);
+    });
+
+    if (result is StartPoopOk && syncWidget) {
+      unawaited(WidgetSyncManager.sync(this));
+    }
+    return result;
   }
 
   /// 结束一次记录。
-  Future<void> endPoop(String recordId, {DateTime? at}) async {
-    await (update(poopRecords)..where((t) => t.id.equals(recordId))).write(
-      PoopRecordsCompanion(
-        endedAt: Value(at ?? DateTime.now()),
-        // 不变式：有结束时间就必然不是"未记结束"
-        endUnknown: const Value(false),
-      ),
-    );
-    unawaited(WidgetSyncManager.sync(this));
+  Future<void> endPoop(
+    String recordId, {
+    DateTime? at,
+    bool syncWidget = true,
+  }) async {
+    await transaction(() async {
+      final existing = await (select(poopRecords)
+            ..where((t) => t.id.equals(recordId)))
+          .getSingleOrNull();
+      if (existing == null) return;
+
+      final ts = nextUpdatedAtMs(existing.updatedAtMs);
+      await (update(poopRecords)..where((t) => t.id.equals(recordId))).write(
+        PoopRecordsCompanion(
+          endedAt: Value(at ?? DateTime.now()),
+          // 不变式：有结束时间就必然不是"未记结束"
+          endUnknown: const Value(false),
+          updatedAtMs: Value(ts),
+        ),
+      );
+      await markSyncOutbox(SyncEntityTypes.record, recordId, atMs: ts);
+    });
+    if (syncWidget) {
+      unawaited(WidgetSyncManager.sync(this));
+    }
   }
 
   /// 标记成「未记结束」。
   ///
   /// 注意会把 `endedAt` 清掉 —— 这个状态的定义就是"没有结束时间"。
-  Future<void> markEndUnknown(String recordId) async {
-    await (update(poopRecords)..where((t) => t.id.equals(recordId))).write(
-      const PoopRecordsCompanion(
-        endedAt: Value(null),
-        endUnknown: Value(true),
-      ),
-    );
-    unawaited(WidgetSyncManager.sync(this));
+  Future<void> markEndUnknown(
+    String recordId, {
+    bool syncWidget = true,
+  }) async {
+    await transaction(() async {
+      final existing = await (select(poopRecords)
+            ..where((t) => t.id.equals(recordId)))
+          .getSingleOrNull();
+      if (existing == null) return;
+
+      final ts = nextUpdatedAtMs(existing.updatedAtMs);
+      await (update(poopRecords)..where((t) => t.id.equals(recordId))).write(
+        PoopRecordsCompanion(
+          endedAt: const Value(null),
+          endUnknown: const Value(true),
+          updatedAtMs: Value(ts),
+        ),
+      );
+      await markSyncOutbox(SyncEntityTypes.record, recordId, atMs: ts);
+    });
+    if (syncWidget) {
+      unawaited(WidgetSyncManager.sync(this));
+    }
   }
 
   /// 补录一条历史记录。
@@ -126,14 +167,20 @@ extension RecordActions on AppDatabase {
       !(endedAt != null && endUnknown),
       '不变式：有结束时间就不能同时是「未记结束」',
     );
-    final rec = await into(poopRecords).insertReturning(
-      PoopRecordsCompanion.insert(
-        pooperId: pooperId,
-        startedAt: startedAt,
-        endedAt: Value(endedAt),
-        endUnknown: Value(endUnknown),
-      ),
-    );
+    final ts = nowEpochMs();
+    final rec = await transaction(() async {
+      final created = await into(poopRecords).insertReturning(
+        PoopRecordsCompanion.insert(
+          pooperId: pooperId,
+          startedAt: startedAt,
+          endedAt: Value(endedAt),
+          endUnknown: Value(endUnknown),
+          updatedAtMs: Value(ts),
+        ),
+      );
+      await markSyncOutbox(SyncEntityTypes.record, created.id, atMs: ts);
+      return created;
+    });
     unawaited(WidgetSyncManager.sync(this));
     return rec;
   }
@@ -143,60 +190,130 @@ extension RecordActions on AppDatabase {
     String recordId,
     String content, {
     DateTime? at,
+    bool syncWidget = true,
   }) async {
     final text = content.trim();
     if (text.isEmpty) return;
-    await into(poopNotes).insert(
-      PoopNotesCompanion.insert(
-        recordId: recordId,
-        content: text,
-        notedAt: at ?? DateTime.now(),
-      ),
-    );
-    unawaited(WidgetSyncManager.sync(this));
+    final ts = nowEpochMs();
+    await transaction(() async {
+      final inserted = await into(poopNotes).insertReturning(
+        PoopNotesCompanion.insert(
+          recordId: recordId,
+          content: text,
+          notedAt: at ?? DateTime.now(),
+          updatedAtMs: Value(ts),
+        ),
+      );
+      await markSyncOutbox(SyncEntityTypes.note, inserted.id, atMs: ts);
+    });
+    if (syncWidget) {
+      unawaited(WidgetSyncManager.sync(this));
+    }
   }
 
-  /// 删一条备注。
+  /// 删一条备注（同步写入墓碑）。
   Future<void> deleteNote(String noteId) async {
-    await (delete(poopNotes)..where((t) => t.id.equals(noteId))).go();
+    await transaction(() async {
+      final existing = await (select(poopNotes)
+            ..where((t) => t.id.equals(noteId)))
+          .getSingleOrNull();
+      final ts = nextUpdatedAtMs(existing?.updatedAtMs);
+      await recordSyncTombstone(SyncEntityTypes.note, noteId, atMs: ts);
+      await (delete(poopNotes)..where((t) => t.id.equals(noteId))).go();
+    });
     unawaited(WidgetSyncManager.sync(this));
   }
 
-  /// 删一条记录（备注会被外键级联删掉）。
+  /// 删一条记录（备注会被外键级联删掉，记录与下属备注一并写入同步墓碑）。
   Future<void> deleteRecord(String recordId) async {
-    await (delete(poopRecords)..where((t) => t.id.equals(recordId))).go();
+    await transaction(() async {
+      final existingRecord = await (select(poopRecords)
+            ..where((t) => t.id.equals(recordId)))
+          .getSingleOrNull();
+      final notes = await (select(poopNotes)
+            ..where((t) => t.recordId.equals(recordId)))
+          .get();
+
+      // 取记录与子备注中的最大 updatedAtMs 再推进 1ms，防止他端时钟更快或服务端
+      // 曾收敛推高过时间戳导致 deletedAtMs < updatedAtMs，引起云端拒绝删除或复活。
+      var maxUpdatedMs = existingRecord?.updatedAtMs ?? 0;
+      for (final n in notes) {
+        if (n.updatedAtMs > maxUpdatedMs) maxUpdatedMs = n.updatedAtMs;
+      }
+      final ts = nextUpdatedAtMs(maxUpdatedMs);
+
+      for (final n in notes) {
+        await recordSyncTombstone(SyncEntityTypes.note, n.id, atMs: ts);
+      }
+      await recordSyncTombstone(SyncEntityTypes.record, recordId, atMs: ts);
+      await (delete(poopRecords)..where((t) => t.id.equals(recordId))).go();
+    });
     unawaited(WidgetSyncManager.sync(this));
   }
 
   /// 还原/恢复一条记录（用于撤销删除）。
   ///
-  /// 会完整无损地恢复记录本身以及原本包含的所有历史备注。
+  /// 会完整无损地恢复记录本身以及原本包含的所有历史备注，并自动撤销对应墓碑。
   Future<void> restoreRecord(RecordDetail detail) async {
     final r = detail.record;
-    await into(poopRecords).insert(
-      PoopRecordsCompanion(
-        id: Value(r.id),
-        pooperId: Value(r.pooperId),
-        startedAt: Value(r.startedAt),
-        endedAt: Value(r.endedAt),
-        endUnknown: Value(r.endUnknown),
-        createdAt: Value(r.createdAt),
-      ),
-      mode: InsertMode.insertOrReplace,
-    );
+    await transaction(() async {
+      // 防御外键约束：若所属成员已被物理清除，放弃恢复而非抛出外键异常
+      final pooperExists = await (selectOnly(poopers)
+            ..addColumns([poopers.id])
+            ..where(poopers.id.equals(r.pooperId)))
+          .getSingleOrNull() != null;
+      if (!pooperExists) return;
 
-    for (final n in detail.notes) {
-      await into(poopNotes).insert(
-        PoopNotesCompanion(
-          id: Value(n.id),
-          recordId: Value(n.recordId),
-          content: Value(n.content),
-          notedAt: Value(n.notedAt),
-          createdAt: Value(n.createdAt),
+      // 防御 ux_active_record 唯一索引：若待恢复记录原为“正在进行中”，
+      // 但该成员目前已有新的进行中记录，则降级为“未记结束”
+      var effectiveEndedAt = r.endedAt;
+      var effectiveEndUnknown = r.endUnknown;
+      if (effectiveEndedAt == null && !effectiveEndUnknown) {
+        final hasActive = await (selectOnly(poopRecords)
+              ..addColumns([poopRecords.id])
+              ..where(
+                poopRecords.pooperId.equals(r.pooperId) &
+                    poopRecords.endedAt.isNull() &
+                    poopRecords.endUnknown.equals(false) &
+                    poopRecords.id.equals(r.id).not(),
+              ))
+            .getSingleOrNull() != null;
+        if (hasActive) {
+          effectiveEndUnknown = true;
+        }
+      }
+
+      final ts = nextUpdatedAtMs(r.updatedAtMs);
+      await into(poopRecords).insert(
+        PoopRecordsCompanion(
+          id: Value(r.id),
+          pooperId: Value(r.pooperId),
+          startedAt: Value(r.startedAt),
+          endedAt: Value(effectiveEndedAt),
+          endUnknown: Value(effectiveEndUnknown),
+          createdAt: Value(r.createdAt),
+          updatedAtMs: Value(ts),
         ),
         mode: InsertMode.insertOrReplace,
       );
-    }
+      await markSyncOutbox(SyncEntityTypes.record, r.id, atMs: ts);
+
+      for (final n in detail.notes) {
+        final noteTs = nextUpdatedAtMs(n.updatedAtMs);
+        await into(poopNotes).insert(
+          PoopNotesCompanion(
+            id: Value(n.id),
+            recordId: Value(n.recordId),
+            content: Value(n.content),
+            notedAt: Value(n.notedAt),
+            createdAt: Value(n.createdAt),
+            updatedAtMs: Value(noteTs),
+          ),
+          mode: InsertMode.insertOrReplace,
+        );
+        await markSyncOutbox(SyncEntityTypes.note, n.id, atMs: noteTs);
+      }
+    });
     unawaited(WidgetSyncManager.sync(this));
   }
 
@@ -208,24 +325,34 @@ extension RecordActions on AppDatabase {
     final text = content.trim();
     if (text.isEmpty) return;
 
-    final existing = await (select(noteTemplates)
-          ..where((t) => t.content.equals(text)))
-        .getSingleOrNull();
+    await transaction(() async {
+      final existing = await (select(noteTemplates)
+            ..where((t) => t.content.equals(text)))
+          .getSingleOrNull();
 
-    if (existing == null) {
-      final all = await select(noteTemplates).get();
-      final maxSort =
-          all.isEmpty ? 0 : all.map((t) => t.sortOrder).reduce(math.max);
-      await into(noteTemplates).insert(
-        NoteTemplatesCompanion.insert(
-          content: text,
-          sortOrder: Value(maxSort + 1),
+      if (existing == null) {
+        final all = await select(noteTemplates).get();
+        final maxSort =
+            all.isEmpty ? 0 : all.map((t) => t.sortOrder).reduce(math.max);
+        final ts = nowEpochMs();
+        final inserted = await into(noteTemplates).insertReturning(
+          NoteTemplatesCompanion.insert(
+            content: text,
+            sortOrder: Value(maxSort + 1),
+            updatedAtMs: Value(ts),
+          ),
+        );
+        await markSyncOutbox(SyncEntityTypes.template, inserted.id, atMs: ts);
+        return;
+      }
+
+      // 模板使用次数属于纯本地常用统计，不推进 updatedAtMs 也不写入 Outbox，避免多端互相串扰
+      await (update(noteTemplates)..where((t) => t.id.equals(existing.id)))
+          .write(
+        NoteTemplatesCompanion(
+          useCount: Value(existing.useCount + 1),
         ),
       );
-      return;
-    }
-
-    await (update(noteTemplates)..where((t) => t.id.equals(existing.id)))
-        .write(NoteTemplatesCompanion(useCount: Value(existing.useCount + 1)));
+    });
   }
 }
