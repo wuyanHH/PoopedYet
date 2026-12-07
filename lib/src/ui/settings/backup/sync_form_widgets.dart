@@ -4,9 +4,10 @@ import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../data/backup/backup_model.dart';
-import '../../../state/calendar_data.dart';
+import '../../../state/data_refresh.dart';
 import '../../../state/settings.dart';
 import '../../../theme/tokens.dart';
+import '../../widgets/app_notice.dart';
 
 /// 备份/同步恢复时的分类勾选结果。
 class BackupCategorySelection {
@@ -23,16 +24,9 @@ class BackupCategorySelection {
   final bool settings;
 }
 
-/// 刷新同步/恢复相关的全部 UI 缓存 Provider。
+/// 刷新同步/恢复相关的全部 UI 缓存 Provider（含首页日历、当日列表、历史记录与详情页）。
 void invalidateAllSyncDataProviders(WidgetRef ref) {
-  ref.invalidate(activePoopersProvider);
-  ref.invalidate(allPoopersProvider);
-  ref.invalidate(noteTemplatesProvider);
-  ref.invalidate(monthBadgesProvider);
-  ref.invalidate(weekBadgesProvider);
-  ref.invalidate(dayRecordsProvider);
-  ref.invalidate(staleRecordsProvider);
-  ref.invalidate(recordDetailProvider);
+  invalidateAllRecordProviders(ref);
   ref.invalidate(settingsProvider);
 }
 
@@ -42,15 +36,11 @@ void showSyncSnack(
   String message, {
   bool isError = false,
 }) {
-  ScaffoldMessenger.of(context)
-    ..clearSnackBars()
-    ..showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: isError ? context.tokens.danger : null,
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+  showAppNotice(
+    context,
+    tone: isError ? AppNoticeTone.error : AppNoticeTone.success,
+    title: message,
+  );
 }
 
 /// 同步配置页通用输入框。

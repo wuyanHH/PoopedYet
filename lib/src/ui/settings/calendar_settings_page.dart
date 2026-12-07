@@ -13,6 +13,7 @@ import '../../state/calendar_view.dart';
 import '../../state/settings.dart';
 import '../../theme/tokens.dart';
 import '../calendar/calendar_grid.dart';
+import '../widgets/app_notice.dart';
 import '../widgets/settings_widgets.dart';
 
 /// 日历与打卡视图设置页。
@@ -351,27 +352,24 @@ class _HolidaySyncRowState extends ConsumerState<_HolidaySyncRow> {
         final yearsText = res.syncedYears.isEmpty
             ? ''
             : '（覆盖 ${res.syncedYears.join('、')} 年）';
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('法定节假日同步成功$yearsText · 更新 ${res.insertedCount} 天数据'),
-            behavior: SnackBarBehavior.floating,
-          ),
+        showAppNotice(
+          context,
+          tone: AppNoticeTone.success,
+          title: '法定节假日同步成功$yearsText · 更新 ${res.insertedCount} 天数据',
         );
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(res.errorMessage ?? '同步失败，已保留离线内置数据'),
-            behavior: SnackBarBehavior.floating,
-          ),
+        showAppNotice(
+          context,
+          tone: AppNoticeTone.warning,
+          title: res.errorMessage ?? '同步失败，已保留离线内置数据',
         );
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('同步异常: $e'),
-          behavior: SnackBarBehavior.floating,
-        ),
+      showAppNotice(
+        context,
+        tone: AppNoticeTone.error,
+        title: '同步异常: $e',
       );
     } finally {
       if (mounted) setState(() => _syncing = false);

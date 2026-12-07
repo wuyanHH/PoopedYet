@@ -4,6 +4,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../data/update/apk_downloader.dart';
 import '../../theme/tokens.dart';
+import 'app_notice.dart';
 
 /// 拉起系统安装器，并把「安装不了」的四种原因分别翻译成人话。
 ///
@@ -120,11 +121,9 @@ Future<bool?> _promptUnknownSources(BuildContext context) {
 }
 
 void _toast(BuildContext context, String text) {
-  final messenger = ScaffoldMessenger.maybeOf(context);
-  if (messenger == null) return;
-  messenger
-    ..clearSnackBars()
-    ..showSnackBar(
-      SnackBar(content: Text(text), duration: const Duration(seconds: 3)),
-    );
+  showAppNotice(
+    context,
+    tone: AppNoticeTone.error,
+    title: text,
+  );
 }

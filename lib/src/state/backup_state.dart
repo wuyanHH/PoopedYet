@@ -5,6 +5,7 @@ import '../data/backup/webdav_client.dart';
 import '../data/backup/webdav_config.dart';
 import '../data/sync/cloudflare_sync_client.dart';
 import '../data/sync/cloudflare_sync_config.dart';
+import '../data/sync/sync_service.dart';
 import 'settings.dart';
 
 /// 备份服务提供者。
@@ -25,16 +26,13 @@ class SyncBackendModeNotifier extends Notifier<SyncBackendMode> {
   @override
   SyncBackendMode build() {
     final prefs = ref.watch(sharedPrefsProvider);
-    final savedMode = CloudflareSyncConfig.loadMode(prefs);
-    if (savedMode != SyncBackendMode.none) return savedMode;
+    return SyncService.resolveActiveMode(prefs);
+  }
 
-    final cf = CloudflareSyncConfig.load(prefs);
-    if (cf.isConfigured) return SyncBackendMode.cloudflare;
-
-    final dav = WebDavConfig.load(prefs);
-    if (dav.isConfigured) return SyncBackendMode.webdav;
-
-    return SyncBackendMode.none;
+  /// 从 SharedPreferences 重新加载活跃同步模式（用于跨引擎写库后对齐内存状态）。
+  void reloadFromPrefs() {
+    final prefs = ref.read(sharedPrefsProvider);
+    state = SyncService.resolveActiveMode(prefs);
   }
 
   Future<void> setMode(SyncBackendMode mode) async {
@@ -55,6 +53,12 @@ class CloudflareSyncConfigNotifier extends Notifier<CloudflareSyncConfig> {
   CloudflareSyncConfig build() {
     final prefs = ref.watch(sharedPrefsProvider);
     return CloudflareSyncConfig.load(prefs);
+  }
+
+  /// 从 SharedPreferences 重新加载配置与游标，避免主进程旧游标覆盖后台引擎刚推进的 seq。
+  void reloadFromPrefs() {
+    final prefs = ref.read(sharedPrefsProvider);
+    state = CloudflareSyncConfig.load(prefs);
   }
 
   Future<void> updateConfig(CloudflareSyncConfig newConfig) async {
@@ -97,6 +101,12 @@ class WebDavConfigNotifier extends Notifier<WebDavConfig> {
   WebDavConfig build() {
     final prefs = ref.watch(sharedPrefsProvider);
     return WebDavConfig.load(prefs);
+  }
+
+  /// 从 SharedPreferences 重新加载配置与上次同步状态。
+  void reloadFromPrefs() {
+    final prefs = ref.read(sharedPrefsProvider);
+    state = WebDavConfig.load(prefs);
   }
 
   Future<void> updateConfig(WebDavConfig newConfig) async {

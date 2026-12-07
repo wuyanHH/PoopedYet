@@ -11,6 +11,7 @@ import '../../data/queries.dart';
 import '../../domain/record_state.dart';
 import '../../state/calendar_data.dart';
 import '../../theme/tokens.dart';
+import '../widgets/app_notice.dart';
 import '../widgets/expand_toggle_button.dart';
 import '../widgets/ongoing_poop_badge.dart';
 import '../widgets/poop_button_icon.dart';
@@ -487,17 +488,11 @@ class _RecordCardState extends ConsumerState<RecordCard>
                         if (widget.onQuickEnd != null) {
                           await widget.onQuickEnd!();
                         } else {
-                          ScaffoldMessenger.of(context)
-                            ..clearSnackBars()
-                            ..showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  '已记录当前时间（${hhmm(DateTime.now())}）为结束时间',
-                                ),
-                                behavior: SnackBarBehavior.floating,
-                                duration: const Duration(seconds: 2),
-                              ),
-                            );
+                          showAppNotice(
+                            context,
+                            tone: AppNoticeTone.success,
+                            title: '已记录当前时间（${hhmm(DateTime.now())}）为结束时间',
+                          );
                         }
                       } else {
                         // 已结束则触发丝滑删除物理动效

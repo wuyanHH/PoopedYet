@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -8,11 +9,15 @@ import '../../data/database.dart';
 import '../../data/pooper_actions.dart';
 import '../../providers.dart';
 import '../../state/calendar_data.dart';
+import '../../state/data_refresh.dart';
+import '../../state/sync_state.dart';
 import '../../theme/tokens.dart';
+import '../widgets/app_notice.dart';
 import '../widgets/pooper_avatar.dart';
 import '../widgets/settings_widgets.dart';
 import '../widgets/sheet_shell.dart';
 import '../widgets/smooth_page_route.dart';
+import '../widgets/undo_snack_bar.dart';
 import 'pooper_edit_page.dart';
 
 /// 屙屎人管理（视觉稿 ⑪）。
@@ -142,31 +147,49 @@ class PooperListPage extends ConsumerWidget {
       context,
       title: '彻底删除「${pooper.name}」？',
       content: recordCount > 0
-          ? 'TA 名下的 $recordCount 条记录会一并删掉，删除后无法恢复。\n\n'
+          ? 'TA 名下的 $recordCount 条记录会一并删掉，删除后可短时间内撤销恢复。\n\n'
               '如果只是不想再在打卡列表里看到他，请改用「恢复」旁边的归档 —— '
               '历史记录会完整保留。'
-          : '「${pooper.name}」名下还没有任何记录，删除后无法恢复。',
+          : '「${pooper.name}」名下还没有任何记录，删除后可短时间内撤销恢复。',
       confirmLabel: recordCount > 0 ? '永久删除 $recordCount 条' : '永久删除',
       destructive: true,
     );
     if (ok != true || !context.mounted) return;
 
+    final container = ProviderScope.containerOf(context, listen: false);
+    final backup = await db.snapshotPooper(pooper.id);
     final deleted = await db.purgePooperAndDetachWidgets(pooper.id);
     if (!context.mounted) return;
     _refresh(ref);
-    ScaffoldMessenger.of(context)
-      ..clearSnackBars()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            deleted > 0
-                ? '已删除「${pooper.name}」及其 $deleted 条记录'
-                : '已删除「${pooper.name}」',
-          ),
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 2),
-        ),
+    if (backup != null) {
+      showUndoSnackBar(
+        context,
+        tone: AppNoticeTone.destructive,
+        title: deleted > 0
+            ? '已删除「${pooper.name}」及其 $deleted 条记录'
+            : '已删除「${pooper.name}」',
+        subtitle: '若为误删，点击右侧立即无损恢复',
+        onUndo: () {
+          unawaited(() async {
+            await db.restorePooper(backup);
+            invalidateAllRecordProviders(container);
+            container.invalidate(allPoopersProvider);
+            container.invalidate(activePoopersProvider);
+            container
+                .read(autoSyncCoordinatorProvider)
+                .requestImmediatePush('撤销删除成员');
+          }());
+        },
       );
+    } else {
+      showAppNotice(
+        context,
+        tone: AppNoticeTone.destructive,
+        title: deleted > 0
+            ? '已删除「${pooper.name}」及其 $deleted 条记录'
+            : '已删除「${pooper.name}」',
+      );
+    }
   }
 
   static void _refresh(WidgetRef ref) {

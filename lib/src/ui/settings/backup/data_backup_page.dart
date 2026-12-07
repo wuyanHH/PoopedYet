@@ -12,6 +12,7 @@ import '../../../state/backup_state.dart';
 import '../../../state/calendar_data.dart';
 import '../../../state/settings.dart';
 import '../../../theme/tokens.dart';
+import '../../widgets/app_notice.dart';
 import '../../widgets/settings_widgets.dart';
 import 'sync_form_widgets.dart';
 
@@ -42,14 +43,7 @@ class _DataBackupPageState extends ConsumerState<DataBackupPage> {
   }
 
   void _refreshAllProviders() {
-    ref.invalidate(activePoopersProvider);
-    ref.invalidate(allPoopersProvider);
-    ref.invalidate(noteTemplatesProvider);
-    ref.invalidate(monthBadgesProvider);
-    ref.invalidate(weekBadgesProvider);
-    ref.invalidate(dayRecordsProvider);
-    ref.invalidate(staleRecordsProvider);
-    ref.invalidate(settingsProvider);
+    invalidateAllSyncDataProviders(ref);
   }
 
   // ==========================================================================
@@ -218,61 +212,15 @@ class _DataBackupPageState extends ConsumerState<DataBackupPage> {
 
       if (!mounted) return;
       final fileName = file.path.split(Platform.pathSeparator).last;
-      final t = context.tokens;
-      ScaffoldMessenger.of(context)
-        ..clearSnackBars()
-        ..showSnackBar(
-          SnackBar(
-            backgroundColor: t.surface,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-              side: BorderSide(
-                color: t.lineSoft.withValues(alpha: t.isDark ? 0.35 : 0.8),
-                width: 1.0,
-              ),
-            ),
-            behavior: SnackBarBehavior.floating,
-            content: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '已成功导出备份文件：$fileName',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: t.ink,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Tooltip(
-                  message: '立即分享此备份文件',
-                  child: Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      onTap: () => service.shareBackupFile(file.path),
-                      borderRadius: BorderRadius.circular(8),
-                      child: Container(
-                        width: 32,
-                        height: 32,
-                        decoration: BoxDecoration(
-                          color: t.brandSoft,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        alignment: Alignment.center,
-                        child: Icon(
-                          LucideIcons.share2,
-                          size: 16,
-                          color: t.brandInk,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
+      showAppNotice(
+        context,
+        tone: AppNoticeTone.success,
+        title: '已成功导出备份文件',
+        subtitle: fileName,
+        actionLabel: '分享',
+        actionIcon: LucideIcons.share2,
+        onAction: () => service.shareBackupFile(file.path),
+      );
     } catch (e) {
       if (mounted) _showSnack('导出失败：$e', isError: true);
     } finally {
@@ -460,15 +408,11 @@ class _DataBackupPageState extends ConsumerState<DataBackupPage> {
   }
 
   void _showSnack(String msg, {bool isError = false}) {
-    ScaffoldMessenger.of(context)
-      ..clearSnackBars()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(msg),
-          backgroundColor: isError ? context.tokens.danger : null,
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+    showAppNotice(
+      context,
+      tone: isError ? AppNoticeTone.error : AppNoticeTone.info,
+      title: msg,
+    );
   }
 
   @override

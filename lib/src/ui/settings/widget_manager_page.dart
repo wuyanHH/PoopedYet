@@ -9,6 +9,7 @@ import '../../state/settings.dart';
 import '../../theme/tokens.dart';
 import '../../widget/widget_binding.dart';
 import '../../widget/widget_snapshot_service.dart';
+import '../widgets/app_notice.dart';
 import '../widgets/pooper_avatar.dart';
 import '../widgets/settings_widgets.dart';
 import '../widgets/sheet_shell.dart';
@@ -84,17 +85,18 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage> {
       if (!mounted) return;
       setState(() => _bindings = list);
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('已重新同步到桌面'),
-          duration: Duration(milliseconds: 1400),
-          behavior: SnackBarBehavior.floating,
-        ),
+      showAppNotice(
+        context,
+        tone: AppNoticeTone.success,
+        title: '已重新同步到桌面',
+        duration: const Duration(milliseconds: 1600),
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('同步失败：$e')),
+      showAppNotice(
+        context,
+        tone: AppNoticeTone.error,
+        title: '同步失败：$e',
       );
     } finally {
       if (mounted) setState(() => _refreshing = false);
@@ -313,16 +315,13 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage> {
     final pinned = await _service.requestPin(preset.type);
     if (!mounted) return;
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          pinned
-              ? '已发出添加请求，请在系统弹窗里确认'
-              : '当前桌面不支持一键添加，请长按桌面空白处 → 小组件 → 选择「屙了么」',
-        ),
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 3),
-      ),
+    showAppNotice(
+      context,
+      tone: pinned ? AppNoticeTone.success : AppNoticeTone.info,
+      title: pinned
+          ? '已发出添加请求，请在系统弹窗里确认'
+          : '当前桌面不支持一键添加，请长按桌面空白处 → 小组件 → 选择「屙了么」',
+      duration: const Duration(seconds: 3),
     );
 
     if (pinned) await _reload();
@@ -383,14 +382,12 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage> {
     await _reload();
     if (!mounted) return;
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          ok ? '已更新：${binding.typeLabel} 现在显示「${picked.displayName(poopers)}」' : '更新失败，请重试',
-        ),
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 2),
-      ),
+    showAppNotice(
+      context,
+      tone: ok ? AppNoticeTone.success : AppNoticeTone.error,
+      title: ok
+          ? '已更新：${binding.typeLabel} 现在显示「${picked.displayName(poopers)}」'
+          : '更新失败，请重试',
     );
   }
 }

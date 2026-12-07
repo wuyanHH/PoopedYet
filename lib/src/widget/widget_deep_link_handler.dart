@@ -120,6 +120,7 @@ class WidgetDeepLinkHandler with WidgetsBindingObserver {
           );
           _invalidateDataProviders();
           unawaited(WidgetSyncManager.sync(db));
+          _ref.read(autoSyncCoordinatorProvider).requestImmediatePush('开屙打卡');
           debugPrint('[WIDGET-DEEPLINK] 一键开屙成功 (pooperId=$pooperId)');
         } else if (uri.path == '/finish') {
           // 一键完成记录
@@ -147,6 +148,7 @@ class WidgetDeepLinkHandler with WidgetsBindingObserver {
           }
           _invalidateDataProviders();
           unawaited(WidgetSyncManager.sync(db));
+          _ref.read(autoSyncCoordinatorProvider).requestImmediatePush('完成打卡');
           debugPrint('[WIDGET-DEEPLINK] 一键完成记录成功');
         } else if (uri.path == '/create_manual') {
           // 呼起补录历史便签底表
@@ -180,9 +182,11 @@ class WidgetDeepLinkHandler with WidgetsBindingObserver {
       } else if (uri.host == 'sync') {
         // 通知栏或小组件后台引擎完成写库后的应用内刷新指令：
         // 1. 失效数据缓存，不改变当前所在页签或日期；
-        // 2. 跨引擎写库不会触发主进程的 Drift tableUpdates，顺带通知同步协调器防抖推上云。
+        // 2. 先重载磁盘游标，若后台直传未完成再由主进程补推上云，避免重复推送或游标回退。
         _invalidateDataProviders();
-        _ref.read(autoSyncCoordinatorProvider).scheduleDebouncedPush();
+        unawaited(
+          _ref.read(autoSyncCoordinatorProvider).handleExternalWidgetMutation(),
+        );
       }
     } catch (e) {
       debugPrint('[WIDGET-DEEPLINK] 处理小组件动作失败: $e');

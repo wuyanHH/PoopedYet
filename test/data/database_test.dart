@@ -4,6 +4,7 @@ import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pooped_yet/src/data/database.dart';
+import 'package:pooped_yet/src/data/pooper_actions.dart';
 import 'package:pooped_yet/src/data/queries.dart';
 import 'package:pooped_yet/src/data/record_actions.dart';
 import 'package:pooped_yet/src/data/tables.dart';
@@ -333,6 +334,78 @@ void main() {
       expect(
         tombstonesAfterRestore.any(
           (t) => t.entityId == rid || t.entityId == noteId,
+        ),
+        isFalse,
+      );
+    });
+
+    test('snapshotPooper -> purgePooper -> restorePooper 无损复活成员、记录与备注并清墓碑', () async {
+      final p = await newPooper('二狗', isDefault: true);
+      final rid = await newRecord(
+        p.id,
+        startedAt: DateTime(2026, 3, 2, 9, 0),
+        endedAt: DateTime(2026, 3, 2, 9, 10),
+      );
+      await db.addNote(rid, '带纸');
+      final detailBefore = await db.recordById(rid);
+      final noteId = detailBefore!.notes.single.id;
+
+      final snapshot = await db.snapshotPooper(p.id);
+      expect(snapshot, isNotNull);
+
+      await db.purgePooper(p.id);
+      expect(
+        await (db.select(db.poopers)..where((t) => t.id.equals(p.id))).get(),
+        isEmpty,
+      );
+      expect(await db.select(db.poopRecords).get(), isEmpty);
+      expect(await db.select(db.poopNotes).get(), isEmpty);
+
+      await db.restorePooper(snapshot!);
+      final restoredPooper = await (db.select(db.poopers)
+            ..where((t) => t.id.equals(p.id)))
+          .getSingleOrNull();
+      expect(restoredPooper, isNotNull);
+      expect(restoredPooper!.name, '二狗');
+      expect((await db.select(db.poopRecords).get()).length, 1);
+      expect((await db.select(db.poopNotes).get()).length, 1);
+
+      final tombstones = await db.select(db.syncTombstones).get();
+      expect(
+        tombstones.any(
+          (t) => t.entityId == p.id || t.entityId == rid || t.entityId == noteId,
+        ),
+        isFalse,
+      );
+    });
+
+    test('deleteNote -> restoreNote 恢复备注并撤回对应备注墓碑', () async {
+      final p = await newPooper('小花', isDefault: true);
+      final rid = await newRecord(
+        p.id,
+        startedAt: DateTime(2026, 3, 3, 8, 0),
+        endedAt: DateTime(2026, 3, 3, 8, 5),
+      );
+      await db.addNote(rid, '顺畅');
+      final detail = await db.recordById(rid);
+      final note = detail!.notes.single;
+
+      await db.deleteNote(note.id);
+      expect(await db.select(db.poopNotes).get(), isEmpty);
+      expect(
+        (await db.select(db.syncTombstones).get()).any(
+          (t) => t.entityType == SyncEntityTypes.note && t.entityId == note.id,
+        ),
+        isTrue,
+      );
+
+      await db.restoreNote(note);
+      final restoredNotes = await db.select(db.poopNotes).get();
+      expect(restoredNotes.length, 1);
+      expect(restoredNotes.single.content, '顺畅');
+      expect(
+        (await db.select(db.syncTombstones).get()).any(
+          (t) => t.entityType == SyncEntityTypes.note && t.entityId == note.id,
         ),
         isFalse,
       );

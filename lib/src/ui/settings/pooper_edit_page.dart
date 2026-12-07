@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,12 +10,16 @@ import '../../data/database.dart';
 import '../../data/pooper_actions.dart';
 import '../../providers.dart';
 import '../../state/calendar_data.dart';
+import '../../state/data_refresh.dart';
+import '../../state/sync_state.dart';
 import '../../theme/pooper_icons.dart';
 import '../../theme/tokens.dart';
+import '../widgets/app_notice.dart';
 import '../widgets/avatar_cropper_page.dart';
 import '../widgets/pooper_avatar.dart';
 import '../widgets/settings_widgets.dart';
 import '../widgets/smooth_page_route.dart';
+import '../widgets/undo_snack_bar.dart';
 
 /// 新增 / 编辑屙屎人（视觉稿 ⑫）。
 ///
@@ -100,8 +106,10 @@ class _PooperEditPageState extends ConsumerState<PooperEditPage> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('选择图片失败: $e')),
+        showAppNotice(
+          context,
+          tone: AppNoticeTone.error,
+          title: '选择图片失败: $e',
         );
       }
     }
@@ -565,15 +573,12 @@ class _PooperEditPageState extends ConsumerState<PooperEditPage> {
     if (p == null) return;
 
     if (_makeDefault) {
-      ScaffoldMessenger.of(context)
-        ..clearSnackBars()
-        ..showSnackBar(
-          SnackBar(
-            content: Text('「${p.name}」当前已是默认打卡人，系统须始终保留一个默认成员'),
-            behavior: SnackBarBehavior.floating,
-            duration: const Duration(seconds: 2),
-          ),
-        );
+      showAppNotice(
+        context,
+        tone: AppNoticeTone.info,
+        title: '「${p.name}」当前已是默认打卡人',
+        subtitle: '系统须始终保留一个默认成员',
+      );
       return;
     }
 
@@ -584,15 +589,11 @@ class _PooperEditPageState extends ConsumerState<PooperEditPage> {
     if (!mounted) return;
     setState(() => _makeDefault = true);
 
-    ScaffoldMessenger.of(context)
-      ..clearSnackBars()
-      ..showSnackBar(
-        SnackBar(
-          content: Text('已将「${p.name}」设为默认打卡人（已实时生效）'),
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 2),
-        ),
-      );
+    showAppNotice(
+      context,
+      tone: AppNoticeTone.success,
+      title: '已将「${p.name}」设为默认打卡人',
+    );
   }
 
   Future<void> _confirmArchive(BuildContext context, WidgetRef ref) async {
@@ -621,9 +622,31 @@ class _PooperEditPageState extends ConsumerState<PooperEditPage> {
     );
     if (ok != true || !context.mounted) return;
 
-    await ref.read(databaseProvider).archivePooperAndDetachWidgets(p.id);
+    final container = ProviderScope.containerOf(context, listen: false);
+    final db = ref.read(databaseProvider);
+    await db.archivePooperAndDetachWidgets(p.id);
     _refresh(ref);
-    if (context.mounted) Navigator.of(context).pop();
+    if (context.mounted) {
+      showUndoSnackBar(
+        context,
+        tone: AppNoticeTone.warning,
+        icon: LucideIcons.archive,
+        title: '已归档「${p.name}」',
+        subtitle: '历史记录已保留，可随时恢复',
+        onUndo: () {
+          unawaited(() async {
+            await db.unarchivePooper(p.id);
+            invalidateAllRecordProviders(container);
+            container.invalidate(allPoopersProvider);
+            container.invalidate(activePoopersProvider);
+            container
+                .read(autoSyncCoordinatorProvider)
+                .requestImmediatePush('撤销归档成员');
+          }());
+        },
+      );
+      Navigator.of(context).pop();
+    }
   }
 
   /// 彻底删除：**先把要删多少条记录摆出来**，再让用户确认。
@@ -644,9 +667,9 @@ class _PooperEditPageState extends ConsumerState<PooperEditPage> {
         title: Text('彻底删除「${p.name}」？'),
         content: Text(
           recordCount > 0
-              ? 'TA 名下的 $recordCount 条记录会一并删掉，删除后无法恢复。\n\n'
+              ? 'TA 名下的 $recordCount 条记录会一并删掉，删除后可短时间内撤销恢复。\n\n'
                   '如果只是不想再在打卡列表里看到他，请改用「归档」—— 历史记录会完整保留。'
-              : '「${p.name}」名下还没有任何记录，删除后无法恢复。',
+              : '「${p.name}」名下还没有任何记录，删除后可短时间内撤销恢复。',
         ),
         actions: [
           TextButton(
@@ -665,24 +688,42 @@ class _PooperEditPageState extends ConsumerState<PooperEditPage> {
     );
     if (ok != true || !context.mounted) return;
 
+    final container = ProviderScope.containerOf(context, listen: false);
+    final backup = await db.snapshotPooper(p.id);
     final deleted = await db.purgePooperAndDetachWidgets(p.id);
     _refresh(ref);
     if (!context.mounted) return;
 
-    Navigator.of(context).pop();
-    ScaffoldMessenger.of(context)
-      ..clearSnackBars()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            deleted > 0
-                ? '已删除「${p.name}」及其 $deleted 条记录'
-                : '已删除「${p.name}」',
-          ),
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 2),
-        ),
+    if (backup != null) {
+      showUndoSnackBar(
+        context,
+        tone: AppNoticeTone.destructive,
+        title: deleted > 0
+            ? '已删除「${p.name}」及其 $deleted 条记录'
+            : '已删除「${p.name}」',
+        subtitle: '若为误删，点击右侧立即无损恢复',
+        onUndo: () {
+          unawaited(() async {
+            await db.restorePooper(backup);
+            invalidateAllRecordProviders(container);
+            container.invalidate(allPoopersProvider);
+            container.invalidate(activePoopersProvider);
+            container
+                .read(autoSyncCoordinatorProvider)
+                .requestImmediatePush('撤销删除成员');
+          }());
+        },
       );
+    } else {
+      showAppNotice(
+        context,
+        tone: AppNoticeTone.destructive,
+        title: deleted > 0
+            ? '已删除「${p.name}」及其 $deleted 条记录'
+            : '已删除「${p.name}」',
+      );
+    }
+    Navigator.of(context).pop();
   }
 
   Future<void> _save() async {

@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../theme/tokens.dart';
+import 'app_notice.dart';
 
 /// 屙屎人头像截取编辑器。
 ///
@@ -150,8 +151,10 @@ class _AvatarCropperPageState extends State<AvatarCropperPage> {
       await _loadImage(bytes);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('挑选照片失败: $e')),
+        showAppNotice(
+          context,
+          tone: AppNoticeTone.error,
+          title: '挑选照片失败: $e',
         );
       }
     }
@@ -236,8 +239,10 @@ class _AvatarCropperPageState extends State<AvatarCropperPage> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('裁切图片失败: $e')),
+        showAppNotice(
+          context,
+          tone: AppNoticeTone.error,
+          title: '裁切图片失败: $e',
         );
       }
     } finally {

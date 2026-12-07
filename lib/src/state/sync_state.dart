@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:drift/drift.dart' show TableUpdate, TableUpdateQuery;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 
+import '../data/queries.dart';
 import '../data/sync/cloudflare_sync_config.dart';
 import '../data/sync/sync_merger.dart';
 import '../data/sync/sync_service.dart';
@@ -12,6 +14,22 @@ import 'backup_state.dart';
 import 'calendar_data.dart';
 import 'data_refresh.dart';
 import 'settings.dart';
+
+/// 判断当前是否已配置云同步后端且开启了自动同步（供协调器与 UI 入口共用）。
+bool isAutoSyncReady(T Function<T>(ProviderListenable<T>) read) {
+  final mode = read(syncBackendModeProvider);
+  return switch (mode) {
+    SyncBackendMode.cloudflare => () {
+        final cfg = read(cloudflareSyncConfigProvider);
+        return cfg.isConfigured && cfg.autoSync;
+      }(),
+    SyncBackendMode.webdav => () {
+        final cfg = read(webDavConfigProvider);
+        return cfg.isConfigured && cfg.autoSync;
+      }(),
+    SyncBackendMode.none => false,
+  };
+}
 
 /// 双向同步服务。
 final syncServiceProvider = Provider<SyncService>((ref) => SyncService());
@@ -98,33 +116,68 @@ final syncStatusProvider =
 ///
 /// 触发时机：
 /// 1. 冷启动延迟拉取；
-/// 2. 回到前台按模式节流拉取（Cloudflare 10s，WebDAV 3m）；
-/// 3. 本地业务表及删除墓碑表变更后防抖推送（Cloudflare 2s，WebDAV 15s）；
-/// 4. 退入后台（paused/inactive）时若仍有挂起推送，立即取消定时器并冲刷上传。
+/// 2. 回到前台按模式节流拉取（Cloudflare 3s，WebDAV 30s / 进行中时 10s）；
+/// 3. 本地业务表及删除墓碑表变更后防抖推送（Cloudflare 800ms，WebDAV 4s）；
+/// 4. 存在未结束的「进行中」记录时，仅在前台开启轻量轮询（Cloudflare 15s，WebDAV 45s），
+///    一旦全部记录收敛结束或切入后台立即停表，零常驻后台耗电；
+/// 5. 退入后台（paused/detached）时若仍有挂起推送，立即取消定时器并冲刷上传。
 class AutoSyncCoordinator with WidgetsBindingObserver {
   AutoSyncCoordinator(this._ref);
 
   final Ref _ref;
 
-  static const Duration cloudflarePushDebounce = Duration(milliseconds: 800);
-  static const Duration webdavPushDebounce = Duration(seconds: 4);
+  static const Duration cloudflarePushDebounce = Duration(milliseconds: 400);
+  static const Duration webdavPushDebounce = Duration(seconds: 2);
   static const Duration cloudflareResumeMinInterval = Duration(seconds: 3);
   static const Duration webdavResumeMinInterval = Duration(seconds: 30);
+  static const Duration webdavActiveResumeMinInterval = Duration(seconds: 10);
+  static const Duration cloudflareActivePollInterval = Duration(seconds: 6);
+  static const Duration cloudflareIdlePollInterval = Duration(seconds: 20);
+  static const Duration webdavActivePollInterval = Duration(seconds: 30);
+  static const Duration detailInspectMinInterval = Duration(seconds: 3);
   static const Duration startupDelay = Duration(milliseconds: 400);
 
   Timer? _debounce;
   Timer? _guardReleaseTimer;
+  Timer? _startupTimer;
+  Timer? _activePollTimer;
+  SyncBackendMode? _activePollMode;
+  Duration? _activePollInterval;
   StreamSubscription<Set<TableUpdate>>? _tableSub;
   int _activeLocalWrites = 0;
   bool _pendingDirty = false;
   DateTime? _lastRunAt;
+  DateTime? _immediatePushSuppressUntil;
   bool _started = false;
+  bool _isForeground = true;
+  bool _hasOngoingRecords = false;
+  bool _evaluatingOngoing = false;
+  bool _reevaluateOngoingPending = false;
 
   void start() {
     if (_started) return;
     _started = true;
 
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _isForeground = lifecycle != AppLifecycleState.paused &&
+        lifecycle != AppLifecycleState.detached &&
+        lifecycle != AppLifecycleState.hidden;
+
     WidgetsBinding.instance.addObserver(this);
+
+    // 监听后端模式与自动同步开关变化，动态启停进行中记录的前台轻量轮询
+    _ref.listen<SyncBackendMode>(
+      syncBackendModeProvider,
+      (_, _) => unawaited(_refreshActivePollingSchedule()),
+    );
+    _ref.listen<(bool, bool)>(
+      cloudflareSyncConfigProvider.select((c) => (c.isConfigured, c.autoSync)),
+      (_, _) => unawaited(_refreshActivePollingSchedule()),
+    );
+    _ref.listen<(bool, bool)>(
+      webDavConfigProvider.select((c) => (c.isConfigured, c.autoSync)),
+      (_, _) => unawaited(_refreshActivePollingSchedule()),
+    );
 
     // 等待本地数据库初始化（bootstrapProvider）完成后再延迟 400ms 拉取，
     // 既避免与本地建库/默认数据初始化并发，也错开启动页与首帧渲染高峰。
@@ -143,7 +196,13 @@ class AutoSyncCoordinator with WidgetsBindingObserver {
           ]),
         )
         .listen((_) {
+      // 无论本地操作还是云端合流落库，记录状态都可能刚变为进行中或已结束，需同步更新轮询调度
+      unawaited(_refreshActivePollingSchedule());
       if (_isSelfWrite()) return;
+      final suppressUntil = _immediatePushSuppressUntil;
+      if (suppressUntil != null && DateTime.now().isBefore(suppressUntil)) {
+        return;
+      }
       scheduleDebouncedPush();
     });
   }
@@ -156,6 +215,9 @@ class AutoSyncCoordinator with WidgetsBindingObserver {
     _debounce = null;
     _guardReleaseTimer?.cancel();
     _guardReleaseTimer = null;
+    _startupTimer?.cancel();
+    _startupTimer = null;
+    _cancelActivePollTimer();
     _activeLocalWrites = 0;
     _tableSub?.cancel();
     _tableSub = null;
@@ -167,15 +229,23 @@ class AutoSyncCoordinator with WidgetsBindingObserver {
     } catch (_) {
       // 本地初始化失败不阻断后续按需同步检查
     }
-    await Future<void>.delayed(startupDelay);
     if (!_started) return;
-    unawaited(run(reason: '启动'));
+    await _refreshActivePollingSchedule();
+    if (!_started) return;
+    _startupTimer?.cancel();
+    _startupTimer = Timer(startupDelay, () {
+      _startupTimer = null;
+      if (!_started) return;
+      unawaited(run(reason: '启动'));
+    });
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
+      _isForeground = false;
+      _cancelActivePollTimer();
       // 用户改完或删完数据后真正切入后台时，立即冲刷未推送的防抖队列
       // （忽略 inactive，避免系统权限弹窗/下拉通知栏等瞬时失焦误触发同步）
       if (_debounce?.isActive ?? false) {
@@ -187,33 +257,182 @@ class AutoSyncCoordinator with WidgetsBindingObserver {
     }
 
     if (state != AppLifecycleState.resumed) return;
+    _isForeground = true;
+    unawaited(_syncOnResume());
+  }
+
+  bool _canAutoSync() => isAutoSyncReady(_ref.read);
+
+  void _cancelActivePollTimer() {
+    _activePollTimer?.cancel();
+    _activePollTimer = null;
+    _activePollMode = null;
+    _activePollInterval = null;
+  }
+
+  Future<void> _refreshActivePollingSchedule() async {
+    if (!_started) return;
+    if (_evaluatingOngoing) {
+      _reevaluateOngoingPending = true;
+      return;
+    }
+
+    _evaluatingOngoing = true;
+    try {
+      do {
+        _reevaluateOngoingPending = false;
+        var hasOngoing = false;
+        try {
+          hasOngoing = await _ref.read(databaseProvider).hasOngoingRecord();
+        } catch (_) {
+          hasOngoing = false;
+        }
+        if (!_started) return;
+        _hasOngoingRecords = hasOngoing;
+        _syncActivePollTimer();
+      } while (_reevaluateOngoingPending && _started);
+    } finally {
+      _evaluatingOngoing = false;
+    }
+  }
+
+  void _syncActivePollTimer() {
+    if (!_started || !_isForeground || !_canAutoSync()) {
+      _cancelActivePollTimer();
+      return;
+    }
+
+    final mode = _ref.read(syncBackendModeProvider);
+    final Duration? interval = switch (mode) {
+      SyncBackendMode.cloudflare => _hasOngoingRecords
+          ? cloudflareActivePollInterval
+          : cloudflareIdlePollInterval,
+      SyncBackendMode.webdav =>
+        _hasOngoingRecords ? webdavActivePollInterval : null,
+      SyncBackendMode.none => null,
+    };
+
+    if (interval == null) {
+      _cancelActivePollTimer();
+      return;
+    }
+
+    if (_activePollTimer != null &&
+        _activePollMode == mode &&
+        _activePollInterval == interval) {
+      return;
+    }
+
+    _cancelActivePollTimer();
+    _activePollMode = mode;
+    _activePollInterval = interval;
+    _activePollTimer = Timer.periodic(interval, (_) {
+      if (!_started || !_isForeground || !_canAutoSync()) {
+        _cancelActivePollTimer();
+        return;
+      }
+      if (mode == SyncBackendMode.webdav && !_hasOngoingRecords) {
+        _cancelActivePollTimer();
+        return;
+      }
+      unawaited(
+        run(reason: _hasOngoingRecords ? '进行中轮询' : '前台增量心跳'),
+      );
+    });
+  }
+
+  /// 关键状态变更（开屙 / 完成打卡）后立即发起一次推送，跳过防抖等待以防止切后台丢同步。
+  void requestImmediatePush(String reason) {
+    if (!_started || !_canAutoSync()) return;
+    _debounce?.cancel();
+    _debounce = null;
+    // 短暂抑制紧随其后的 Drift 异步表变更通知，避免同一批写入误设 _pendingDirty 导致二次重复推送
+    _immediatePushSuppressUntil =
+        DateTime.now().add(const Duration(milliseconds: 250));
+    unawaited(run(reason: reason));
+  }
+
+  /// 同步跨进程磁盘配置（由后台小组件/通知栏引擎更新的游标与待补推标记）至主进程内存。
+  Future<void> _reloadCrossProcessPrefs() async {
+    try {
+      final prefs = _ref.read(sharedPrefsProvider);
+      await prefs.reload();
+      if (!_started) return;
+      _ref.read(syncBackendModeProvider.notifier).reloadFromPrefs();
+      _ref.read(cloudflareSyncConfigProvider.notifier).reloadFromPrefs();
+      _ref.read(webDavConfigProvider.notifier).reloadFromPrefs();
+    } catch (e) {
+      debugPrint('[SYNC-AUTO] 重载跨进程配置失败: $e');
+    }
+  }
+
+  /// 回到前台时的统一对齐与拉取入口（先对齐后台引擎可能写盘的新游标，再按节流拉取或补推）。
+  Future<void> _syncOnResume() async {
+    await _reloadCrossProcessPrefs();
+    if (!_started) return;
+    await _refreshActivePollingSchedule();
+    if (!_started) return;
 
     final mode = _ref.read(syncBackendModeProvider);
     final minInterval = mode == SyncBackendMode.cloudflare
         ? cloudflareResumeMinInterval
-        : webdavResumeMinInterval;
+        : (_hasOngoingRecords
+            ? webdavActiveResumeMinInterval
+            : webdavResumeMinInterval);
 
     final last = _lastRunAt;
     if (last != null && DateTime.now().difference(last) < minInterval) {
-      // 若处于回前台节流窗口内，且 Cloudflare 模式下本地仍有未清空的 Outbox（例如由后台小组件写库产生），
-      // 立即绕过节流补推，防止出现“切回前台却因节流窗口未同步”的情况。
-      if (mode == SyncBackendMode.cloudflare) {
-        unawaited(_flushIfOutboxPending());
-      }
+      await _flushIfWidgetOrOutboxPending();
       return;
     }
     unawaited(run(reason: '回到前台'));
   }
 
-  Future<void> _flushIfOutboxPending() async {
+  /// 处理来自桌面小组件/通知栏后台引擎的数据变更通知：
+  /// 先重载磁盘最新游标，仅当后台直传未完成时才由主进程补推。
+  Future<void> handleExternalWidgetMutation() async {
     if (!_started) return;
+    await _reloadCrossProcessPrefs();
+    if (!_started) return;
+    await _refreshActivePollingSchedule();
+    if (!_started) return;
+    await _flushIfWidgetOrOutboxPending();
+  }
+
+  Future<void> _flushIfWidgetOrOutboxPending() async {
+    if (!_started || !_canAutoSync()) return;
     try {
-      final db = _ref.read(databaseProvider);
-      final pending = await (db.select(db.syncOutbox)..limit(1)).get();
-      if (pending.isNotEmpty && _started) {
-        unawaited(run(reason: '回到前台补推'));
+      final prefs = _ref.read(sharedPrefsProvider);
+      final widgetPending =
+          prefs.getBool(SyncService.kWidgetPendingPushKey) ?? false;
+      if (widgetPending) {
+        unawaited(run(reason: '小组件变更补推'));
+        return;
+      }
+
+      if (_ref.read(syncBackendModeProvider) == SyncBackendMode.cloudflare) {
+        final db = _ref.read(databaseProvider);
+        final pending = await (db.select(db.syncOutbox)..limit(1)).get();
+        if (pending.isNotEmpty && _started) {
+          unawaited(run(reason: '回到前台补推'));
+        }
       }
     } catch (_) {}
+  }
+
+  /// 若当前启用了自动同步且距离上次同步已超过 [minInterval]，则触发一次静默拉取。
+  ///
+  /// 供点进「进行中记录详情页」等入口按需调用，避免在短时间窗口内重复打请求。
+  Future<SyncOutcome?> runIfStale({
+    required String reason,
+    Duration minInterval = detailInspectMinInterval,
+  }) async {
+    if (!_started || !_canAutoSync()) return null;
+    final last = _lastRunAt;
+    if (last != null && DateTime.now().difference(last) < minInterval) {
+      return null;
+    }
+    return run(reason: reason);
   }
 
   /// 执行一次同步。可显式传入 [modeOverride] 用于界面内针对某个后端手动同步测试。
@@ -307,11 +526,16 @@ class AutoSyncCoordinator with WidgetsBindingObserver {
                       status: outcome.statusLine,
                     );
               }
+              await _ref
+                  .read(sharedPrefsProvider)
+                  .setBool(SyncService.kWidgetPendingPushKey, false);
             }
           }
         } catch (e) {
           debugPrint('[SYNC-AUTO] 同步收尾状态落盘异常: $e');
         }
+
+        unawaited(_refreshActivePollingSchedule());
 
         if (_pendingDirty && _started) {
           _pendingDirty = false;

@@ -12,10 +12,12 @@ import '../../providers.dart';
 import '../../state/calendar_data.dart';
 import '../../state/data_refresh.dart';
 import '../../state/history.dart';
+import '../../state/sync_state.dart';
 import '../../theme/tokens.dart';
 import '../records/active_minute_ticker.dart';
 import '../records/record_card.dart';
 import '../records/record_detail_sheet.dart';
+import '../widgets/app_notice.dart';
 import '../widgets/manual_sync_helper.dart';
 import '../widgets/smooth_page_route.dart';
 import '../widgets/undo_snack_bar.dart';
@@ -404,12 +406,17 @@ class _Timeline extends ConsumerWidget {
                           final backupDetail = d;
                           final container = ProviderScope.containerOf(context, listen: false);
                           await db.endPoop(d.record.id, at: endedAt);
+                          container
+                              .read(autoSyncCoordinatorProvider)
+                              .requestImmediatePush('完成打卡');
                           if (context.mounted) refresh();
                           if (context.mounted) {
                             final mins = minutesBetween(d.record.startedAt, endedAt);
                             final durStr = formatDuration(Duration(minutes: mins));
                             showUndoSnackBar(
                               context,
+                              tone: AppNoticeTone.success,
+                              icon: LucideIcons.check,
                               title: '${d.pooper.name} 已结束打卡（结束时间 ${hhmm(endedAt)}）',
                               subtitle: '本次打卡历时约 $durStr · 如需恢复可点击撤销',
                               onUndo: () async {

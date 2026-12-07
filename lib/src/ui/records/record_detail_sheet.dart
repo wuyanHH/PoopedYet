@@ -15,11 +15,14 @@ import '../../domain/record_state.dart';
 import '../../providers.dart';
 import '../../state/calendar_data.dart';
 import '../../state/data_refresh.dart';
+import '../../state/sync_state.dart';
 import '../../theme/tokens.dart';
+import '../widgets/app_notice.dart';
 import '../widgets/poop_button_icon.dart';
 import '../widgets/pooper_picker.dart';
 import '../widgets/sheet_shell.dart';
 import '../widgets/time_card.dart';
+import '../widgets/undo_snack_bar.dart';
 import 'note_composer.dart';
 import 'pick_datetime.dart';
 import 'record_form_widgets.dart';
@@ -55,14 +58,50 @@ Future<void> showRecordDetailSheet(
   );
 }
 
-class RecordDetailSheet extends ConsumerWidget {
+class RecordDetailSheet extends ConsumerStatefulWidget {
   const RecordDetailSheet({super.key, required this.recordId});
 
   final String recordId;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final async = ref.watch(recordDetailProvider(recordId));
+  ConsumerState<RecordDetailSheet> createState() => _RecordDetailSheetState();
+}
+
+class _RecordDetailSheetState extends ConsumerState<RecordDetailSheet> {
+  bool _triggeredInspectSync = false;
+
+  @override
+  void didUpdateWidget(covariant RecordDetailSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.recordId != widget.recordId) {
+      _triggeredInspectSync = false;
+    }
+  }
+
+  void _maybeSyncOngoingRecord(RecordDetail d) {
+    if (_triggeredInspectSync) return;
+    _triggeredInspectSync = true;
+
+    final r = d.record;
+    if (r.endedAt != null || r.endUnknown) return;
+
+    // 仅在真正启用了云同步且打开了自动同步时才触发按需静默拉取，
+    // 避免本地纯离线模式或测试环境下无谓初始化协调器
+    if (!isAutoSyncReady(ref.read)) return;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(
+        ref.read(autoSyncCoordinatorProvider).runIfStale(
+              reason: '查看进行中详情',
+            ),
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final async = ref.watch(recordDetailProvider(widget.recordId));
     final d = async.value;
 
     // ⚠ 这里刻意**不用** `async.when(loading: ...)`。
@@ -87,6 +126,7 @@ class RecordDetailSheet extends ConsumerWidget {
       );
     }
 
+    _maybeSyncOngoingRecord(d);
     return _Body(detail: d);
   }
 }
@@ -420,16 +460,11 @@ class _Body extends ConsumerWidget {
   String get recordId => detail.record.id;
 
   void _toast(BuildContext context, String msg, {bool error = false}) {
-    final t = context.tokens;
-    ScaffoldMessenger.of(context)
-      ..clearSnackBars()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(msg),
-          behavior: SnackBarBehavior.floating,
-          backgroundColor: error ? t.danger : null,
-        ),
-      );
+    showAppNotice(
+      context,
+      tone: error ? AppNoticeTone.error : AppNoticeTone.info,
+      title: msg,
+    );
   }
 
   /// 编辑结果统一处理：失败的话把原因说人话。
@@ -530,37 +565,79 @@ class _Body extends ConsumerWidget {
     WidgetRef ref,
     PoopNote n,
   ) async {
-    await ref.read(databaseProvider).deleteNote(n.id);
+    final container = ProviderScope.containerOf(context, listen: false);
+    final db = ref.read(databaseProvider);
+    await db.deleteNote(n.id);
     if (!context.mounted) return;
     _refresh(ref);
+    showUndoSnackBar(
+      context,
+      tone: AppNoticeTone.destructive,
+      title: '已删除这条备注',
+      subtitle: n.content,
+      onUndo: () {
+        unawaited(() async {
+          await db.restoreNote(n);
+          invalidateAllRecordProviders(container, recordId: recordId);
+          container
+              .read(autoSyncCoordinatorProvider)
+              .requestImmediatePush('撤销删除备注');
+        }());
+      },
+    );
   }
 
   Future<void> _deleteRecord(BuildContext context, WidgetRef ref) async {
     final ok = await showPoopConfirmDialog(
       context,
       title: '删除这条记录？',
-      content: '备注会一起删掉，不能撤销。',
+      content: detail.notes.isNotEmpty
+          ? '包含 ${detail.notes.length} 条备注会一并删除，删除后可短时间内撤销恢复。'
+          : '删除后可短时间内撤销恢复。',
       confirmLabel: '删除',
       destructive: true,
     );
     if (ok != true || !context.mounted) return;
 
-    await ref.read(databaseProvider).deleteRecord(recordId);
+    final container = ProviderScope.containerOf(context, listen: false);
+    final db = ref.read(databaseProvider);
+    final backupDetail = detail;
+    await db.deleteRecord(recordId);
     if (!context.mounted) return;
     _refresh(ref);
+    showUndoSnackBar(
+      context,
+      tone: AppNoticeTone.destructive,
+      title: '已删除 ${backupDetail.pooper.name} 的打卡记录',
+      subtitle: backupDetail.notes.isNotEmpty
+          ? '含 ${backupDetail.notes.length} 条备注 · 点击右侧可撤销'
+          : '若为误触，可立即恢复此记录',
+      onUndo: () {
+        unawaited(() async {
+          await db.restoreRecord(backupDetail);
+          invalidateAllRecordProviders(container, recordId: recordId);
+          container
+              .read(autoSyncCoordinatorProvider)
+              .requestImmediatePush('撤销删除记录');
+        }());
+      },
+    );
     Navigator.of(context).pop();
   }
 
   /// 把这条进行中的记录就地结束掉 —— 底部「完成打卡」按钮的真正动作。
   ///
   /// 结束时间取"现在"，与记录卡左滑完成的语义完全一致（同一个 `endPoop`）。
-  /// 先弹提示再关弹层：关掉之后 `context` 就失效了，提示会丢。
   Future<void> _endNow(BuildContext context, WidgetRef ref) async {
     final navigator = Navigator.of(context);
+    final container = ProviderScope.containerOf(context, listen: false);
+    final db = ref.read(databaseProvider);
+    final backupDetail = detail;
     final endedAt = DateTime.now();
 
     try {
-      await ref.read(databaseProvider).endPoop(recordId, at: endedAt);
+      await db.endPoop(recordId, at: endedAt);
+      ref.read(autoSyncCoordinatorProvider).requestImmediatePush('完成打卡');
     } catch (e) {
       if (context.mounted) {
         _toast(context, '结束失败：$e', error: true);
@@ -570,7 +647,22 @@ class _Body extends ConsumerWidget {
 
     if (context.mounted) {
       _refresh(ref);
-      _toast(context, '已记录 ${hhmm(endedAt)} 为结束时间');
+      showUndoSnackBar(
+        context,
+        tone: AppNoticeTone.success,
+        icon: LucideIcons.check,
+        title: '已记录 ${hhmm(endedAt)} 为结束时间',
+        subtitle: '如需恢复进行中状态，可点击撤销',
+        onUndo: () {
+          unawaited(() async {
+            await db.restoreRecord(backupDetail);
+            invalidateAllRecordProviders(container, recordId: recordId);
+            container
+                .read(autoSyncCoordinatorProvider)
+                .requestImmediatePush('撤销完成打卡');
+          }());
+        },
+      );
     }
     if (navigator.mounted) navigator.pop();
   }

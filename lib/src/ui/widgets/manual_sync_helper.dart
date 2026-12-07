@@ -8,7 +8,7 @@ import '../../data/sync/cloudflare_sync_config.dart';
 import '../../state/backup_state.dart';
 import '../../state/data_refresh.dart';
 import '../../state/sync_state.dart';
-import '../../theme/tokens.dart';
+import 'app_notice.dart';
 
 /// 判断当前是否已配置并激活了任意云同步通道（Cloudflare 或 WebDAV）。
 bool isCloudSyncConfigured(WidgetRef ref) {
@@ -63,10 +63,10 @@ Future<void> triggerManualRefreshAndSync(
 
   if (outcome.success) {
     unawaited(HapticFeedback.lightImpact());
-    _showSyncFeedback(context, '✓ ${outcome.statusLine}');
+    _showSyncFeedback(context, outcome.statusLine);
   } else {
     unawaited(HapticFeedback.mediumImpact());
-    _showSyncFeedback(context, '✗ ${outcome.message}', isError: true);
+    _showSyncFeedback(context, outcome.message, isError: true);
   }
 }
 
@@ -75,28 +75,9 @@ void _showSyncFeedback(
   String message, {
   bool isError = false,
 }) {
-  final t = context.tokens;
-  final messenger = ScaffoldMessenger.maybeOf(context);
-  if (messenger == null) return;
-
-  messenger.clearSnackBars();
-  messenger.showSnackBar(
-    SnackBar(
-      behavior: SnackBarBehavior.floating,
-      duration: Duration(seconds: isError ? 3 : 2),
-      margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-      backgroundColor: isError ? t.danger : t.ink,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-      ),
-      content: Text(
-        message,
-        style: TextStyle(
-          fontSize: 12.5,
-          fontWeight: FontWeight.w600,
-          color: isError ? Colors.white : t.paper,
-        ),
-      ),
-    ),
+  showAppNotice(
+    context,
+    tone: isError ? AppNoticeTone.error : AppNoticeTone.success,
+    title: message,
   );
 }

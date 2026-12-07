@@ -2,9 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/database.dart';
 import '../data/record_actions.dart';
+import '../data/sync/sync_service.dart';
 import 'widget_snapshot_service.dart';
 
 /// 桌面小组件动作的**无界面执行入口**。
@@ -78,9 +80,15 @@ Future<void> _performAction(Map<dynamic, dynamic> args) async {
         return;
     }
 
-    // 写完立刻把新快照推回原生，桌面上的组件马上就能看到结果 ——
+    // 写完立刻把新快照推回原生，桌面上的组件和通知栏马上就能看到结果 ——
     // 不然用户会觉得「点了没反应」。
     await WidgetSyncManager.sync(db);
+
+    // 紧接着尝试在后台引擎内直接完成云同步（同时支持 Cloudflare 与 WebDAV），
+    // 彻底解决用户点完小组件/通知栏「完成打卡」后不进 App 导致另一台手机一直显示进行中的问题。
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    await SyncService().syncFromBackgroundAction(db: db, prefs: prefs);
   } finally {
     await db.close();
   }

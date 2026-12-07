@@ -347,4 +347,29 @@ void main() {
       expect(keys, ['2026-02-01', '2026-02-10', '2026-11-30']);
     });
   });
+
+  group('hasOngoingRecord —— 进行中状态检测', () {
+    test('无记录或仅有已完成/未记结束/超24小时记录时返回 false', () async {
+      final a = await person('阿狗');
+      final now = DateTime(2026, 2, 11, 15, 0);
+
+      expect(await db.hasOngoingRecord(now: now), isFalse);
+
+      await poop(a.id, DateTime(2026, 2, 11, 9, 0),
+          end: DateTime(2026, 2, 11, 9, 10));
+      await poop(a.id, DateTime(2026, 2, 11, 10, 0), endUnknown: true);
+      await poop(a.id, DateTime(2026, 2, 10, 9, 0)); // 超过 24 小时
+
+      expect(await db.hasOngoingRecord(now: now), isFalse);
+    });
+
+    test('存在 24 小时内未结束记录时返回 true', () async {
+      final a = await person('阿狗');
+      final now = DateTime(2026, 2, 11, 15, 0);
+
+      await poop(a.id, DateTime(2026, 2, 11, 14, 50));
+
+      expect(await db.hasOngoingRecord(now: now), isTrue);
+    });
+  });
 }

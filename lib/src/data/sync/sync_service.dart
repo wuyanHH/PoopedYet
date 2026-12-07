@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' as drift;
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
@@ -111,7 +113,102 @@ class SyncService {
   bool get isRunning => _running;
 
   static const String _kDeviceIdKey = 'sync.deviceId';
+
+  /// 后台小组件/通知栏写库后留下的待同步标记键，用于跨进程兜底补推。
+  static const String kWidgetPendingPushKey = 'sync.widgetPendingPush';
+
   static const int _maxWebDavConflictRetries = 3;
+
+  /// 解析当前生效的云同步后端模式（与主进程 Provider 逻辑完全一致）。
+  static SyncBackendMode resolveActiveMode(SharedPreferences prefs) {
+    if (CloudflareSyncConfig.hasSavedMode(prefs)) {
+      return CloudflareSyncConfig.loadMode(prefs);
+    }
+    if (CloudflareSyncConfig.load(prefs).isConfigured) {
+      return SyncBackendMode.cloudflare;
+    }
+    if (WebDavConfig.load(prefs).isConfigured) {
+      return SyncBackendMode.webdav;
+    }
+    return SyncBackendMode.none;
+  }
+
+  /// 供桌面小组件与通知栏无界面后台引擎在写库后直接上云同步。
+  ///
+  /// 1. 优先保证桌面小组件已刷新后再调用本方法；
+  /// 2. 同时兼容 Cloudflare D1 增量同步与 WebDAV v2 同步；
+  /// 3. 无论超时或网络异常均不抛出，保留 [kWidgetPendingPushKey] 以便主进程下次补推。
+  Future<void> syncFromBackgroundAction({
+    required AppDatabase db,
+    required SharedPreferences prefs,
+    Duration timeout = const Duration(seconds: 7),
+  }) async {
+    try {
+      await prefs.setBool(kWidgetPendingPushKey, true);
+      final mode = resolveActiveMode(prefs);
+
+      switch (mode) {
+        case SyncBackendMode.cloudflare:
+          final cfg = CloudflareSyncConfig.load(prefs);
+          if (!cfg.isConfigured || !cfg.autoSync) {
+            await prefs.setBool(kWidgetPendingPushKey, false);
+            return;
+          }
+          final outcome = await syncCloudflareNow(
+            db: db,
+            prefs: prefs,
+            config: cfg,
+          ).timeout(timeout);
+          if (outcome.success && !outcome.skipped) {
+            await cfg
+                .copyWith(
+                  lastServerSeq: outcome.newServerSeq ?? cfg.lastServerSeq,
+                  serverGeneration:
+                      outcome.newGeneration ?? cfg.serverGeneration,
+                  lastTombstoneSyncMs:
+                      outcome.newLastTombstoneSyncMs ?? cfg.lastTombstoneSyncMs,
+                  lastSyncAt: DateTime.now(),
+                  lastSyncStatus: outcome.statusLine,
+                )
+                .save(prefs);
+            await prefs.setBool(kWidgetPendingPushKey, false);
+          }
+          if (outcome.localChanged) {
+            await WidgetSyncManager.sync(db);
+          }
+
+        case SyncBackendMode.webdav:
+          final cfg = WebDavConfig.load(prefs);
+          if (!cfg.isConfigured || !cfg.autoSync) {
+            await prefs.setBool(kWidgetPendingPushKey, false);
+            return;
+          }
+          final outcome = await syncNow(
+            db: db,
+            prefs: prefs,
+            config: cfg,
+          ).timeout(timeout);
+          if (outcome.success && !outcome.skipped) {
+            await cfg
+                .copyWith(
+                  lastSyncAt: DateTime.now(),
+                  lastSyncStatus: outcome.statusLine,
+                )
+                .save(prefs);
+            await prefs.setBool(kWidgetPendingPushKey, false);
+          }
+          if (outcome.localChanged) {
+            await WidgetSyncManager.sync(db);
+          }
+
+        case SyncBackendMode.none:
+          await prefs.setBool(kWidgetPendingPushKey, false);
+      }
+    } catch (e) {
+      // 超时或离线时不中断后台收尾，保留 pending 标记与本地 outbox 等主进程恢复后补推
+      debugPrint('[WIDGET-SYNC] 后台动作直传上云未完成，已留存待补推: $e');
+    }
+  }
 
   /// 执行 WebDAV v2 双向同步（含墓碑、LWW 与 ETag 乐观锁自动并发重试）。
   Future<SyncOutcome> syncNow({
@@ -141,8 +238,6 @@ class SyncService {
         config: config,
         runLocalWrite: runLocalWrite,
       );
-    } catch (e) {
-      return SyncOutcome.failure('同步失败：$e');
     } finally {
       _running = false;
     }
@@ -201,110 +296,130 @@ class SyncService {
   }) async {
     final client = WebDavClient(config: config);
     const backupService = BackupService();
+    // 累计多轮冲突重试过程中是否曾修改过本地数据库，防止后续重试无本地改动时把 localChanged 冲掉
+    var anyLocalChanged = false;
 
-    for (var attempt = 0; attempt < _maxWebDavConflictRetries; attempt++) {
-      WebDavDownloadResult? downloadRes;
-      try {
-        downloadRes = await client.downloadFileIfExistsWithEtag(
-          fileName: kSyncFileName,
-        );
-      } on HttpException catch (e) {
-        return SyncOutcome.failure('读取云端同步文件失败：${e.message}');
-      }
-
-      SyncEnvelope? remoteEnvelope;
-      if (downloadRes != null) {
+    try {
+      for (var attempt = 0; attempt < _maxWebDavConflictRetries; attempt++) {
+        WebDavDownloadResult? downloadRes;
         try {
-          remoteEnvelope = SyncEnvelope.decode(downloadRes.content);
-        } catch (e) {
+          downloadRes = await client.downloadFileIfExistsWithEtag(
+            fileName: kSyncFileName,
+          );
+        } on HttpException catch (e) {
           return SyncOutcome.failure(
-            '云端同步文件无法解析，已中止本次同步以免把云端覆盖成空：$e',
+            '读取云端同步文件失败：${e.message}',
+            localChanged: anyLocalChanged,
           );
         }
+
+        SyncEnvelope? remoteEnvelope;
+        if (downloadRes != null) {
+          try {
+            remoteEnvelope = SyncEnvelope.decode(downloadRes.content);
+          } catch (e) {
+            return SyncOutcome.failure(
+              '云端同步文件无法解析，已中止本次同步以免把云端覆盖成空：$e',
+              localChanged: anyLocalChanged,
+            );
+          }
+        }
+
+        final remoteSnapshot = remoteEnvelope?.snapshot ?? SyncSnapshot.empty;
+        final remoteExisted = remoteEnvelope != null;
+        final remoteProtocolNewer = remoteEnvelope != null &&
+            remoteEnvelope.meta.protocol > kSyncProtocolVersion;
+
+        late SyncMergeResult mergeResult;
+        await _withLocalWriteGuard(
+          () => db.transaction(() async {
+            final localSnapshot = await _readLocalSnapshot(db, backupService);
+            mergeResult = SyncMerger.merge(
+              local: localSnapshot,
+              remote: remoteSnapshot,
+            );
+            if (mergeResult.hasAnyLocalChange) {
+              await _applyToDatabase(db, mergeResult);
+            }
+          }),
+          runLocalWrite,
+        );
+
+        if (mergeResult.hasAnyLocalChange) {
+          anyLocalChanged = true;
+          await WidgetSyncManager.sync(db);
+        }
+
+        var uploaded = false;
+        if (!remoteProtocolNewer) {
+          final alreadyEquivalent = remoteExisted &&
+              SyncMerger.isEquivalent(mergeResult.snapshot, remoteSnapshot);
+
+          if (!alreadyEquivalent) {
+            final deviceId = await _ensureDeviceId(prefs);
+            final envelope = SyncEnvelope(
+              snapshot: mergeResult.snapshot,
+              meta: SyncMeta(
+                protocol: kSyncProtocolVersion,
+                revision: (remoteEnvelope?.meta.revision ?? 0) + 1,
+                deviceId: deviceId,
+                deviceName: _deviceName(deviceId),
+                syncedAt: DateTime.now(),
+              ),
+            );
+
+            try {
+              await client.uploadFile(
+                fileName: kSyncFileName,
+                content: envelope.toPrettyJson(),
+                expectedEtag: downloadRes?.etag,
+              );
+              uploaded = true;
+            } on WebDavPreconditionFailedException {
+              // 另一台设备抢先修改了云端文件：进入下一轮重拉最新数据合并再上传
+              if (attempt == _maxWebDavConflictRetries - 1) {
+                if (anyLocalChanged) {
+                  await WidgetSyncManager.sync(db);
+                }
+                return SyncOutcome.failure(
+                  '云端并发写入频繁，多次冲突重试后仍未能落盘，请稍后再试',
+                  localChanged: anyLocalChanged,
+                );
+              }
+              continue;
+            }
+          }
+        }
+
+        final stats = mergeResult.stats;
+        final message = remoteProtocolNewer
+            ? '云端文件来自更新版本，本次只拉取未回写'
+            : (stats.isNoop && !uploaded ? '两端已完全一致' : stats.summary);
+
+        return SyncOutcome(
+          success: true,
+          message: message,
+          stats: stats,
+          remoteExisted: remoteExisted,
+          uploaded: uploaded,
+          localChanged: anyLocalChanged,
+          finishedAt: DateTime.now(),
+        );
       }
 
-      final remoteSnapshot = remoteEnvelope?.snapshot ?? SyncSnapshot.empty;
-      final remoteExisted = remoteEnvelope != null;
-      final remoteProtocolNewer = remoteEnvelope != null &&
-          remoteEnvelope.meta.protocol > kSyncProtocolVersion;
-
-      late SyncMergeResult mergeResult;
-      await _withLocalWriteGuard(
-        () => db.transaction(() async {
-          final localSnapshot = await _readLocalSnapshot(db, backupService);
-          mergeResult = SyncMerger.merge(
-            local: localSnapshot,
-            remote: remoteSnapshot,
-          );
-          if (mergeResult.hasAnyLocalChange) {
-            await _applyToDatabase(db, mergeResult);
-          }
-        }),
-        runLocalWrite,
+      return SyncOutcome.failure(
+        'WebDAV 同步未能完成',
+        localChanged: anyLocalChanged,
       );
-
-      if (mergeResult.hasAnyLocalChange) {
+    } catch (e) {
+      if (anyLocalChanged) {
         await WidgetSyncManager.sync(db);
       }
-
-      var uploaded = false;
-      if (!remoteProtocolNewer) {
-        final alreadyEquivalent = remoteExisted &&
-            SyncMerger.isEquivalent(mergeResult.snapshot, remoteSnapshot);
-
-        if (!alreadyEquivalent) {
-          final deviceId = await _ensureDeviceId(prefs);
-          final envelope = SyncEnvelope(
-            snapshot: mergeResult.snapshot,
-            meta: SyncMeta(
-              protocol: kSyncProtocolVersion,
-              revision: (remoteEnvelope?.meta.revision ?? 0) + 1,
-              deviceId: deviceId,
-              deviceName: _deviceName(deviceId),
-              syncedAt: DateTime.now(),
-            ),
-          );
-
-          try {
-            await client.uploadFile(
-              fileName: kSyncFileName,
-              content: envelope.toPrettyJson(),
-              expectedEtag: downloadRes?.etag,
-            );
-            uploaded = true;
-          } on WebDavPreconditionFailedException {
-            // 另一台设备抢先修改了云端文件：进入下一轮重拉最新数据合并再上传
-            if (attempt == _maxWebDavConflictRetries - 1) {
-              if (mergeResult.hasAnyLocalChange) {
-                await WidgetSyncManager.sync(db);
-              }
-              return SyncOutcome.failure(
-                '云端并发写入频繁，多次冲突重试后仍未能落盘，请稍后再试',
-                localChanged: mergeResult.hasAnyLocalChange,
-              );
-            }
-            continue;
-          }
-        }
-      }
-
-      final stats = mergeResult.stats;
-      final message = remoteProtocolNewer
-          ? '云端文件来自更新版本，本次只拉取未回写'
-          : (stats.isNoop && !uploaded ? '两端已完全一致' : stats.summary);
-
-      return SyncOutcome(
-        success: true,
-        message: message,
-        stats: stats,
-        remoteExisted: remoteExisted,
-        uploaded: uploaded,
-        localChanged: mergeResult.hasAnyLocalChange,
-        finishedAt: DateTime.now(),
+      return SyncOutcome.failure(
+        '同步失败：$e',
+        localChanged: anyLocalChanged,
       );
     }
-
-    return SyncOutcome.failure('WebDAV 同步未能完成');
   }
 
   // ==========================================================================

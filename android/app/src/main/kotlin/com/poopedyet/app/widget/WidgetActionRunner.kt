@@ -65,7 +65,8 @@ object WidgetActionRunner {
      * 而 receiver 那边还攥着 `goAsync()` 的 PendingResult 等我们 ——
      * 拖过系统给的广播时限就是一次 ANR。这里主动收尾，宁可丢一次动作也不卡用户。
      */
-    private const val WATCHDOG_MS = 8_000L
+    // 为后台无界面引擎执行本地写库 + 云同步预留充足网络窗口（同时仍在系统广播安全时限内）
+    private const val WATCHDOG_MS = 12_000L
 
     private val lock = Any()
     private val queue = ArrayDeque<QueuedAction>()

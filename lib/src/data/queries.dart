@@ -380,4 +380,22 @@ extension CalendarQueries on AppDatabase {
           RecordDetail(record: r, pooper: byId[r.pooperId]!, notes: const []),
     ];
   }
+
+  /// 是否存在仍在「进行中 / 待确认」状态的记录（24 小时内未结束且未标明「未记结束」）。
+  ///
+  /// 供前台自动轮询协调器判断是否有必要按周期拉取远端更新，
+  /// 仅查 1 行主键，避免全表读取与无谓开销。
+  Future<bool> hasOngoingRecord({DateTime? now}) async {
+    final cutoff = (now ?? DateTime.now()).subtract(kAutoConvergeAfter);
+    final row = await (selectOnly(poopRecords)
+          ..addColumns([poopRecords.id])
+          ..where(
+            poopRecords.endedAt.isNull() &
+                poopRecords.endUnknown.equals(false) &
+                poopRecords.startedAt.isBiggerThanValue(cutoff),
+          )
+          ..limit(1))
+        .getSingleOrNull();
+    return row != null;
+  }
 }

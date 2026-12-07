@@ -102,6 +102,15 @@ class CloudflareSyncConfig {
   static const _kSyncAt = 'cfSync.lastSyncAt';
   static const _kSyncStatus = 'cfSync.lastSyncStatus';
 
+  /// 编译期可选注入的默认服务地址与密钥（通过 `--dart-define` 传入，源码不留存密钥）。
+  static const String defaultEndpointUrl =
+      String.fromEnvironment('CF_SYNC_URL');
+  static const String defaultSyncToken =
+      String.fromEnvironment('CF_SYNC_TOKEN');
+
+  static bool hasSavedMode(SharedPreferences prefs) =>
+      prefs.containsKey(_kMode);
+
   static SyncBackendMode loadMode(SharedPreferences prefs) =>
       SyncBackendMode.fromName(prefs.getString(_kMode));
 
@@ -113,9 +122,15 @@ class CloudflareSyncConfig {
 
   static CloudflareSyncConfig load(SharedPreferences prefs) {
     final syncAtStr = prefs.getString(_kSyncAt);
+    final savedUrl = prefs.getString(_kUrl);
+    final savedToken = prefs.getString(_kToken);
     return CloudflareSyncConfig(
-      endpointUrl: prefs.getString(_kUrl) ?? '',
-      syncToken: prefs.getString(_kToken) ?? '',
+      endpointUrl: (savedUrl != null && savedUrl.isNotEmpty)
+          ? savedUrl
+          : defaultEndpointUrl,
+      syncToken: (savedToken != null && savedToken.isNotEmpty)
+          ? savedToken
+          : defaultSyncToken,
       autoSync: prefs.getBool(_kAutoSync) ?? true,
       lastServerSeq: prefs.getInt(_kSeq) ?? 0,
       serverGeneration: prefs.getInt(_kGen) ?? 1,

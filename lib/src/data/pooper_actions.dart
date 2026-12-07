@@ -8,6 +8,19 @@ import '../widget/widget_snapshot_service.dart';
 import 'database.dart';
 import 'tables.dart';
 
+/// 彻底删除成员前采集的完整内存快照，供「撤销删除」无损恢复。
+class PooperBackupSnapshot {
+  const PooperBackupSnapshot({
+    required this.pooper,
+    required this.records,
+    required this.notes,
+  });
+
+  final Pooper pooper;
+  final List<PoopRecord> records;
+  final List<PoopNote> notes;
+}
+
 /// 屙屎人的增删改。
 ///
 /// 和 `database.dart` 里的生命周期方法（ensureDefaultPooper / archivePooper /
@@ -159,5 +172,132 @@ extension PooperActions on AppDatabase {
     final deleted = await purgePooper(id);
     await WidgetSyncManager.sync(this);
     return deleted;
+  }
+
+  /// 在删除成员前完整采集成员、名下记录与备注快照，供短时间内「撤销删除」使用。
+  Future<PooperBackupSnapshot?> snapshotPooper(String id) async {
+    final pooper = await (select(poopers)..where((t) => t.id.equals(id)))
+        .getSingleOrNull();
+    if (pooper == null) return null;
+
+    final records = await (select(poopRecords)
+          ..where((t) => t.pooperId.equals(id)))
+        .get();
+    final recordIds = [for (final r in records) r.id];
+    final notes = <PoopNote>[];
+    if (recordIds.isNotEmpty) {
+      const chunkSize = 500;
+      for (var i = 0; i < recordIds.length; i += chunkSize) {
+        final end =
+            (i + chunkSize < recordIds.length) ? i + chunkSize : recordIds.length;
+        final chunk = recordIds.sublist(i, end);
+        final rows = await (select(poopNotes)
+              ..where((t) => t.recordId.isIn(chunk)))
+            .get();
+        notes.addAll(rows);
+      }
+    }
+
+    return PooperBackupSnapshot(
+      pooper: pooper,
+      records: records,
+      notes: notes,
+    );
+  }
+
+  /// 无损恢复被彻底删除的成员及其全部记录和备注，并自动撤回对应同步墓碑。
+  Future<void> restorePooper(PooperBackupSnapshot snapshot) async {
+    final p = snapshot.pooper;
+    await transaction(() async {
+      // 若原成员为默认成员，先清理现有默认标记（避免撞 ux_default_pooper 唯一索引）
+      if (p.isDefault) {
+        await update(poopers).write(const PoopersCompanion(isDefault: Value(false)));
+      }
+
+      final pooperTs = nextUpdatedAtMs(p.updatedAtMs);
+      final archiveTs = p.archiveUpdatedAtMs > 0
+          ? nextUpdatedAtMs(p.archiveUpdatedAtMs)
+          : 0;
+      await into(poopers).insert(
+        PoopersCompanion(
+          id: Value(p.id),
+          name: Value(p.name),
+          iconKey: Value(p.iconKey),
+          avatarBlob: Value(p.avatarBlob),
+          remark: Value(p.remark),
+          isDefault: Value(p.isDefault),
+          archivedAt: Value(p.archivedAt),
+          sortOrder: Value(p.sortOrder),
+          createdAt: Value(p.createdAt),
+          updatedAtMs: Value(pooperTs),
+          archiveUpdatedAtMs: Value(archiveTs),
+        ),
+        mode: InsertMode.insertOrReplace,
+      );
+      await markSyncOutbox(SyncEntityTypes.pooper, p.id, atMs: pooperTs);
+
+      // 恢复关联记录，防御 ux_active_record 唯一索引冲突
+      var liveAssigned = false;
+      for (final r in snapshot.records) {
+        var effectiveEndedAt = r.endedAt;
+        var effectiveEndUnknown = r.endUnknown;
+        if (effectiveEndedAt == null && !effectiveEndUnknown) {
+          if (liveAssigned) {
+            effectiveEndUnknown = true;
+          } else {
+            final hasOtherActive = await (selectOnly(poopRecords)
+                  ..addColumns([poopRecords.id])
+                  ..where(
+                    poopRecords.pooperId.equals(r.pooperId) &
+                        poopRecords.endedAt.isNull() &
+                        poopRecords.endUnknown.equals(false) &
+                        poopRecords.id.equals(r.id).not(),
+                  ))
+                .getSingleOrNull() !=
+                null;
+          if (hasOtherActive) {
+            effectiveEndUnknown = true;
+          } else {
+            liveAssigned = true;
+          }
+          }
+        }
+
+        final recTs = nextUpdatedAtMs(r.updatedAtMs);
+        await into(poopRecords).insert(
+          PoopRecordsCompanion(
+            id: Value(r.id),
+            pooperId: Value(r.pooperId),
+            startedAt: Value(r.startedAt),
+            endedAt: Value(effectiveEndedAt),
+            endUnknown: Value(effectiveEndUnknown),
+            createdAt: Value(r.createdAt),
+            updatedAtMs: Value(recTs),
+          ),
+          mode: InsertMode.insertOrReplace,
+        );
+        await markSyncOutbox(SyncEntityTypes.record, r.id, atMs: recTs);
+      }
+
+      // 恢复关联备注
+      for (final n in snapshot.notes) {
+        final noteTs = nextUpdatedAtMs(n.updatedAtMs);
+        await into(poopNotes).insert(
+          PoopNotesCompanion(
+            id: Value(n.id),
+            recordId: Value(n.recordId),
+            content: Value(n.content),
+            notedAt: Value(n.notedAt),
+            createdAt: Value(n.createdAt),
+            updatedAtMs: Value(noteTs),
+          ),
+          mode: InsertMode.insertOrReplace,
+        );
+        await markSyncOutbox(SyncEntityTypes.note, n.id, atMs: noteTs);
+      }
+
+      await ensureDefaultPooper();
+    });
+    unawaited(WidgetSyncManager.sync(this));
   }
 }

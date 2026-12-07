@@ -22,6 +22,7 @@ import 'records/day_section.dart';
 import 'records/record_detail_sheet.dart';
 import 'settings/backup/webdav_sync_page.dart';
 import 'settings/settings_page.dart';
+import 'widgets/app_notice.dart';
 import 'widgets/brand_widgets.dart';
 import 'widgets/first_run_hint.dart';
 import 'widgets/manual_sync_helper.dart';
@@ -99,8 +100,10 @@ class HomePage extends ConsumerWidget {
     final today = ref.watch(todayProvider);
     final isViewingToday = isSameDay(view.selectedDate, today);
 
-    return Scaffold(
-      backgroundColor: t.paper,
+    return AppNoticeScope(
+      hasRightFab: true,
+      child: Scaffold(
+        backgroundColor: t.paper,
       body: SafeArea(
         bottom: false,
         child: isLandscape
@@ -201,6 +204,7 @@ class HomePage extends ConsumerWidget {
         ],
       ),
       floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
+      ),
     );
   }
 }

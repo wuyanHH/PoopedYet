@@ -16,8 +16,10 @@ import '../../providers.dart';
 import '../../state/calendar_data.dart';
 import '../../state/calendar_view.dart';
 import '../../state/data_refresh.dart';
+import '../../state/sync_state.dart';
 import '../../theme/tokens.dart';
 import '../calendar/swipe_to_navigate.dart';
+import '../widgets/app_notice.dart';
 import '../widgets/brand_widgets.dart';
 import '../widgets/manual_sync_helper.dart';
 import '../widgets/undo_snack_bar.dart';
@@ -384,6 +386,9 @@ class _DaySectionState extends ConsumerState<DaySection> {
                                               );
                                               await db.endPoop(r.id,
                                                   at: endedAt);
+                                              container
+                                                  .read(autoSyncCoordinatorProvider)
+                                                  .requestImmediatePush('完成打卡');
                                               if (context.mounted) _refresh(ref);
                                               if (context.mounted) {
                                                 final mins = minutesBetween(
@@ -392,6 +397,8 @@ class _DaySectionState extends ConsumerState<DaySection> {
                                                     Duration(minutes: mins));
                                                 showUndoSnackBar(
                                                   context,
+                                                  tone: AppNoticeTone.success,
+                                                  icon: LucideIcons.check,
                                                   title:
                                                       '${item.pooper.name} 已结束打卡（结束时间 ${hhmm(endedAt)}）',
                                                   subtitle:

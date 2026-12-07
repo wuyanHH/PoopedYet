@@ -16,6 +16,7 @@ import '../../dev/demo_seeder.dart';
 import '../../providers.dart';
 import '../../state/calendar_data.dart';
 import '../../theme/tokens.dart';
+import '../widgets/app_notice.dart';
 import '../widgets/brand_widgets.dart';
 import '../widgets/settings_widgets.dart';
 import '../widgets/smooth_page_route.dart';
@@ -121,15 +122,11 @@ class AboutAppPage extends ConsumerStatefulWidget {
   }
 
   static void _showSnack(BuildContext context, String text) {
-    ScaffoldMessenger.of(context)
-      ..clearSnackBars()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(text),
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 2),
-        ),
-      );
+    showAppNotice(
+      context,
+      tone: AppNoticeTone.info,
+      title: text,
+    );
   }
 
   @override
@@ -146,12 +143,10 @@ class _AboutAppPageState extends ConsumerState<AboutAppPage> {
       _easterEggClicks++;
       if (_easterEggClicks >= 5 && !_developerModeUnlocked) {
         _developerModeUnlocked = true;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Text('已激活开发者调试菜单'),
-            behavior: SnackBarBehavior.floating,
-            backgroundColor: context.tokens.ink,
-          ),
+        showAppNotice(
+          context,
+          tone: AppNoticeTone.info,
+          title: '已激活开发者调试菜单',
         );
       }
     });
@@ -373,12 +368,10 @@ class _AboutAppPageState extends ConsumerState<AboutAppPage> {
               ref.invalidate(dayRecordsProvider);
               ref.invalidate(activePoopersProvider);
               ref.invalidate(staleRecordsProvider);
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: const Text('演示数据已生成'),
-                  backgroundColor: t.ink,
-                  behavior: SnackBarBehavior.floating,
-                ),
+              showAppNotice(
+                context,
+                tone: AppNoticeTone.success,
+                title: '演示数据已生成',
               );
             },
             child: const Text('确认生成'),

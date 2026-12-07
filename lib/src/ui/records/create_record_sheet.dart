@@ -14,8 +14,10 @@ import '../../providers.dart';
 import '../../state/calendar_data.dart';
 import '../../state/calendar_view.dart';
 import '../../state/data_refresh.dart';
+import '../../state/sync_state.dart';
 import '../../theme/tokens.dart';
 import '../../widget/widget_snapshot_service.dart';
+import '../widgets/app_notice.dart';
 import '../widgets/poop_button_icon.dart';
 import '../widgets/pooper_picker.dart';
 import '../widgets/sheet_shell.dart';
@@ -723,15 +725,11 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
         }
       } else {
         if (at.isBefore(_start)) {
-          ScaffoldMessenger.of(context)
-            ..clearSnackBars()
-            ..showSnackBar(
-              SnackBar(
-                content: Text('结束时间不能早于开始（${_hhmm(_start)}）'),
-                behavior: SnackBarBehavior.floating,
-                backgroundColor: context.tokens.danger,
-              ),
-            );
+          showAppNotice(
+            context,
+            tone: AppNoticeTone.error,
+            title: '结束时间不能早于开始（${_hhmm(_start)}）',
+          );
           return;
         }
         _end = at;
@@ -749,22 +747,20 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
     if (_saving) return;
     final pooperId = _pooperId;
     if (pooperId == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('请先选择记录对象')),
+      showAppNotice(
+        context,
+        tone: AppNoticeTone.warning,
+        title: '请先选择记录对象',
       );
       return;
     }
 
     if (!_isLiveNow && _end != null && _end!.isBefore(_start)) {
-      ScaffoldMessenger.of(context)
-        ..clearSnackBars()
-        ..showSnackBar(
-          SnackBar(
-            content: Text('结束时间不能早于开始时间（${_hhmm(_start)}）'),
-            behavior: SnackBarBehavior.floating,
-            backgroundColor: context.tokens.danger,
-          ),
-        );
+      showAppNotice(
+        context,
+        tone: AppNoticeTone.error,
+        title: '结束时间不能早于开始时间（${_hhmm(_start)}）',
+      );
       return;
     }
 
@@ -789,29 +785,24 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
           if (customNote.isNotEmpty) {
             await db.addNote(res.record.id, customNote, syncWidget: false);
           }
+          ref
+              .read(autoSyncCoordinatorProvider)
+              .requestImmediatePush('开始打卡');
         } else if (res is StartPoopAlreadyActive) {
           if (!mounted) return;
-          ScaffoldMessenger.of(context)
-            ..clearSnackBars()
-            ..showSnackBar(
-              SnackBar(
-                content: const Text('该成员已有未结束的打卡记录，请勾选自动收敛或先结束上一条'),
-                behavior: SnackBarBehavior.floating,
-                backgroundColor: context.tokens.danger,
-              ),
-            );
+          showAppNotice(
+            context,
+            tone: AppNoticeTone.warning,
+            title: '该成员已有未结束的打卡记录，请勾选自动收敛或先结束上一条',
+          );
           return;
         } else {
           if (!mounted) return;
-          ScaffoldMessenger.of(context)
-            ..clearSnackBars()
-            ..showSnackBar(
-              SnackBar(
-                content: const Text('开始记录失败，请重试'),
-                behavior: SnackBarBehavior.floating,
-                backgroundColor: context.tokens.danger,
-              ),
-            );
+          showAppNotice(
+            context,
+            tone: AppNoticeTone.error,
+            title: '开始记录失败，请重试',
+          );
           return;
         }
       } else {
@@ -842,30 +833,19 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
       unawaited(WidgetSyncManager.sync(db));
 
       if (!mounted) return;
+      showAppNotice(
+        context,
+        tone: AppNoticeTone.success,
+        title: _isLiveNow ? '已开始记录 · 正在屙' : '打卡记录已保存',
+      );
       Navigator.of(context).pop();
-
-      ScaffoldMessenger.of(context)
-        ..clearSnackBars()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(
-              _isLiveNow ? '已开始记录 · 正在屙' : '打卡记录已保存',
-            ),
-            behavior: SnackBarBehavior.floating,
-            duration: const Duration(seconds: 2),
-          ),
-        );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..clearSnackBars()
-        ..showSnackBar(
-          SnackBar(
-            content: Text('操作失败: $e'),
-            behavior: SnackBarBehavior.floating,
-            backgroundColor: context.tokens.danger,
-          ),
-        );
+      showAppNotice(
+        context,
+        tone: AppNoticeTone.error,
+        title: '操作失败: $e',
+      );
     } finally {
       if (mounted) setState(() => _saving = false);
     }

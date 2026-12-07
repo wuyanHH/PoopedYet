@@ -224,6 +224,33 @@ extension RecordActions on AppDatabase {
     unawaited(WidgetSyncManager.sync(this));
   }
 
+  /// 还原一条已删除的备注（用于「撤销删除」），并撤回对应同步墓碑。
+  Future<void> restoreNote(PoopNote note) async {
+    await transaction(() async {
+      final recExists = await (selectOnly(poopRecords)
+                ..addColumns([poopRecords.id])
+                ..where(poopRecords.id.equals(note.recordId)))
+              .getSingleOrNull() !=
+          null;
+      if (!recExists) return;
+
+      final ts = nextUpdatedAtMs(note.updatedAtMs);
+      await into(poopNotes).insert(
+        PoopNotesCompanion(
+          id: Value(note.id),
+          recordId: Value(note.recordId),
+          content: Value(note.content),
+          notedAt: Value(note.notedAt),
+          createdAt: Value(note.createdAt),
+          updatedAtMs: Value(ts),
+        ),
+        mode: InsertMode.insertOrReplace,
+      );
+      await markSyncOutbox(SyncEntityTypes.note, note.id, atMs: ts);
+    });
+    unawaited(WidgetSyncManager.sync(this));
+  }
+
   /// 删一条记录（备注会被外键级联删掉，记录与下属备注一并写入同步墓碑）。
   Future<void> deleteRecord(String recordId) async {
     await transaction(() async {

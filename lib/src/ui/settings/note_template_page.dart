@@ -10,6 +10,7 @@ import '../../data/note_template_actions.dart';
 import '../../providers.dart';
 import '../../state/calendar_data.dart';
 import '../../theme/tokens.dart';
+import '../widgets/app_notice.dart';
 import '../widgets/settings_widgets.dart';
 import '../widgets/undo_snack_bar.dart';
 
@@ -45,14 +46,10 @@ class NoteTemplatePage extends ConsumerWidget {
                 await db.sortNoteTemplatesByUse();
                 if (!context.mounted) return;
                 ref.invalidate(noteTemplatesProvider);
-                ScaffoldMessenger.of(context)
-                    ..clearSnackBars()
-                    ..showSnackBar(
-                      SnackBar(
-                        content: const Text('已按使用频次重新排序'),
-                        behavior: SnackBarBehavior.floating,
-                        backgroundColor: t.ink,
-                      ),
+                showAppNotice(
+                  context,
+                  tone: AppNoticeTone.success,
+                  title: '已按使用频次重新排序',
                 );
               },
               borderRadius: BorderRadius.circular(11),
@@ -236,14 +233,11 @@ class NoteTemplatePage extends ConsumerWidget {
         await ref.read(databaseProvider).updateNoteTemplate(tpl.id, text);
     if (!context.mounted) return;
     if (!ok) {
-      ScaffoldMessenger.of(context)
-        ..clearSnackBars()
-        ..showSnackBar(
-          const SnackBar(
-            content: Text('已经有一条相同的便便感受了'),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+      showAppNotice(
+        context,
+        tone: AppNoticeTone.warning,
+        title: '已经有一条相同的便便感受了',
+      );
       return;
     }
     ref.invalidate(noteTemplatesProvider);

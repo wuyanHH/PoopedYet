@@ -47,8 +47,8 @@ class PoopLiveService : Service {
     constructor() : super()
 
     companion object {
-        // 使用 v6 渠道彻底关闭应用桌面角标小红点/未读数字，并清理 v3 / v4 / v5 残留渠道
-        const val CHANNEL_ID = "poop_live_capsule_v6"
+        // 使用 v7 静默常驻渠道：彻底杜绝顶部悬浮弹窗与提示音，同时保留状态栏图标、锁屏实时计时与下拉通知常驻
+        const val CHANNEL_ID = "poop_live_capsule_v7"
         const val NOTIFICATION_ID = 9527
 
         const val ACTION_START_LIVE = "com.poopedyet.app.START_LIVE"
@@ -60,6 +60,27 @@ class PoopLiveService : Service {
         const val EXTRA_STARTED_AT = "extra_started_at"
         const val EXTRA_IS_INCOGNITO = "extra_is_incognito"
 
+        @Volatile
+        private var isServiceRunning = false
+
+        @Volatile
+        private var lastNotificationSignature: String? = null
+
+        private fun computeSignature(
+            context: Context,
+            recordId: String,
+            pooperId: String,
+            pooperName: String,
+            startedAtMillis: Long,
+            isIncognito: Boolean
+        ): String {
+            val snapshot = WidgetDataProvider.getSnapshot(context)
+            val memberJson = companionResolveMemberJson(snapshot, pooperId)
+            val todayCount = memberJson?.optInt("todayCount", 0) ?: 0
+            val notifStyle = WidgetDataProvider.getLiveNotificationStyle(context)
+            return "$recordId|$pooperId|$pooperName|$startedAtMillis|$isIncognito|$todayCount|$notifStyle"
+        }
+
         fun start(
             context: Context,
             recordId: String,
@@ -68,6 +89,19 @@ class PoopLiveService : Service {
             isIncognito: Boolean,
             pooperId: String = ""
         ) {
+            // 幂等去重：若前台服务已运行且展示签名完全一致，直接跳过，避免重复 startForeground 导致闪烁或惊扰
+            val signature = computeSignature(
+                context = context,
+                recordId = recordId,
+                pooperId = pooperId,
+                pooperName = pooperName,
+                startedAtMillis = startedAtMillis,
+                isIncognito = isIncognito,
+            )
+            if (isServiceRunning && lastNotificationSignature == signature) {
+                return
+            }
+
             val intent = Intent(context, PoopLiveService::class.java).apply {
                 action = ACTION_START_LIVE
                 putExtra(EXTRA_RECORD_ID, recordId)
@@ -88,6 +122,8 @@ class PoopLiveService : Service {
         }
 
         fun stop(context: Context) {
+            isServiceRunning = false
+            lastNotificationSignature = null
             // 使用 stopService 直接停止：服务未运行时为空操作，且在 Android 8+ 后台环境下不会抛出 startService 限制异常
             runCatching {
                 context.stopService(Intent(context, PoopLiveService::class.java))
@@ -97,19 +133,20 @@ class PoopLiveService : Service {
         fun createNotificationChannel(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                // 清理历史旧渠道，确保全新 v6 渠道的无角标、高优先级与悬浮权限立即生效
+                // 清理历史旧渠道（含 v6 高优先级弹窗渠道），确保全新 v7 静默常驻渠道配置立即生效
                 try {
                     manager.deleteNotificationChannel("poop_live_island_v3")
                     manager.deleteNotificationChannel("poop_live_island_v4")
                     manager.deleteNotificationChannel("poop_live_capsule_v5")
+                    manager.deleteNotificationChannel("poop_live_capsule_v6")
                 } catch (_: Exception) {}
 
                 val name = "如厕实时活动与状态栏胶囊"
-                val desc = "在进行排便时展示实时秒表与一键完成快捷操作"
-                // 必须设为 IMPORTANCE_HIGH 才能被 vivo OriginOS、小米 HyperOS、OPPO 流体云识别为焦点通知/胶囊
-                val channel = NotificationChannel(CHANNEL_ID, name, NotificationManager.IMPORTANCE_HIGH).apply {
+                val desc = "在进行排便时静默常驻展示实时秒表与一键完成快捷操作"
+                // 使用 IMPORTANCE_DEFAULT 并彻底禁用声音/震动/角标：既不在屏幕顶部弹出打扰横幅，又能保留状态栏图标与锁屏常驻
+                val channel = NotificationChannel(CHANNEL_ID, name, NotificationManager.IMPORTANCE_DEFAULT).apply {
                     description = desc
-                    // 彻底关闭桌面图标小红点/未读数字角标：进行中如厕计时是前台服务，不是未读消息
+                    setSound(null, null)
                     setShowBadge(false)
                     lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                     enableLights(false)
@@ -164,6 +201,8 @@ class PoopLiveService : Service {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null || intent.action == ACTION_STOP_LIVE) {
+            isServiceRunning = false
+            lastNotificationSignature = null
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
@@ -195,8 +234,19 @@ class PoopLiveService : Service {
                 } else {
                     startForeground(NOTIFICATION_ID, notification)
                 }
+                isServiceRunning = true
+                lastNotificationSignature = computeSignature(
+                    context = this,
+                    recordId = recordId,
+                    pooperId = pooperId,
+                    pooperName = pooperName,
+                    startedAtMillis = startedAt,
+                    isIncognito = isIncognito,
+                )
             } catch (e: Exception) {
                 // 若系统限制未能进入前台，记录异常并立即 stopSelf 防止触发 ForegroundServiceDidNotStartInTimeException 崩溃
+                isServiceRunning = false
+                lastNotificationSignature = null
                 android.util.Log.e("PoopLiveService", "启动前台实时服务失败", e)
                 stopSelf()
                 return START_NOT_STICKY
@@ -209,8 +259,16 @@ class PoopLiveService : Service {
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
         // 当用户从系统多任务列表中彻底划掉应用时，优雅注销前台计时服务与常驻通知
+        isServiceRunning = false
+        lastNotificationSignature = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+    }
+
+    override fun onDestroy() {
+        isServiceRunning = false
+        lastNotificationSignature = null
+        super.onDestroy()
     }
 
     private fun buildLiveNotification(
@@ -276,32 +334,24 @@ class PoopLiveService : Service {
         val stateLabel = if (isIncognito) "正在放空" else "正在如厕"
         val finishBtnText = if (isIncognito) "放空达成" else "完成打卡"
         val title = "$pooperName · $stateLabel"
-        val defaultTitle = "$pooperName · $stateLabel · $startClockText"
         val startTimeLabel = "$startClockText 开始"
         val metaText = if (todayCount > 0) {
             "$startTimeLabel · 今日第 $todayCount 次"
         } else {
             "$startTimeLabel · 实时计时"
         }
-        val defaultSubText = if (todayCount > 0) "今日第 $todayCount 次" else "实时计时"
-        val defaultBodyText = if (todayCount > 0) {
-            "今日第 $todayCount 次 · 完事可直接点击$finishBtnText"
-        } else {
-            "计时进行中 · 完事可直接点击$finishBtnText"
-        }
         val notifStyle = WidgetDataProvider.getLiveNotificationStyle(this)
 
         val extras = Bundle().apply {
-            // vivo OriginOS 4 / 5 / 6 原子岛与悬浮横幅识别
+            // vivo OriginOS 原子岛与锁屏显示（显式关闭悬浮横幅，仅在状态栏与通知面板静默常驻）
             putBoolean("vivo.summaryNotification", false)
-            putBoolean("vivo.enableFloat", true)
+            putBoolean("vivo.enableFloat", false)
             putBoolean("vivo.enableKeyguard", true)
             putString("vivo.notification.type", "capsule")
-            putInt("vivo.notification.importance", 4)
 
-            // 小米 HyperOS 澎湃 OS 焦点通知 / 灵动胶囊识别，同时显式禁用桌面图标数字角标
+            // 小米 HyperOS / MIUI 焦点通知与锁屏显示（关闭顶部悬浮弹窗，并禁用桌面图标数字角标）
             putString("android.substName", "屙了么")
-            putBoolean("miui.enableFloat", true)
+            putBoolean("miui.enableFloat", false)
             putBoolean("miui.enableKeyguard", true)
             putBoolean("show_when_locked", true)
             putBoolean("miui.enableBadge", false)
@@ -339,14 +389,13 @@ class PoopLiveService : Service {
                 .setCustomContentView(customView)
         } else {
             // 默认标准计时卡片样式：
-            // 1. 主标题直接展示「成员名 · 正在如厕/放空 · HH:mm」，折叠态第一眼即可看到开始时间；
-            // 2. 顶栏通过 setSubText 展示今日次数/状态，与系统 Chronometer 实时跳秒并排；
-            // 3. 正文保持精简，大图标展示成员圆角头像，底部提供「完成打卡」操作按钮。
+            // 1. 标题精简为「成员名 · 正在如厕/放空」，与顶栏 Chronometer 实时跳秒并排；
+            // 2. 正文精简为「HH:mm 开始 · 今日第 X 次」，折叠态一行完整呈现不截断；
+            // 3. 大图标展示成员圆角头像，底部提供「完成打卡」一键操作按钮。
             builder
                 .setLargeIcon(avatarBitmap)
-                .setSubText(defaultSubText)
-                .setContentTitle(defaultTitle)
-                .setContentText(defaultBodyText)
+                .setContentTitle(title)
+                .setContentText(metaText)
                 .addAction(
                     R.drawable.ic_notif_check,
                     finishBtnText,
@@ -357,13 +406,13 @@ class PoopLiveService : Service {
         builder
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setSilent(true)
             .setAutoCancel(false)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             // Android 12+ 立即展示前台通知，杜绝 10 秒延迟展示
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            // 必须设置 PRIORITY_MAX 才能触发 vivo OriginOS 的横幅通知/状态栏胶囊与锁屏浮窗
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setTicker(title)
+            // 使用默认优先级避免触发 Heads-Up 顶部悬浮横幅，同时保留状态栏与锁屏常驻
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             // 保留系统级秒表计时语义（供各厂商状态栏灵动胶囊读取并跳秒）
             .setUsesChronometer(true)
             .setChronometerCountDown(false)
@@ -384,16 +433,20 @@ class PoopLiveService : Service {
 
     /** 从小组件缓存快照中解析当前正在如厕的成员 JSON（查不到则回退 defaultPooper）。 */
     private fun resolveMemberJson(snapshot: JSONObject?, pooperId: String): JSONObject? {
-        if (snapshot == null) return null
-        val familyMembers = snapshot.optJSONArray("familyMembers")
-        if (pooperId.isNotEmpty()) {
-            findMember(familyMembers, pooperId)?.let { return it }
-        }
-        val defaultPooper = snapshot.optJSONObject("defaultPooper")
-        val defaultId = defaultPooper?.optString("id", "").orEmpty()
-        if (defaultId.isNotEmpty()) {
-            findMember(familyMembers, defaultId)?.let { return it }
-        }
-        return defaultPooper
+        return companionResolveMemberJson(snapshot, pooperId)
     }
+}
+
+private fun companionResolveMemberJson(snapshot: JSONObject?, pooperId: String): JSONObject? {
+    if (snapshot == null) return null
+    val familyMembers = snapshot.optJSONArray("familyMembers")
+    if (pooperId.isNotEmpty()) {
+        findMember(familyMembers, pooperId)?.let { return it }
+    }
+    val defaultPooper = snapshot.optJSONObject("defaultPooper")
+    val defaultId = defaultPooper?.optString("id", "").orEmpty()
+    if (defaultId.isNotEmpty()) {
+        findMember(familyMembers, defaultId)?.let { return it }
+    }
+    return defaultPooper
 }

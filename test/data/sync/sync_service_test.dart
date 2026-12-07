@@ -339,5 +339,158 @@ void main() {
       expect(pushedRecIds.contains(keepRec.id), isTrue);
       expect(pushedTombIds.contains(delRec.id), isTrue);
     });
+
+    test('WebDAV 第1轮写库后遇到412重试成功，仍保留 localChanged == true', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+
+      final baseTime = DateTime.utc(2026, 7, 1, 10, 0);
+      final me = await db.createPooper(name: '我', makeDefault: true);
+      final rec = await db.addHistoricalRecord(
+        pooperId: me.id,
+        startedAt: baseTime,
+      );
+      final remoteDoneAt = baseTime.add(const Duration(minutes: 8));
+
+      var etag = '"v1"';
+      var getCount = 0;
+      var putCount = 0;
+
+      // 云端 v1 已将同一条记录标记为完成，且时间戳更晚
+      final remoteDoneJson = SyncEnvelope(
+        snapshot: SyncSnapshot(
+          poopers: [
+            BackupPooper(
+              id: me.id,
+              name: me.name,
+              isDefault: true,
+              sortOrder: me.sortOrder,
+              createdAt: me.createdAt,
+              updatedAtMs: me.updatedAtMs,
+            ),
+          ],
+          records: [
+            BackupRecord(
+              id: rec.id,
+              pooperId: me.id,
+              startedAt: baseTime,
+              endedAt: remoteDoneAt,
+              endUnknown: false,
+              createdAt: rec.createdAt,
+              updatedAtMs: rec.updatedAtMs + 5000,
+            ),
+          ],
+          notes: const [],
+          templates: const [],
+        ),
+        meta: SyncMeta(revision: 2, deviceId: 'dev_remote', syncedAt: baseTime),
+      ).toPrettyJson();
+
+      server.listen((req) async {
+        await utf8.decoder.bind(req).join();
+        if (req.method == 'MKCOL') {
+          req.response.statusCode = HttpStatus.methodNotAllowed;
+        } else if (req.method == 'GET' && req.uri.path.endsWith('/$kSyncFileName')) {
+          getCount++;
+          req.response.statusCode = HttpStatus.ok;
+          req.response.headers.set(HttpHeaders.etagHeader, etag);
+          req.response.write(remoteDoneJson);
+        } else if (req.method == 'PUT' && req.uri.path.endsWith('/$kSyncFileName')) {
+          putCount++;
+          if (putCount == 1) {
+            // 模拟上传撞 412，但云端实际已更新为与第1轮合并后一致的状态
+            etag = '"v2"';
+            req.response.statusCode = HttpStatus.preconditionFailed;
+          } else {
+            req.response.statusCode = HttpStatus.ok;
+          }
+        } else {
+          req.response.statusCode = HttpStatus.notFound;
+        }
+        await req.response.close();
+      });
+
+      // 本地新建一条不同名记录确保第1轮会触发上传尝试并遇到412
+      await db.addHistoricalRecord(
+        pooperId: me.id,
+        startedAt: baseTime.add(const Duration(hours: 2)),
+        endedAt: baseTime.add(const Duration(hours: 2, minutes: 3)),
+      );
+
+      final outcome = await SyncService().syncNow(
+        db: db,
+        prefs: prefs,
+        config: WebDavConfig(
+          serverUrl: 'http://127.0.0.1:${server.port}',
+          username: 'u',
+          password: 'p',
+          remotePath: 'pooped_yet',
+        ),
+      );
+
+      expect(outcome.success, isTrue, reason: outcome.message);
+      expect(getCount, 2);
+      expect(putCount, 2);
+      // 关键断言：第2轮合并无新本地写入，但第1轮写库造成的 localChanged 绝不能丢失
+      expect(outcome.localChanged, isTrue);
+
+      final updated = await (db.select(db.poopRecords)
+            ..where((t) => t.id.equals(rec.id)))
+          .getSingle();
+      expect(updated.endedAt, isNotNull);
+    });
+  });
+
+  group('SyncService 后台小组件/通知栏直传上云与模式解析', () {
+    late AppDatabase db;
+    late SharedPreferences prefs;
+
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+      prefs = await SharedPreferences.getInstance();
+      db = AppDatabase.forTesting(NativeDatabase.memory());
+      await db.customSelect('SELECT 1').get();
+    });
+
+    tearDown(() async {
+      await db.close();
+    });
+
+    test('resolveActiveMode 按保存模式与配置自动识别激活通道', () async {
+      expect(SyncService.resolveActiveMode(prefs), SyncBackendMode.none);
+
+      await const WebDavConfig(
+        serverUrl: 'https://dav.example.com',
+        username: 'u',
+        password: 'p',
+      ).save(prefs);
+      expect(SyncService.resolveActiveMode(prefs), SyncBackendMode.webdav);
+
+      await const CloudflareSyncConfig(
+        endpointUrl: 'https://sync.example.com',
+        syncToken: 'secret',
+      ).save(prefs);
+      expect(SyncService.resolveActiveMode(prefs), SyncBackendMode.cloudflare);
+
+      await CloudflareSyncConfig.saveMode(prefs, SyncBackendMode.webdav);
+      expect(SyncService.resolveActiveMode(prefs), SyncBackendMode.webdav);
+    });
+
+    test('未配置或关闭自动同步时 syncFromBackgroundAction 自动清除待补推标记', () async {
+      await prefs.setBool(SyncService.kWidgetPendingPushKey, true);
+      await SyncService().syncFromBackgroundAction(db: db, prefs: prefs);
+      expect(prefs.getBool(SyncService.kWidgetPendingPushKey), isFalse);
+
+      // 配置了 Cloudflare 但关闭自动同步，同样应清除 pending 标记而不发起请求
+      await const CloudflareSyncConfig(
+        endpointUrl: 'https://127.0.0.1:1',
+        syncToken: 'secret',
+        autoSync: false,
+      ).save(prefs);
+      await CloudflareSyncConfig.saveMode(prefs, SyncBackendMode.cloudflare);
+      await prefs.setBool(SyncService.kWidgetPendingPushKey, true);
+      await SyncService().syncFromBackgroundAction(db: db, prefs: prefs);
+      expect(prefs.getBool(SyncService.kWidgetPendingPushKey), isFalse);
+    });
   });
 }

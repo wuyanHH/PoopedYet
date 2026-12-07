@@ -15,6 +15,7 @@ import '../../state/calendar_view.dart';
 import '../../state/data_refresh.dart';
 import '../../theme/tokens.dart';
 import '../../widget/widget_snapshot_service.dart';
+import '../widgets/app_notice.dart';
 import '../widgets/poop_button_icon.dart';
 import '../widgets/pooper_picker.dart';
 import '../widgets/sheet_shell.dart';
@@ -552,17 +553,11 @@ class _BackfillSheetState extends ConsumerState<BackfillSheet> {
         if (at.isBefore(_start)) {
           // 拒绝：结束不能早于开始。顺手把开始往前挪更符合直觉？
           // 不 —— 那会改掉用户刚设好的值。直接提示。
-          ScaffoldMessenger.of(context)
-            ..clearSnackBars()
-            ..showSnackBar(
-              SnackBar(
-                content: Text(
-                  '结束时间不能早于开始（${_hhmm(_start)}）',
-                ),
-                behavior: SnackBarBehavior.floating,
-                backgroundColor: context.tokens.danger,
-              ),
-            );
+          showAppNotice(
+            context,
+            tone: AppNoticeTone.error,
+            title: '结束时间不能早于开始（${_hhmm(_start)}）',
+          );
           return;
         }
         _end = at;
@@ -582,15 +577,11 @@ class _BackfillSheetState extends ConsumerState<BackfillSheet> {
     if (id == null) return;
 
     if (_end != null && _end!.isBefore(_start)) {
-      ScaffoldMessenger.of(context)
-        ..clearSnackBars()
-        ..showSnackBar(
-          SnackBar(
-            content: Text('结束时间不能早于开始（${_hhmm(_start)}）'),
-            behavior: SnackBarBehavior.floating,
-            backgroundColor: context.tokens.danger,
-          ),
-        );
+      showAppNotice(
+        context,
+        tone: AppNoticeTone.error,
+        title: '结束时间不能早于开始（${_hhmm(_start)}）',
+      );
       return;
     }
 
@@ -620,15 +611,12 @@ class _BackfillSheetState extends ConsumerState<BackfillSheet> {
       invalidateAllRecordProviders(ref);
 
       if (!mounted) return;
+      showAppNotice(
+        context,
+        tone: AppNoticeTone.success,
+        title: '已补录到 ${_day.month}月${_day.day}日',
+      );
       Navigator.of(context).pop();
-      ScaffoldMessenger.of(context)
-        ..clearSnackBars()
-        ..showSnackBar(
-          SnackBar(
-            content: Text('已补录到 ${_day.month}月${_day.day}日'),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
     } finally {
       if (mounted) setState(() => _saving = false);
     }
