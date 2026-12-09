@@ -84,3 +84,9 @@ CREATE TABLE IF NOT EXISTS sync_tombstones (
 );
 
 CREATE INDEX IF NOT EXISTS ix_d1_tombstones_seq ON sync_tombstones (seq);
+
+-- 7. 进行中推送批次登记表（防止并发乱序提交导致可见游标 seq 跃过未完成批次）
+CREATE TABLE IF NOT EXISTS sync_inflight (
+  seq INTEGER PRIMARY KEY,
+  created_at INTEGER NOT NULL
+);

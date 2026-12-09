@@ -125,97 +125,14 @@ class NoteTemplatePage extends ConsumerWidget {
     BuildContext context, {
     required String title,
     required String initial,
-  }) async {
-    final t = context.tokens;
-    final controller = TextEditingController(text: initial);
-
-    try {
-      return await showDialog<String>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          backgroundColor: t.paper,
-          surfaceTintColor: Colors.transparent,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-            side: BorderSide(color: t.lineSoft),
-          ),
-          title: Text(
-            title,
-            style: displayStyle(
-              size: 18,
-              letterSpacing: 0.5,
-              color: t.ink,
-            ),
-          ),
-          content: TextField(
-            controller: controller,
-            autofocus: true,
-            maxLength: 30,
-            style: TextStyle(fontSize: 14.5, color: t.ink),
-            decoration: InputDecoration(
-              hintText: '比如：很顺畅、拉肚子、干硬、成型',
-              hintStyle: TextStyle(fontSize: 13, color: t.ink3),
-              filled: true,
-              fillColor: t.surface,
-              counterText: '',
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: 12,
-              ),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(color: t.lineSoft),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(color: t.lineSoft),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(color: t.brandInk, width: 1.5),
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: Text(
-                '取消',
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w600,
-                  color: t.ink3,
-                ),
-              ),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: t.brandFill,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              ),
-              onPressed: () {
-                final text = controller.text.trim();
-                Navigator.of(ctx).pop(text.isEmpty ? null : text);
-              },
-              child: const Text(
-                '保存',
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
-                  color: Colors.white,
-                ),
-              ),
-            ),
-          ],
-        ),
+  }) =>
+      showPoopInputDialog(
+        context,
+        title: title,
+        initialText: initial,
+        hintText: '比如：很顺畅、拉肚子、干硬、成型',
+        maxLength: 30,
       );
-    } finally {
-      controller.dispose();
-    }
-  }
 
   /// 供子组件复用。
   static Future<void> edit(
@@ -517,13 +434,13 @@ class _TemplateRowContent extends StatelessWidget {
 
           // 4. 外露的操作微按钮区：编辑 + 删除（与屙屎人列表统一）
           if (!isDragging) ...[
-            _ActionButton(
+            SettingsIconActionButton(
               icon: LucideIcons.pencil,
               tooltip: '编辑',
               onTap: onTap ?? () {},
             ),
             const SizedBox(width: 6),
-            _ActionButton(
+            SettingsIconActionButton(
               icon: LucideIcons.trash2,
               tooltip: '删除',
               isDanger: true,
@@ -545,68 +462,6 @@ class _TemplateRowContent extends StatelessWidget {
         onTap: onTap,
         borderRadius: effectiveRadius,
         child: rowContent,
-      ),
-    );
-  }
-}
-
-/// 统一样式的操作微按钮（编辑、删除），与屙屎人列表保持 100% 相同的设计系统质感
-class _ActionButton extends StatefulWidget {
-  const _ActionButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onTap,
-    this.isDanger = false,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onTap;
-  final bool isDanger;
-
-  @override
-  State<_ActionButton> createState() => _ActionButtonState();
-}
-
-class _ActionButtonState extends State<_ActionButton> {
-  bool _pressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = context.tokens;
-    final bg = widget.isDanger
-        ? t.danger.withValues(alpha: 0.12)
-        : t.brandSoft;
-    final fg = widget.isDanger ? t.danger : t.brandInk;
-
-    return Tooltip(
-      message: widget.tooltip,
-      child: GestureDetector(
-        onTapDown: (_) => setState(() => _pressed = true),
-        onTapUp: (_) => setState(() => _pressed = false),
-        onTapCancel: () => setState(() => _pressed = false),
-        onTap: widget.onTap,
-        child: AnimatedScale(
-          scale: _pressed ? 0.9 : 1.0,
-          duration: PoopMotions.pressDuration,
-          curve: PoopMotions.pressCurve,
-          child: Container(
-            width: 32,
-            height: 32,
-            decoration: BoxDecoration(
-              color: bg,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: widget.isDanger
-                    ? t.danger.withValues(alpha: 0.22)
-                    : t.brandInk.withValues(alpha: 0.2),
-                width: 1,
-              ),
-            ),
-            alignment: Alignment.center,
-            child: Icon(widget.icon, size: 15, color: fg),
-          ),
-        ),
       ),
     );
   }

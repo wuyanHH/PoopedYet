@@ -106,7 +106,7 @@ class SettingsScaffold extends StatelessWidget {
 }
 
 /// 主操作按钮（「应用」「存档」这类）。
-class PrimaryButton extends StatefulWidget {
+class PrimaryButton extends StatelessWidget {
   const PrimaryButton({
     super.key,
     required this.label,
@@ -121,58 +121,46 @@ class PrimaryButton extends StatefulWidget {
   final VoidCallback? onTap;
 
   @override
-  State<PrimaryButton> createState() => _PrimaryButtonState();
-}
-
-class _PrimaryButtonState extends State<PrimaryButton> {
-  bool _pressed = false;
-
-  @override
   Widget build(BuildContext context) {
     final t = context.tokens;
-    final enabled = widget.onTap != null;
+    final enabled = onTap != null;
 
-    return GestureDetector(
-      onTapDown: enabled ? (_) => setState(() => _pressed = true) : null,
-      onTapUp: enabled ? (_) => setState(() => _pressed = false) : null,
-      onTapCancel: enabled ? () => setState(() => _pressed = false) : null,
-      onTap: widget.onTap,
-      child: AnimatedScale(
-        scale: _pressed ? 0.96 : 1.0,
-        duration: PoopMotions.pressDuration,
-        curve: PoopMotions.pressCurve,
-        child: Opacity(
-          opacity: enabled ? 1 : 0.4,
-          child: Container(
-            height: 48,
-            decoration: BoxDecoration(
-              gradient: t.brandGradient,
-              borderRadius: BorderRadius.circular(14),
-              boxShadow: enabled ? t.brandShadow : null,
-            ),
-            alignment: Alignment.center,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (widget.icon != null) ...[
-                  Icon(widget.icon, size: 17, color: Colors.white),
-                  const SizedBox(width: 8),
-                ],
-                Text(
-                  widget.label,
-                  style: displayStyle(
-                    size: 15,
-                    letterSpacing: 2,
-                    color: Colors.white,
-                  ),
-                ),
+    return PressScaleTap(
+      onTap: onTap,
+      scale: 0.96,
+      child: Opacity(
+        opacity: enabled ? 1 : 0.4,
+        child: Container(
+          height: 48,
+          decoration: BoxDecoration(
+            gradient: t.brandGradient,
+            borderRadius: BorderRadius.circular(14),
+            boxShadow: enabled ? t.brandShadow : null,
+          ),
+          alignment: Alignment.center,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (widgetIcon(icon) != null) ...[
+                Icon(icon, size: 17, color: Colors.white),
+                const SizedBox(width: 8),
               ],
-            ),
+              Text(
+                label,
+                style: displayStyle(
+                  size: 15,
+                  letterSpacing: 2,
+                  color: Colors.white,
+                ),
+              ),
+            ],
           ),
         ),
       ),
     );
   }
+
+  static IconData? widgetIcon(IconData? icon) => icon;
 }
 
 class _BackButton extends StatelessWidget {
@@ -530,7 +518,7 @@ class SettingsSegmented<T> extends StatelessWidget {
   }
 }
 
-class _SettingsSegmentedItem extends StatefulWidget {
+class _SettingsSegmentedItem extends StatelessWidget {
   const _SettingsSegmentedItem({
     required this.label,
     required this.selected,
@@ -546,43 +534,228 @@ class _SettingsSegmentedItem extends StatefulWidget {
   final VoidCallback onTap;
 
   @override
-  State<_SettingsSegmentedItem> createState() => _SettingsSegmentedItemState();
-}
-
-class _SettingsSegmentedItemState extends State<_SettingsSegmentedItem> {
-  bool _pressed = false;
-
-  @override
   Widget build(BuildContext context) {
     final t = context.tokens;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapDown: (_) => setState(() => _pressed = true),
-      onTapUp: (_) => setState(() => _pressed = false),
-      onTapCancel: () => setState(() => _pressed = false),
-      onTap: widget.onTap,
-      child: AnimatedScale(
-        scale: _pressed ? 0.92 : 1.0,
-        duration: PoopMotions.pressDuration,
-        curve: PoopMotions.pressCurve,
-        child: SizedBox(
-          width: widget.width,
-          height: widget.height,
-          child: Center(
-            child: AnimatedDefaultTextStyle(
-              duration: PoopMotions.colorDuration,
-              curve: PoopMotions.colorCurve,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: widget.selected ? FontWeight.w800 : FontWeight.w700,
-                letterSpacing: 0.5,
-                color: widget.selected ? Colors.white : t.ink3,
-              ),
-              child: Text(widget.label),
+    return PressScaleTap(
+      onTap: onTap,
+      scale: 0.92,
+      child: SizedBox(
+        width: width,
+        height: height,
+        child: Center(
+          child: AnimatedDefaultTextStyle(
+            duration: PoopMotions.colorDuration,
+            curve: PoopMotions.colorCurve,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: selected ? FontWeight.w800 : FontWeight.w700,
+              letterSpacing: 0.5,
+              color: selected ? Colors.white : t.ink3,
             ),
+            child: Text(label),
           ),
         ),
       ),
     );
+  }
+}
+
+// ============================================================================
+//  全应用通用按压缩放与弹窗原语
+// ============================================================================
+
+/// 通用按压微缩放交互容器，统一全应用按钮手感，消除重复 `_pressed` 状态样板。
+class PressScaleTap extends StatefulWidget {
+  const PressScaleTap({
+    super.key,
+    required this.child,
+    this.onTap,
+    this.onLongPress,
+    this.scale = 0.95,
+    this.duration = PoopMotions.pressDuration,
+    this.curve = PoopMotions.pressCurve,
+    this.behavior = HitTestBehavior.opaque,
+  });
+
+  final Widget child;
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+  final double scale;
+  final Duration duration;
+  final Curve curve;
+  final HitTestBehavior behavior;
+
+  @override
+  State<PressScaleTap> createState() => _PressScaleTapState();
+}
+
+class _PressScaleTapState extends State<PressScaleTap> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = widget.onTap != null || widget.onLongPress != null;
+    return GestureDetector(
+      behavior: widget.behavior,
+      onTapDown: enabled ? (_) => setState(() => _pressed = true) : null,
+      onTapUp: enabled ? (_) => setState(() => _pressed = false) : null,
+      onTapCancel: enabled ? () => setState(() => _pressed = false) : null,
+      onTap: widget.onTap,
+      onLongPress: widget.onLongPress,
+      child: AnimatedScale(
+        scale: _pressed ? widget.scale : 1.0,
+        duration: widget.duration,
+        curve: widget.curve,
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+/// 列表行内统一样式的按压微缩放图标按钮（编辑、删除等）。
+class SettingsIconActionButton extends StatelessWidget {
+  const SettingsIconActionButton({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+    this.isDanger = false,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+  final bool isDanger;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.tokens;
+    final bg = isDanger ? t.danger.withValues(alpha: 0.12) : t.brandSoft;
+    final fg = isDanger ? t.danger : t.brandInk;
+
+    return Tooltip(
+      message: tooltip,
+      child: PressScaleTap(
+        scale: 0.9,
+        onTap: onTap,
+        child: Container(
+          width: 32,
+          height: 32,
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: isDanger
+                  ? t.danger.withValues(alpha: 0.22)
+                  : t.brandInk.withValues(alpha: 0.2),
+              width: 1,
+            ),
+          ),
+          alignment: Alignment.center,
+          child: Icon(icon, size: 15, color: fg),
+        ),
+      ),
+    );
+  }
+}
+
+/// 通用手帐风格单行输入弹窗，内置 `try/finally controller.dispose()` 防内存泄漏。
+Future<String?> showPoopInputDialog(
+  BuildContext context, {
+  required String title,
+  String initialText = '',
+  String hintText = '',
+  String confirmLabel = '保存',
+  String cancelLabel = '取消',
+  int maxLength = 40,
+  bool allowEmpty = false,
+}) async {
+  final t = context.tokens;
+  final controller = TextEditingController(text: initialText);
+  try {
+    return await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: t.paper,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: t.lineSoft),
+        ),
+        title: Text(
+          title,
+          style: displayStyle(size: 17.5, letterSpacing: 0.5, color: t.ink),
+        ),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLength: maxLength,
+          style: TextStyle(fontSize: 14.5, color: t.ink),
+          decoration: InputDecoration(
+            hintText: hintText,
+            hintStyle: TextStyle(fontSize: 13, color: t.ink3),
+            filled: true,
+            fillColor: t.surface,
+            counterText: '',
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 14,
+              vertical: 12,
+            ),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide(color: t.lineSoft),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide(color: t.lineSoft),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide(color: t.brandInk, width: 1.5),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(
+              cancelLabel,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+                color: t.ink3,
+              ),
+            ),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: t.brandFill,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            ),
+            onPressed: () {
+              final val = controller.text.trim();
+              if (!allowEmpty && val.isEmpty) {
+                Navigator.of(ctx).pop();
+                return;
+              }
+              Navigator.of(ctx).pop(val);
+            },
+            child: Text(
+              confirmLabel,
+              style: const TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+                color: Colors.white,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  } finally {
+    controller.dispose();
   }
 }

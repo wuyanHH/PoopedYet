@@ -77,7 +77,7 @@ extension CalendarQueries on AppDatabase {
   ) {
     final days = monthGridDays(month.year, month.month, weekStart);
     final from = startOfDay(days.first);
-    final to = startOfDay(days.last).add(const Duration(days: 1));
+    final to = addDays(startOfDay(days.last), 1);
     return countsInRange(from, to);
   }
 
@@ -89,27 +89,28 @@ extension CalendarQueries on AppDatabase {
     final days = weekDaysOf(anyDayInWeek, weekStart);
     return countsInRange(
       startOfDay(days.first),
-      startOfDay(days.last).add(const Duration(days: 1)),
+      addDays(startOfDay(days.last), 1),
     );
   }
 
   /// 某一年里**哪些月份有记录**。年月选择器上的小点靠它。
   ///
-  /// 只返回月份数字的集合，不返回计数 —— 选择器上只需要"有 / 没有"，
-  /// 传计数会让 UI 有机会去显示"3 月有 47 次"这种它不该关心的事。
+  /// 按 12 个月区间做 `LIMIT 1` 索引探测（走 `ix_records_started` 索引），
+  /// 避免在全年有数千条记录时全量读取与反序列化每条 `DateTime`。
   Future<Set<int>> monthsWithRecords(int year) async {
-    final q = selectOnly(poopRecords)
-      ..addColumns([poopRecords.startedAt])
-      ..where(
-        poopRecords.startedAt.isBiggerOrEqualValue(DateTime(year, 1, 1)) &
-            poopRecords.startedAt.isSmallerThanValue(DateTime(year + 1, 1, 1)),
-      );
-
-    final rows = await q.get();
     final out = <int>{};
-    for (final row in rows) {
-      final at = row.read(poopRecords.startedAt);
-      if (at != null) out.add(at.month);
+    for (var m = 1; m <= 12; m++) {
+      final from = DateTime(year, m, 1);
+      final to = m == 12 ? DateTime(year + 1, 1, 1) : DateTime(year, m + 1, 1);
+      final row = await (selectOnly(poopRecords)
+            ..addColumns([poopRecords.id])
+            ..where(
+              poopRecords.startedAt.isBiggerOrEqualValue(from) &
+                  poopRecords.startedAt.isSmallerThanValue(to),
+            )
+            ..limit(1))
+          .getSingleOrNull();
+      if (row != null) out.add(m);
     }
     return out;
   }
@@ -124,7 +125,7 @@ extension CalendarQueries on AppDatabase {
   }) async {
     final at = now ?? DateTime.now();
     final from = startOfDay(day);
-    final to = from.add(const Duration(days: 1));
+    final to = addDays(from, 1);
 
     final recs = await (select(poopRecords)
           ..where(
@@ -246,7 +247,7 @@ extension CalendarQueries on AppDatabase {
       vars.add(Variable.withInt(filter.from!.millisecondsSinceEpoch ~/ 1000));
     }
     if (filter.to != null) {
-      final end = startOfDay(filter.to!).add(const Duration(days: 1));
+      final end = addDays(startOfDay(filter.to!), 1);
       where.add('r.started_at < ?');
       vars.add(Variable.withInt(end.millisecondsSinceEpoch ~/ 1000));
     }

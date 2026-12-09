@@ -67,6 +67,7 @@ class UpdateReleaseInfo {
     required this.assets,
     required this.recommendedAsset,
     required this.isNewer,
+    this.deviceAbi,
   });
 
   final String tagName;
@@ -77,6 +78,9 @@ class UpdateReleaseInfo {
   final List<ReleaseAssetInfo> assets;
   final ReleaseAssetInfo? recommendedAsset;
   final bool isNewer;
+
+  /// 解析当前 Release 时已获取到的本机 ABI，供上层复用，避免重复走原生通道。
+  final String? deviceAbi;
 
   /// 语义化版本号比较：v1 > v2 返回 >0，v1 == v2 返回 0，v1 < v2 返回 <0
   static int compareSemVer(String v1, String v2) {

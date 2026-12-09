@@ -174,17 +174,47 @@ abstract final class SyncMerger {
       }
     }
 
-    /// 检查某实体是否已被有效墓碑删除；若实体本身有更晚更新，则移除该过时墓碑。
-    bool checkDeletedByTombstone(String type, String id, int updatedAtMs) {
+    /// 只读检查某实体当前是否被有效墓碑删除（无副作用，不会擦除墓碑）。
+    bool isTombstoned(String type, String id, int effectiveUpdatedAtMs) {
+      final tomb = activeTombstones[_tombstoneKey(type, id)];
+      return tomb != null && tomb.deletedAtMs >= effectiveUpdatedAtMs;
+    }
+
+    /// 针对实体已确认复活的场景，显式清除过时的墓碑。
+    void clearStaleTombstoneIfRevived(
+      String type,
+      String id,
+      int effectiveUpdatedAtMs,
+    ) {
       final key = _tombstoneKey(type, id);
       final tomb = activeTombstones[key];
-      if (tomb == null) return false;
-      if (tomb.deletedAtMs >= updatedAtMs) {
-        return true;
+      if (tomb != null && effectiveUpdatedAtMs > tomb.deletedAtMs) {
+        activeTombstones.remove(key);
       }
-      // 实体更新晚于删除动作（如删除后撤销、或另一端更晚编辑），墓碑失效
-      activeTombstones.remove(key);
-      return false;
+    }
+
+    int pooperMaxUpdatedMs(BackupPooper p) =>
+        p.updatedAtMs > p.archiveUpdatedAtMs ? p.updatedAtMs : p.archiveUpdatedAtMs;
+
+    /// 汇总双端同一实体 ID 的最大有效时间戳并按需清除已复活实体的过期墓碑。
+    Map<String, int> collectAndReviveTombstones<T>(
+      String entityType,
+      Iterable<T> localItems,
+      Iterable<T> remoteItems,
+      String Function(T) idOf,
+      int Function(T) tsOf,
+    ) {
+      final map = <String, int>{};
+      for (final item in [...localItems, ...remoteItems]) {
+        final id = idOf(item);
+        final ts = tsOf(item);
+        final prev = map[id];
+        if (prev == null || ts > prev) map[id] = ts;
+      }
+      for (final entry in map.entries) {
+        clearStaleTombstoneIfRevived(entityType, entry.key, entry.value);
+      }
+      return map;
     }
 
     // ======================================================================
@@ -203,9 +233,22 @@ abstract final class SyncMerger {
     final effectiveLocalPoopers =
         isLocalBootstrapShell ? const <BackupPooper>[] : local.poopers;
 
+    // 预先按 ID 计算双端最大有效时间戳，保证墓碑裁决与 merge(A, B) 调用顺序无关
+    final pooperEffectiveMsById = collectAndReviveTombstones<BackupPooper>(
+      SyncEntityTypes.pooper,
+      effectiveLocalPoopers,
+      remote.poopers,
+      (p) => p.id,
+      pooperMaxUpdatedMs,
+    );
+
     final liveLocalPoopers = <BackupPooper>[
       for (final p in effectiveLocalPoopers)
-        if (!checkDeletedByTombstone(SyncEntityTypes.pooper, p.id, p.updatedAtMs))
+        if (!isTombstoned(
+          SyncEntityTypes.pooper,
+          p.id,
+          pooperEffectiveMsById[p.id] ?? pooperMaxUpdatedMs(p),
+        ))
           p,
     ];
 
@@ -230,7 +273,11 @@ abstract final class SyncMerger {
             1;
 
     for (final rp in remote.poopers) {
-      if (checkDeletedByTombstone(SyncEntityTypes.pooper, rp.id, rp.updatedAtMs)) {
+      if (isTombstoned(
+        SyncEntityTypes.pooper,
+        rp.id,
+        pooperEffectiveMsById[rp.id] ?? pooperMaxUpdatedMs(rp),
+      )) {
         continue;
       }
 
@@ -260,10 +307,23 @@ abstract final class SyncMerger {
     // ======================================================================
     //  阶段 B —— 打卡记录（Records）
     // ======================================================================
+    // 预先计算双端记录最大 updatedAtMs，仅依据记录自身更新时间裁决 record 墓碑，
+    // 查询 pooper 墓碑时保持只读，绝不因孤儿记录误删 pooper 墓碑。
+    final recordEffectiveMsById = collectAndReviveTombstones<BackupRecord>(
+      SyncEntityTypes.record,
+      local.records,
+      remote.records,
+      (r) => r.id,
+      (r) => r.updatedAtMs,
+    );
+
     final liveLocalRecords = <BackupRecord>[
       for (final r in local.records)
-        if (!checkDeletedByTombstone(SyncEntityTypes.record, r.id, r.updatedAtMs) &&
-            !checkDeletedByTombstone(SyncEntityTypes.pooper, r.pooperId, r.updatedAtMs) &&
+        if (!isTombstoned(
+              SyncEntityTypes.record,
+              r.id,
+              recordEffectiveMsById[r.id] ?? r.updatedAtMs,
+            ) &&
             canonicalPoopers.containsKey(r.pooperId))
           r,
     ];
@@ -290,13 +350,14 @@ abstract final class SyncMerger {
     final recordRemap = <String, String>{};
 
     for (final raw in remote.records) {
-      if (checkDeletedByTombstone(SyncEntityTypes.record, raw.id, raw.updatedAtMs)) {
+      if (isTombstoned(
+        SyncEntityTypes.record,
+        raw.id,
+        recordEffectiveMsById[raw.id] ?? raw.updatedAtMs,
+      )) {
         continue;
       }
       final pooperId = pooperRemap[raw.pooperId] ?? raw.pooperId;
-      if (checkDeletedByTombstone(SyncEntityTypes.pooper, pooperId, raw.updatedAtMs)) {
-        continue;
-      }
       if (!canonicalPoopers.containsKey(pooperId)) continue;
 
       final rr = _recordWith(raw, pooperId: pooperId);
@@ -317,7 +378,29 @@ abstract final class SyncMerger {
         continue;
       }
 
-      if (byId == null) dedupedRecords++;
+      if (byId == null) {
+        dedupedRecords++;
+        // 按确定性字典序较小 ID 保留，确保 merge(A, B) 与 merge(B, A) 对称收敛
+        if (rr.id.compareTo(match.id) < 0) {
+          final merged = _mergeRecord(
+            local: canonicalRecords.remove(match.id) ?? match,
+            remote: rr,
+          );
+          final kept = _recordWith(merged, id: rr.id);
+          canonicalRecords[rr.id] = kept;
+          recordRemap[match.id] = rr.id;
+          recordRemap[rr.id] = rr.id;
+          liveLocalRecordById.remove(match.id);
+          liveLocalRecordById[rr.id] = kept;
+          final fpList =
+              localRecordsByFp[_recordFingerprint(pooperId, rr.startedAt)];
+          if (fpList != null) {
+            fpList.removeWhere((e) => e.id == match!.id);
+            fpList.add(kept);
+          }
+          continue;
+        }
+      }
       recordRemap[rr.id] = match.id;
       canonicalRecords[match.id] = _mergeRecord(
         local: canonicalRecords[match.id] ?? match,
@@ -364,9 +447,21 @@ abstract final class SyncMerger {
     // ======================================================================
     //  阶段 D —— 备注（Notes）
     // ======================================================================
+    final noteEffectiveMsById = collectAndReviveTombstones<BackupNote>(
+      SyncEntityTypes.note,
+      local.notes,
+      remote.notes,
+      (n) => n.id,
+      (n) => n.updatedAtMs,
+    );
+
     final normalizedLocalNotes = <BackupNote>[];
     for (final n in local.notes) {
-      if (checkDeletedByTombstone(SyncEntityTypes.note, n.id, n.updatedAtMs)) {
+      if (isTombstoned(
+        SyncEntityTypes.note,
+        n.id,
+        noteEffectiveMsById[n.id] ?? n.updatedAtMs,
+      )) {
         continue;
       }
       final rid = resolveRecordId(n.recordId);
@@ -394,7 +489,11 @@ abstract final class SyncMerger {
     };
 
     for (final raw in remote.notes) {
-      if (checkDeletedByTombstone(SyncEntityTypes.note, raw.id, raw.updatedAtMs)) {
+      if (isTombstoned(
+        SyncEntityTypes.note,
+        raw.id,
+        noteEffectiveMsById[raw.id] ?? raw.updatedAtMs,
+      )) {
         continue;
       }
       final recordId = resolveRecordId(raw.recordId);
@@ -417,7 +516,26 @@ abstract final class SyncMerger {
         continue;
       }
 
-      if (byId == null) dedupedNotes++;
+      if (byId == null) {
+        dedupedNotes++;
+        if (rn.id.compareTo(match.id) < 0) {
+          final merged = _mergeNote(
+            local: canonicalNotes.remove(match.id) ?? match,
+            remote: rn,
+          );
+          final kept = _noteWith(merged, id: rn.id);
+          canonicalNotes[rn.id] = kept;
+          liveLocalNoteById.remove(match.id);
+          liveLocalNoteById[rn.id] = kept;
+          final fpList = localNotesByFp[
+              _noteFingerprint(recordId, rn.notedAt, rn.content)];
+          if (fpList != null) {
+            fpList.removeWhere((e) => e.id == match!.id);
+            fpList.add(kept);
+          }
+          continue;
+        }
+      }
       canonicalNotes[match.id] = _mergeNote(
         local: canonicalNotes[match.id] ?? match,
         remote: rn,
@@ -443,12 +561,20 @@ abstract final class SyncMerger {
     // ======================================================================
     //  阶段 E —— 备注模板（Templates）
     // ======================================================================
+    final tplEffectiveMsById = collectAndReviveTombstones<BackupNoteTemplate>(
+      SyncEntityTypes.template,
+      local.templates,
+      remote.templates,
+      (t) => t.id,
+      (t) => t.updatedAtMs,
+    );
+
     final liveLocalTemplates = <BackupNoteTemplate>[
       for (final t in local.templates)
-        if (!checkDeletedByTombstone(
+        if (!isTombstoned(
           SyncEntityTypes.template,
           t.id,
-          t.updatedAtMs,
+          tplEffectiveMsById[t.id] ?? t.updatedAtMs,
         ))
           t,
     ];
@@ -480,10 +606,10 @@ abstract final class SyncMerger {
             1;
 
     for (final rt in remote.templates) {
-      if (checkDeletedByTombstone(
+      if (isTombstoned(
         SyncEntityTypes.template,
         rt.id,
-        rt.updatedAtMs,
+        tplEffectiveMsById[rt.id] ?? rt.updatedAtMs,
       )) {
         continue;
       }
@@ -773,29 +899,18 @@ abstract final class SyncMerger {
   // ==========================================================================
 
   static String contentFingerprint(SyncSnapshot snapshot) {
-    final pooperKeyById = <String, String>{};
-    for (final p in snapshot.poopers) {
-      pooperKeyById[p.id] = _normalizeName(p.name);
-    }
-
-    final recordKeyById = <String, String>{};
-    for (final r in snapshot.records) {
-      final pooperKey = pooperKeyById[r.pooperId] ?? '?';
-      recordKeyById[r.id] = '$pooperKey#${_epochSeconds(r.startedAt)}';
-    }
-
     final parts = <String>[
       for (final p in snapshot.poopers)
         'P|${p.id}|${_normalizeName(p.name)}|${p.iconKey ?? ''}|'
             '${p.archivedAt == null ? 0 : 1}|${p.archiveUpdatedAtMs}|'
             '${p.avatarBlobBase64 ?? ''}|${p.remark ?? ''}|${p.updatedAtMs}',
       for (final r in snapshot.records)
-        'R|${recordKeyById[r.id]}|${pooperKeyById[r.pooperId] ?? r.pooperId}|'
-            '${r.endedAt == null ? -1 : _epochSeconds(r.endedAt!)}|'
+        'R|${r.id}|${r.pooperId}|${_epochMillis(r.startedAt)}|'
+            '${r.endedAt == null ? -1 : _epochMillis(r.endedAt!)}|'
             '${r.endUnknown ? 1 : 0}|${r.updatedAtMs}',
       for (final n in snapshot.notes)
-        'N|${recordKeyById[n.recordId] ?? '?'}|'
-            '${_epochSeconds(n.notedAt)}|${n.content}|${n.updatedAtMs}',
+        'N|${n.id}|${n.recordId}|'
+            '${_epochMillis(n.notedAt)}|${n.content}|${n.updatedAtMs}',
       for (final t in snapshot.templates)
         'T|${_normalizeContent(t.content)}|${t.updatedAtMs}',
       for (final ts in snapshot.tombstones)
@@ -1024,13 +1139,14 @@ BackupPooper _pooperWith(
 
 BackupRecord _recordWith(
   BackupRecord r, {
+  String? id,
   String? pooperId,
   bool? endUnknown,
   bool clearEndedAt = false,
   int? updatedAtMs,
 }) =>
     BackupRecord(
-      id: r.id,
+      id: id ?? r.id,
       pooperId: pooperId ?? r.pooperId,
       startedAt: r.startedAt,
       endedAt: clearEndedAt ? null : r.endedAt,
@@ -1039,8 +1155,8 @@ BackupRecord _recordWith(
       updatedAtMs: updatedAtMs ?? r.updatedAtMs,
     );
 
-BackupNote _noteWith(BackupNote n, {String? recordId}) => BackupNote(
-      id: n.id,
+BackupNote _noteWith(BackupNote n, {String? id, String? recordId}) => BackupNote(
+      id: id ?? n.id,
       recordId: recordId ?? n.recordId,
       content: n.content,
       notedAt: n.notedAt,

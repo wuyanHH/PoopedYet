@@ -80,8 +80,8 @@ class _CloudflareSyncPanelState extends ConsumerState<CloudflareSyncPanel> {
       final res = await client.ping();
       if (!mounted) return;
       if (res.success) {
+        // 仅展示连通性测试结果，不静默触发保存或切换通道，避免覆盖测试成功提示
         showSyncSnack(context, '✓ ${res.message}');
-        await _saveConfig(activate: true);
       } else {
         showSyncSnack(context, '✗ ${res.message}', isError: true);
       }
@@ -173,16 +173,21 @@ class _CloudflareSyncPanelState extends ConsumerState<CloudflareSyncPanel> {
                       width: 10,
                       height: 10,
                       decoration: BoxDecoration(
-                        color: cfg.isConfigured ? t.live : t.ink4,
+                        // 仅当配置完整且当前通道处于启用态时亮起绿色指示灯
+                        color: (widget.isActiveBackend && cfg.isConfigured)
+                            ? t.live
+                            : t.ink4,
                         shape: BoxShape.circle,
                       ),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        cfg.isConfigured
-                            ? '已连接 · 服务端版本 #${cfg.lastServerSeq}'
-                            : '尚未配置域名与密钥',
+                        !cfg.isConfigured
+                            ? '尚未配置域名与密钥'
+                            : (widget.isActiveBackend
+                                ? '已启用 · 服务端版本 #${cfg.lastServerSeq}'
+                                : '未启用（已保存配置 · 版本 #${cfg.lastServerSeq}）'),
                         style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w700,
@@ -273,19 +278,21 @@ class _CloudflareSyncPanelState extends ConsumerState<CloudflareSyncPanel> {
                             style: TextStyle(
                               fontSize: 13.5,
                               fontWeight: FontWeight.w600,
-                              color: t.ink,
+                              color: widget.isActiveBackend ? t.ink : t.ink3,
                             ),
                           ),
                           Text(
-                            '新增、修改、删除或切换前后台时自动静默同步',
+                            widget.isActiveBackend
+                                ? '新增、修改、删除或切换前后台时自动静默同步'
+                                : '当前通道未启用，自动同步已暂停',
                             style: TextStyle(fontSize: 11.5, color: t.ink3),
                           ),
                         ],
                       ),
                     ),
                     Switch(
-                      value: cfg.autoSync,
-                      onChanged: _setAutoSync,
+                      value: widget.isActiveBackend && cfg.autoSync,
+                      onChanged: widget.isActiveBackend ? _setAutoSync : null,
                     ),
                   ],
                 ),

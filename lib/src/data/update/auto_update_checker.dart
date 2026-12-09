@@ -98,7 +98,8 @@ abstract final class AutoUpdateChecker {
         return const AutoUpdateResult(status: AutoUpdateStatus.skipped);
       }
 
-      final abi = await UpdateService.getDeviceAbi();
+      // 优先复用 UpdateService 已获取的本机 ABI，避免重复调用原生通道
+      final abi = info.deviceAbi ?? await UpdateService.getDeviceAbi();
       debugPrint(
         '[UPDATE-CHECK] manual=$manual latest=v${info.versionName} abi=$abi',
       );

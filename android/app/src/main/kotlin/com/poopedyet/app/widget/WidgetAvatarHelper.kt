@@ -71,20 +71,26 @@ object WidgetAvatarHelper {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     /**
-     * 生成与 Flutter 端 `PooperAvatar` 同源的圆角头像 Bitmap（同步，带缓存）。
+     * 生成与 Flutter 端 `PooperAvatar` 同源的圆角/正圆头像 Bitmap（同步，带缓存）。
      *
      * @param context 上下文
      * @param member 成员 JSON 数据（`avatarBase64` / `iconKey` / `initial` / `colorBg` / `colorFg`）
      * @param sizeDp 期望的输出尺寸（dp）
+     * @param circleCrop 是否裁剪为正圆（用于系统通知栏左侧头像，默认 false 为桌面小组件圆角方片）
      */
-    fun createAvatarBitmap(context: Context, member: JSONObject?, sizeDp: Int): Bitmap {
+    fun createAvatarBitmap(
+        context: Context,
+        member: JSONObject?,
+        sizeDp: Int,
+        circleCrop: Boolean = false,
+    ): Bitmap {
         val appContext = context.applicationContext
         val sizePx = sizePxOf(appContext, sizeDp)
-        val key = cacheKey(member, sizePx)
+        val key = cacheKey(member, sizePx, circleCrop)
 
         bitmapCache.get(key)?.let { return it }
 
-        val bitmap = renderAvatar(appContext, member, sizePx)
+        val bitmap = renderAvatar(appContext, member, sizePx, circleCrop)
         bitmapCache.put(key, bitmap)
         return bitmap
     }
@@ -98,11 +104,12 @@ object WidgetAvatarHelper {
         context: Context,
         member: JSONObject?,
         sizeDp: Int,
+        circleCrop: Boolean = false,
         onReady: (Bitmap) -> Unit,
     ) {
         val appContext = context.applicationContext
         val sizePx = sizePxOf(appContext, sizeDp)
-        val key = cacheKey(member, sizePx)
+        val key = cacheKey(member, sizePx, circleCrop)
 
         bitmapCache.get(key)?.let {
             onReady(it)
@@ -111,7 +118,7 @@ object WidgetAvatarHelper {
 
         decodeExecutor.execute {
             // createAvatarBitmap 内部会再查一次缓存：并发进来的同一张图不会重复渲染。
-            val bitmap = createAvatarBitmap(appContext, member, sizeDp)
+            val bitmap = createAvatarBitmap(appContext, member, sizeDp, circleCrop)
             mainHandler.post { onReady(bitmap) }
         }
     }
@@ -137,8 +144,9 @@ object WidgetAvatarHelper {
      * 头像 base64 动辄十几 KB，整体 `hashCode()` 每次都要遍历一遍；
      * 用「长度 + 首尾字符」足够区分不同图片，代价是常数级。
      */
-    private fun cacheKey(member: JSONObject?, sizePx: Int): String {
-        if (member == null) return "null|$sizePx"
+    private fun cacheKey(member: JSONObject?, sizePx: Int, circleCrop: Boolean): String {
+        val shapeTag = if (circleCrop) "c" else "r"
+        if (member == null) return "null|$sizePx|$shapeTag"
         val avatar = member.optString("avatarBase64", "")
         val avatarFingerprint = if (avatar.isEmpty() || avatar == "null") {
             "-"
@@ -154,6 +162,7 @@ object WidgetAvatarHelper {
         return buildString {
             append(member.optString("id", ""))
             append('|').append(sizePx)
+            append('|').append(shapeTag)
             append('|').append(avatarFingerprint)
             append('|').append(member.optString("iconKey", ""))
             append('|').append(member.optString("initial", ""))
@@ -170,9 +179,14 @@ object WidgetAvatarHelper {
      * 会互相串色。绘图本身只有几毫秒，串行化没有实际代价。
      */
     @Synchronized
-    private fun renderAvatar(context: Context, member: JSONObject?, sizePx: Int): Bitmap {
+    private fun renderAvatar(
+        context: Context,
+        member: JSONObject?,
+        sizePx: Int,
+        circleCrop: Boolean,
+    ): Bitmap {
         val density = context.resources.displayMetrics.density
-        val cornerRadius = sizePx / 2.6f
+        val cornerRadius = if (circleCrop) sizePx / 2f else sizePx / 2.6f
 
         // ── 第 1 层：用户上传的照片 ──
         val avatarBase64 = member?.optString("avatarBase64", "")
@@ -212,12 +226,20 @@ object WidgetAvatarHelper {
         val rectF = RectF(0f, 0f, sizePx.toFloat(), sizePx.toFloat())
         canvas.drawRoundRect(rectF, cornerRadius, cornerRadius, fillPaint)
 
+        val strokeWidth = density * 0.8f
         val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#1F5E422A")
             style = Paint.Style.STROKE
-            strokeWidth = density * 0.8f
+            this.strokeWidth = strokeWidth
         }
-        canvas.drawRoundRect(rectF, cornerRadius, cornerRadius, strokePaint)
+        val strokeRect = if (circleCrop) {
+            val inset = strokeWidth / 2f
+            RectF(inset, inset, sizePx - inset, sizePx - inset)
+        } else {
+            rectF
+        }
+        val strokeRadius = if (circleCrop) (sizePx - strokeWidth) / 2f else cornerRadius
+        canvas.drawRoundRect(strokeRect, strokeRadius, strokeRadius, strokePaint)
 
         // ── 第 2 层：内置 Lucide 图标 ──
         if (iconKey != null && drawPooperIcon(context, canvas, iconKey, sizePx, fgColor)) {

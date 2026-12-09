@@ -86,6 +86,7 @@ class _CloudSyncPageState extends ConsumerState<CloudSyncPage> {
                       subtitle: 'D1 增量 · 推荐',
                       selected: viewingTab == SyncBackendMode.cloudflare,
                       active: activeMode == SyncBackendMode.cloudflare,
+                      dimmedSelection: activeMode == SyncBackendMode.none,
                       onTap: () => _selectBackend(SyncBackendMode.cloudflare),
                     ),
                   ),
@@ -97,6 +98,7 @@ class _CloudSyncPageState extends ConsumerState<CloudSyncPage> {
                       subtitle: '私有网盘 v2',
                       selected: viewingTab == SyncBackendMode.webdav,
                       active: activeMode == SyncBackendMode.webdav,
+                      dimmedSelection: activeMode == SyncBackendMode.none,
                       onTap: () => _selectBackend(SyncBackendMode.webdav),
                     ),
                   ),
@@ -109,6 +111,39 @@ class _CloudSyncPageState extends ConsumerState<CloudSyncPage> {
               ),
             ),
           ),
+
+          // 当处于「停用」状态时，给出醒目的全局横幅提示，明确告知自动同步已暂停且仅本地存储
+          if (activeMode == SyncBackendMode.none)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 11,
+                ),
+                decoration: BoxDecoration(
+                  color: t.paperDeep,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: t.lineSoft),
+                ),
+                child: Row(
+                  children: [
+                    Icon(LucideIcons.cloudOff, size: 17, color: t.ink2),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        '云同步已停用：所有数据仅保存在本机，点击上方「Cloudflare」或「WebDAV」即可重新启用',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: t.ink2,
+                          height: 1.4,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
 
           if (viewingTab == SyncBackendMode.cloudflare)
             CloudflareSyncPanel(
@@ -131,6 +166,7 @@ class _ModeTabButton extends StatelessWidget {
     required this.subtitle,
     required this.selected,
     required this.active,
+    this.dimmedSelection = false,
     required this.onTap,
   });
 
@@ -139,27 +175,39 @@ class _ModeTabButton extends StatelessWidget {
   final String subtitle;
   final bool selected;
   final bool active;
+
+  /// 当全局处于「停用」模式时弱化底部预览 Tab 的高亮，避免用户误以为通道仍处于启用状态。
+  final bool dimmedSelection;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
+    final showBrandHighlight = selected && !dimmedSelection;
     return GestureDetector(
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
         decoration: BoxDecoration(
-          color: selected ? t.brandSoft : t.paperDeep.withValues(alpha: 0.45),
+          color: showBrandHighlight
+              ? t.brandSoft
+              : t.paperDeep.withValues(alpha: 0.45),
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
-            color: selected ? t.brandInk.withValues(alpha: 0.45) : Colors.transparent,
+            color: showBrandHighlight
+                ? t.brandInk.withValues(alpha: 0.45)
+                : (selected ? t.lineSoft : Colors.transparent),
             width: 1.1,
           ),
         ),
         child: Row(
           children: [
-            Icon(icon, size: 16, color: selected ? t.brandInk : t.ink3),
+            Icon(
+              icon,
+              size: 16,
+              color: showBrandHighlight ? t.brandInk : t.ink3,
+            ),
             const SizedBox(width: 8),
             Expanded(
               child: Column(
@@ -176,7 +224,7 @@ class _ModeTabButton extends StatelessWidget {
                           style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w800,
-                            color: selected ? t.brandInk : t.ink,
+                            color: showBrandHighlight ? t.brandInk : t.ink,
                           ),
                         ),
                       ),
@@ -199,7 +247,9 @@ class _ModeTabButton extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 10.5,
-                      color: selected ? t.brandInk.withValues(alpha: 0.85) : t.ink3,
+                      color: showBrandHighlight
+                          ? t.brandInk.withValues(alpha: 0.85)
+                          : t.ink3,
                     ),
                   ),
                 ],
@@ -227,12 +277,13 @@ class _OffModeButton extends StatelessWidget {
         message: '停用云同步（仅本地使用）',
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 14),
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 14),
           decoration: BoxDecoration(
-            color: isOff ? t.paperDeep : Colors.transparent,
+            color: isOff ? t.ink.withValues(alpha: 0.08) : Colors.transparent,
             borderRadius: BorderRadius.circular(12),
             border: Border.all(
-              color: isOff ? t.line : Colors.transparent,
+              color: isOff ? t.ink2.withValues(alpha: 0.55) : Colors.transparent,
+              width: 1.1,
             ),
           ),
           child: Text(

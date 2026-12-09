@@ -132,6 +132,7 @@ class UpdateService {
           assets: assets,
           recommendedAsset: recommended,
           isNewer: isNewer,
+          deviceAbi: deviceAbi,
         );
       } catch (_) {
         if (attempt == 1) return null;

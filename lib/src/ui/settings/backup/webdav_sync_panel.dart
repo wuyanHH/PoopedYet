@@ -14,6 +14,7 @@ import '../../../state/settings.dart';
 import '../../../state/sync_state.dart';
 import '../../../theme/tokens.dart';
 import '../../widgets/settings_widgets.dart';
+import '../../widgets/sheet_shell.dart';
 import 'sync_form_widgets.dart';
 
 /// WebDAV v2 同步配置与远端备份历史管理面板。
@@ -108,9 +109,8 @@ class _WebDavSyncPanelState extends ConsumerState<WebDavSyncPanel> {
 
       if (!mounted) return;
       if (res.success) {
+        // 仅展示连通性测试结果，不静默触发保存或切换通道，避免覆盖测试成功提示
         showSyncSnack(context, '✓ ${res.message}');
-        await _saveConfig(activate: true);
-        await _loadRemoteFiles();
       } else {
         showSyncSnack(context, '✗ ${res.message}', isError: true);
       }
@@ -307,23 +307,12 @@ class _WebDavSyncPanelState extends ConsumerState<WebDavSyncPanel> {
   }
 
   Future<void> _deleteRemoteFile(WebDavRemoteFile file) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('删除云端备份'),
-        content: Text('确定从 WebDAV 删除备份文件「${file.name}」吗？'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: context.tokens.danger),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+    final ok = await showPoopConfirmDialog(
+      context,
+      title: '删除云端备份',
+      content: '确定从 WebDAV 删除备份文件「${file.name}」吗？',
+      confirmLabel: '删除',
+      destructive: true,
     );
 
     if (ok == true) {
@@ -369,20 +358,28 @@ class _WebDavSyncPanelState extends ConsumerState<WebDavSyncPanel> {
                       width: 10,
                       height: 10,
                       decoration: BoxDecoration(
-                        color: cfg.isConfigured ? t.live : t.ink4,
+                        // 仅当配置完整且当前通道处于启用态时亮起绿色指示灯
+                        color: (widget.isActiveBackend && cfg.isConfigured)
+                            ? t.live
+                            : t.ink4,
                         shape: BoxShape.circle,
                       ),
                     ),
                     const SizedBox(width: 8),
-                    Text(
-                      cfg.isConfigured ? '已配置 WebDAV' : '尚未配置服务器',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                        color: t.ink,
+                    Expanded(
+                      child: Text(
+                        !cfg.isConfigured
+                            ? '尚未配置服务器'
+                            : (widget.isActiveBackend
+                                ? '已启用 WebDAV 同步'
+                                : '未启用（已保存 WebDAV 配置）'),
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: t.ink,
+                        ),
                       ),
                     ),
-                    const Spacer(),
                     if (cfg.lastSyncAt != null)
                       Text(
                         DateFormat('MM-dd HH:mm').format(cfg.lastSyncAt!),
@@ -466,19 +463,21 @@ class _WebDavSyncPanelState extends ConsumerState<WebDavSyncPanel> {
                             style: TextStyle(
                               fontSize: 13.5,
                               fontWeight: FontWeight.w600,
-                              color: t.ink,
+                              color: widget.isActiveBackend ? t.ink : t.ink3,
                             ),
                           ),
                           Text(
-                            '启动、回到前台与改动 15 秒后自动合并同步',
+                            widget.isActiveBackend
+                                ? '启动、回到前台与改动 15 秒后自动合并同步'
+                                : '当前通道未启用，自动同步已暂停',
                             style: TextStyle(fontSize: 11.5, color: t.ink3),
                           ),
                         ],
                       ),
                     ),
                     Switch(
-                      value: cfg.autoSync,
-                      onChanged: _setAutoSync,
+                      value: widget.isActiveBackend && cfg.autoSync,
+                      onChanged: widget.isActiveBackend ? _setAutoSync : null,
                     ),
                   ],
                 ),

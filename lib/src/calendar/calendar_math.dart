@@ -219,11 +219,13 @@ int monthCellCount(int year, int month, WeekStart weekStart) =>
     monthGridRows(year, month, weekStart) * 7;
 
 /// 计算给定日期在所属年份中是第几周（1~53，ISO-8601 标准）。
+///
+/// 全程采用 UTC 零点对齐计算天数差，避免在带夏令时的时区发生 23 小时日导致 `.inDays` 少算 1 天。
 int weekOfYear(DateTime date) {
-  final d = DateTime(date.year, date.month, date.day);
+  final d = DateTime.utc(date.year, date.month, date.day);
   // ISO-8601：周四所在的年份即为该周归属年份
-  final thursday = d.add(Duration(days: 4 - (d.weekday == 0 ? 7 : d.weekday)));
-  final jan1 = DateTime(thursday.year, 1, 1);
+  final thursday = d.add(Duration(days: 4 - d.weekday));
+  final jan1 = DateTime.utc(thursday.year, 1, 1);
   final daysDiff = thursday.difference(jan1).inDays;
   return (daysDiff ~/ 7) + 1;
 }

@@ -92,6 +92,7 @@ int minutesBetween(DateTime start, DateTime end) {
 ///
 /// 业务规则：时长一律按分钟精度计算（如 12:00 - 12:00 为 0 分钟，12:00 - 12:01 为 1 分钟）。
 Duration? durationOf(PoopRecord r) {
+  if (r.endUnknown) return null;
   final end = r.endedAt;
   if (end == null) return null;
   final m = minutesBetween(r.startedAt, end);
@@ -104,10 +105,10 @@ Duration? durationOf(PoopRecord r) {
 /// - `1 小时 3 分`
 /// - `2 小时`（整点不显示"0 分"）
 String formatDuration(Duration d) {
-  final totalMinutes = d.inMinutes;
+  final totalMinutes = d.inMinutes < 0 ? 0 : d.inMinutes;
   if (totalMinutes < 60) return '$totalMinutes 分钟';
 
-  final h = d.inHours;
+  final h = totalMinutes ~/ 60;
   final m = totalMinutes - h * 60;
   return m == 0 ? '$h 小时' : '$h 小时 $m 分';
 }
@@ -118,7 +119,9 @@ String formatDuration(Duration d) {
 String durationLabel(PoopRecord r, {required DateTime now}) {
   switch (recordStateOf(r, now: now)) {
     case RecordState.active:
-      final m = minutesBetween(r.startedAt, now);
+      final rawMinutes = minutesBetween(r.startedAt, now);
+      final maxActiveMinutes = kPendingAfter.inMinutes - 1;
+      final m = rawMinutes > maxActiveMinutes ? maxActiveMinutes : rawMinutes;
       return '已 ${formatDuration(Duration(minutes: m))}';
     case RecordState.pending:
       // 停住，不报真实经过时间 —— 报"已 8 小时"会让人焦虑且没有信息量

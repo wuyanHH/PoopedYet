@@ -97,7 +97,7 @@ class HistoryFilter {
 
   /// 给查询用的结束时刻，**次日零点**（左闭右开）。
   DateTime? get toExclusiveInstant =>
-      to == null ? null : startOfDay(to!).add(const Duration(days: 1));
+      to == null ? null : addDays(startOfDay(to!), 1);
 
   @override
   bool operator ==(Object other) =>

@@ -63,73 +63,25 @@ class BackupService {
   }) async {
     // 1. 查询人员（含归档）
     final poopers = includePoopers
-        ? (await db.select(db.poopers).get())
-            .map(
-              (p) => BackupPooper(
-                id: p.id,
-                name: p.name,
-                iconKey: p.iconKey,
-                avatarBlobBase64:
-                    p.avatarBlob != null ? base64Encode(p.avatarBlob!) : null,
-                remark: p.remark,
-                isDefault: p.isDefault,
-                archivedAt: p.archivedAt,
-                sortOrder: p.sortOrder,
-                createdAt: p.createdAt,
-                updatedAtMs: p.updatedAtMs,
-                archiveUpdatedAtMs: p.archiveUpdatedAtMs,
-              ),
-            )
-            .toList()
+        ? [for (final p in await db.select(db.poopers).get()) BackupPooper.fromDb(p)]
         : <BackupPooper>[];
 
     // 2. 查询全部记录
     final records = includeRecords
-        ? (await db.select(db.poopRecords).get())
-            .map(
-              (r) => BackupRecord(
-                id: r.id,
-                pooperId: r.pooperId,
-                startedAt: r.startedAt,
-                endedAt: r.endedAt,
-                endUnknown: r.endUnknown,
-                createdAt: r.createdAt,
-                updatedAtMs: r.updatedAtMs,
-              ),
-            )
-            .toList()
+        ? [for (final r in await db.select(db.poopRecords).get()) BackupRecord.fromDb(r)]
         : <BackupRecord>[];
 
     // 3. 查询全部备注
     final notes = includeRecords
-        ? (await db.select(db.poopNotes).get())
-            .map(
-              (n) => BackupNote(
-                id: n.id,
-                recordId: n.recordId,
-                content: n.content,
-                notedAt: n.notedAt,
-                createdAt: n.createdAt,
-                updatedAtMs: n.updatedAtMs,
-              ),
-            )
-            .toList()
+        ? [for (final n in await db.select(db.poopNotes).get()) BackupNote.fromDb(n)]
         : <BackupNote>[];
 
     // 4. 查询全部模板
     final templates = includeTemplates
-        ? (await db.select(db.noteTemplates).get())
-            .map(
-              (t) => BackupNoteTemplate(
-                id: t.id,
-                content: t.content,
-                useCount: t.useCount,
-                sortOrder: t.sortOrder,
-                createdAt: t.createdAt,
-                updatedAtMs: t.updatedAtMs,
-              ),
-            )
-            .toList()
+        ? [
+            for (final t in await db.select(db.noteTemplates).get())
+              BackupNoteTemplate.fromDb(t),
+          ]
         : <BackupNoteTemplate>[];
 
     // 5. 序列化应用设置（安全策略：默认不导出明文同步密码与 Token，防止分享备份文件时泄露凭据）

@@ -14,6 +14,7 @@ import '../../../state/settings.dart';
 import '../../../theme/tokens.dart';
 import '../../widgets/app_notice.dart';
 import '../../widgets/settings_widgets.dart';
+import '../../widgets/sheet_shell.dart';
 import 'sync_form_widgets.dart';
 
 /// 本地数据备份与恢复页面。
@@ -380,23 +381,12 @@ class _DataBackupPageState extends ConsumerState<DataBackupPage> {
   }
 
   Future<void> _deleteLocalFile(LocalBackupFileInfo item) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('删除本地备份'),
-        content: Text('确定删除备份文件「${item.name}」吗？'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: context.tokens.danger),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+    final ok = await showPoopConfirmDialog(
+      context,
+      title: '删除本地备份',
+      content: '确定删除备份文件「${item.name}」吗？',
+      confirmLabel: '删除',
+      destructive: true,
     );
 
     if (ok == true) {

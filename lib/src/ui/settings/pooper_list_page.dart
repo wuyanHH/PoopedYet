@@ -106,7 +106,7 @@ class PooperListPage extends ConsumerWidget {
                           child: const Text('恢复'),
                         ),
                         const SizedBox(width: 4),
-                        _ActionButton(
+                        SettingsIconActionButton(
                           icon: LucideIcons.trash2,
                           tooltip: '彻底删除（含全部记录）',
                           isDanger: true,
@@ -527,13 +527,13 @@ class _PooperRowContent extends StatelessWidget {
 
           // 4. 外露的快捷操作按钮区：编辑 + 归档
           if (!isDragging) ...[
-            _ActionButton(
+            SettingsIconActionButton(
               icon: LucideIcons.pencil,
               tooltip: '编辑',
               onTap: onTap ?? () {},
             ),
             const SizedBox(width: 6),
-            _ActionButton(
+            SettingsIconActionButton(
               icon: LucideIcons.archive,
               tooltip: '归档',
               isDanger: true,
@@ -556,68 +556,6 @@ class _PooperRowContent extends StatelessWidget {
         onTap: onTap,
         borderRadius: effectiveRadius,
         child: rowContent,
-      ),
-    );
-  }
-}
-
-/// 外露的操作微按钮
-class _ActionButton extends StatefulWidget {
-  const _ActionButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onTap,
-    this.isDanger = false,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onTap;
-  final bool isDanger;
-
-  @override
-  State<_ActionButton> createState() => _ActionButtonState();
-}
-
-class _ActionButtonState extends State<_ActionButton> {
-  bool _pressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = context.tokens;
-    final bg = widget.isDanger
-        ? t.danger.withValues(alpha: 0.12)
-        : t.brandSoft;
-    final fg = widget.isDanger ? t.danger : t.brandInk;
-
-    return Tooltip(
-      message: widget.tooltip,
-      child: GestureDetector(
-        onTapDown: (_) => setState(() => _pressed = true),
-        onTapUp: (_) => setState(() => _pressed = false),
-        onTapCancel: () => setState(() => _pressed = false),
-        onTap: widget.onTap,
-        child: AnimatedScale(
-          scale: _pressed ? 0.9 : 1.0,
-          duration: PoopMotions.pressDuration,
-          curve: PoopMotions.pressCurve,
-          child: Container(
-            width: 32,
-            height: 32,
-            decoration: BoxDecoration(
-              color: bg,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: widget.isDanger
-                    ? t.danger.withValues(alpha: 0.22)
-                    : t.brandInk.withValues(alpha: 0.2),
-                width: 1,
-              ),
-            ),
-            alignment: Alignment.center,
-            child: Icon(widget.icon, size: 15, color: fg),
-          ),
-        ),
       ),
     );
   }

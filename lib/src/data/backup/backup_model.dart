@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import '../database.dart';
 import '../tables.dart';
 
 /// 备份数据版本号。
@@ -57,6 +58,12 @@ class BackupMetadata {
   }
 }
 
+/// 解析可选/必填 ISO 日期，避免各模型重复写 `DateTime.tryParse` 样板代码。
+DateTime? _optDate(dynamic v) =>
+    v is String ? DateTime.tryParse(v) : null;
+
+DateTime _reqDate(dynamic v) => _optDate(v) ?? DateTime.now();
+
 /// 解析更新时间戳：优先读取 `updatedAtMs` 整数，否则从备选 ISO 日期推算。
 int _resolveUpdatedAtMs(
   Map<String, dynamic> json,
@@ -66,8 +73,7 @@ int _resolveUpdatedAtMs(
   if (raw is num) return raw.toInt();
   DateTime? best;
   for (final d in fallbacks) {
-    if (d == null) continue;
-    if (best == null || d.isAfter(best)) best = d;
+    if (d != null && (best == null || d.isAfter(best))) best = d;
   }
   return (best ?? DateTime.now()).toUtc().millisecondsSinceEpoch;
 }
@@ -118,6 +124,21 @@ class BackupPooper {
     }
   }
 
+  factory BackupPooper.fromDb(Pooper p) => BackupPooper(
+        id: p.id,
+        name: p.name,
+        iconKey: p.iconKey,
+        avatarBlobBase64:
+            p.avatarBlob != null ? base64Encode(p.avatarBlob!) : null,
+        remark: p.remark,
+        isDefault: p.isDefault,
+        archivedAt: p.archivedAt,
+        sortOrder: p.sortOrder,
+        createdAt: p.createdAt,
+        updatedAtMs: p.updatedAtMs,
+        archiveUpdatedAtMs: p.archiveUpdatedAtMs,
+      );
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
@@ -132,18 +153,25 @@ class BackupPooper {
         'archiveUpdatedAtMs': archiveUpdatedAtMs,
       };
 
+  Map<String, dynamic> toCloudflareJson() => {
+        'id': id,
+        'name': name,
+        'iconKey': iconKey,
+        'avatarBlobBase64': avatarBlobBase64,
+        'remark': remark,
+        'isDefault': isDefault,
+        'archivedAtMs': archivedAt?.toUtc().millisecondsSinceEpoch,
+        'sortOrder': sortOrder,
+        'createdAtMs': createdAt.toUtc().millisecondsSinceEpoch,
+        'updatedAtMs': updatedAtMs,
+        'archiveUpdatedAtMs': archiveUpdatedAtMs,
+      };
+
   factory BackupPooper.fromJson(Map<String, dynamic> json) {
-    final archivedAt = json['archivedAt'] != null
-        ? DateTime.tryParse(json['archivedAt'] as String)
-        : null;
-    final createdAt = json['createdAt'] != null
-        ? DateTime.tryParse(json['createdAt'] as String) ?? DateTime.now()
-        : DateTime.now();
+    final archivedAt = _optDate(json['archivedAt']);
+    final createdAt = _reqDate(json['createdAt']);
     final updatedMs = _resolveUpdatedAtMs(json, [archivedAt, createdAt]);
     final rawArchiveMs = json['archiveUpdatedAtMs'];
-    final archiveUpdatedMs = rawArchiveMs is num
-        ? rawArchiveMs.toInt()
-        : (archivedAt != null ? updatedMs : 0);
     return BackupPooper(
       id: json['id'] as String? ?? newId(),
       name: json['name'] as String? ?? '无名',
@@ -155,7 +183,9 @@ class BackupPooper {
       sortOrder: json['sortOrder'] as int? ?? 0,
       createdAt: createdAt,
       updatedAtMs: updatedMs,
-      archiveUpdatedAtMs: archiveUpdatedMs,
+      archiveUpdatedAtMs: rawArchiveMs is num
+          ? rawArchiveMs.toInt()
+          : (archivedAt != null ? updatedMs : 0),
     );
   }
 }
@@ -188,6 +218,16 @@ class BackupRecord {
     return best.toUtc().millisecondsSinceEpoch;
   }
 
+  factory BackupRecord.fromDb(PoopRecord r) => BackupRecord(
+        id: r.id,
+        pooperId: r.pooperId,
+        startedAt: r.startedAt,
+        endedAt: r.endedAt,
+        endUnknown: r.endUnknown,
+        createdAt: r.createdAt,
+        updatedAtMs: r.updatedAtMs,
+      );
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'pooperId': pooperId,
@@ -198,15 +238,20 @@ class BackupRecord {
         'updatedAtMs': updatedAtMs,
       };
 
+  Map<String, dynamic> toCloudflareJson() => {
+        'id': id,
+        'pooperId': pooperId,
+        'startedAtMs': startedAt.toUtc().millisecondsSinceEpoch,
+        'endedAtMs': endedAt?.toUtc().millisecondsSinceEpoch,
+        'endUnknown': endUnknown,
+        'createdAtMs': createdAt.toUtc().millisecondsSinceEpoch,
+        'updatedAtMs': updatedAtMs,
+      };
+
   factory BackupRecord.fromJson(Map<String, dynamic> json) {
-    final startedAt = DateTime.tryParse(json['startedAt'] as String? ?? '') ??
-        DateTime.now();
-    final endedAt = json['endedAt'] != null
-        ? DateTime.tryParse(json['endedAt'] as String)
-        : null;
-    final createdAt = json['createdAt'] != null
-        ? DateTime.tryParse(json['createdAt'] as String) ?? DateTime.now()
-        : DateTime.now();
+    final startedAt = _reqDate(json['startedAt']);
+    final endedAt = _optDate(json['endedAt']);
+    final createdAt = _reqDate(json['createdAt']);
     return BackupRecord(
       id: json['id'] as String? ?? newId(),
       pooperId: json['pooperId'] as String? ?? '',
@@ -243,6 +288,15 @@ class BackupNote {
           .toUtc()
           .millisecondsSinceEpoch;
 
+  factory BackupNote.fromDb(PoopNote n) => BackupNote(
+        id: n.id,
+        recordId: n.recordId,
+        content: n.content,
+        notedAt: n.notedAt,
+        createdAt: n.createdAt,
+        updatedAtMs: n.updatedAtMs,
+      );
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'recordId': recordId,
@@ -252,12 +306,18 @@ class BackupNote {
         'updatedAtMs': updatedAtMs,
       };
 
+  Map<String, dynamic> toCloudflareJson() => {
+        'id': id,
+        'recordId': recordId,
+        'content': content,
+        'notedAtMs': notedAt.toUtc().millisecondsSinceEpoch,
+        'createdAtMs': createdAt.toUtc().millisecondsSinceEpoch,
+        'updatedAtMs': updatedAtMs,
+      };
+
   factory BackupNote.fromJson(Map<String, dynamic> json) {
-    final notedAt =
-        DateTime.tryParse(json['notedAt'] as String? ?? '') ?? DateTime.now();
-    final createdAt = json['createdAt'] != null
-        ? DateTime.tryParse(json['createdAt'] as String) ?? DateTime.now()
-        : DateTime.now();
+    final notedAt = _reqDate(json['notedAt']);
+    final createdAt = _reqDate(json['createdAt']);
     return BackupNote(
       id: json['id'] as String? ?? newId(),
       recordId: json['recordId'] as String? ?? '',
@@ -290,6 +350,15 @@ class BackupNoteTemplate {
   int get updatedAtMs =>
       _customUpdatedMs ?? createdAt.toUtc().millisecondsSinceEpoch;
 
+  factory BackupNoteTemplate.fromDb(NoteTemplate t) => BackupNoteTemplate(
+        id: t.id,
+        content: t.content,
+        useCount: t.useCount,
+        sortOrder: t.sortOrder,
+        createdAt: t.createdAt,
+        updatedAtMs: t.updatedAtMs,
+      );
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'content': content,
@@ -299,10 +368,17 @@ class BackupNoteTemplate {
         'updatedAtMs': updatedAtMs,
       };
 
+  Map<String, dynamic> toCloudflareJson() => {
+        'id': id,
+        'content': content,
+        'useCount': useCount,
+        'sortOrder': sortOrder,
+        'createdAtMs': createdAt.toUtc().millisecondsSinceEpoch,
+        'updatedAtMs': updatedAtMs,
+      };
+
   factory BackupNoteTemplate.fromJson(Map<String, dynamic> json) {
-    final createdAt = json['createdAt'] != null
-        ? DateTime.tryParse(json['createdAt'] as String) ?? DateTime.now()
-        : DateTime.now();
+    final createdAt = _reqDate(json['createdAt']);
     return BackupNoteTemplate(
       id: json['id'] as String? ?? newId(),
       content: json['content'] as String? ?? '',
@@ -385,41 +461,22 @@ class BackupData {
             templateCount: (json['templates'] as List?)?.length ?? 0,
           );
 
-    final poopersList = (json['poopers'] as List?)
+    List<T> parseList<T>(String key, T Function(Map<String, dynamic>) mapper) =>
+        (json[key] as List?)
             ?.whereType<Map<String, dynamic>>()
-            .map(BackupPooper.fromJson)
+            .map(mapper)
             .toList() ??
-        <BackupPooper>[];
-
-    final recordsList = (json['records'] as List?)
-            ?.whereType<Map<String, dynamic>>()
-            .map(BackupRecord.fromJson)
-            .toList() ??
-        <BackupRecord>[];
-
-    final notesList = (json['notes'] as List?)
-            ?.whereType<Map<String, dynamic>>()
-            .map(BackupNote.fromJson)
-            .toList() ??
-        <BackupNote>[];
-
-    final templatesList = (json['templates'] as List?)
-            ?.whereType<Map<String, dynamic>>()
-            .map(BackupNoteTemplate.fromJson)
-            .toList() ??
-        <BackupNoteTemplate>[];
-
-    final settingsMap = json['settings'] is Map<String, dynamic>
-        ? json['settings'] as Map<String, dynamic>
-        : null;
+        <T>[];
 
     return BackupData(
       metadata: meta,
-      settings: settingsMap,
-      poopers: poopersList,
-      records: recordsList,
-      notes: notesList,
-      templates: templatesList,
+      settings: json['settings'] is Map<String, dynamic>
+          ? json['settings'] as Map<String, dynamic>
+          : null,
+      poopers: parseList('poopers', BackupPooper.fromJson),
+      records: parseList('records', BackupRecord.fromJson),
+      notes: parseList('notes', BackupNote.fromJson),
+      templates: parseList('templates', BackupNoteTemplate.fromJson),
     );
   }
 }

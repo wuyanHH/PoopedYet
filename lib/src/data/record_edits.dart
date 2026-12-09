@@ -65,13 +65,13 @@ extension RecordEdits on AppDatabase {
   ///
   /// 如果这条已经有结束时间，新开始时间不能晚于它。
   Future<RecordEditResult> updateStartedAt(String id, DateTime at) async {
-    final rec = await _find(id);
-    if (rec == null) return const EditOk(); // 已经被删了，当作无事发生
+    final res = await transaction<RecordEditResult>(() async {
+      final rec = await _find(id);
+      if (rec == null) return const EditOk(); // 已经被删了，当作无事发生
 
-    final end = rec.endedAt;
-    if (end != null && end.isBefore(at)) return const EditEndBeforeStart();
+      final end = rec.endedAt;
+      if (end != null && end.isBefore(at)) return const EditEndBeforeStart();
 
-    await transaction(() async {
       final ts = nextUpdatedAtMs(rec.updatedAtMs);
       await (update(poopRecords)..where((t) => t.id.equals(id))).write(
         PoopRecordsCompanion(
@@ -80,20 +80,23 @@ extension RecordEdits on AppDatabase {
         ),
       );
       await markSyncOutbox(SyncEntityTypes.record, id, atMs: ts);
+      return const EditOk();
     });
-    unawaited(WidgetSyncManager.sync(this));
-    return const EditOk();
+    if (res is EditOk) {
+      unawaited(WidgetSyncManager.sync(this));
+    }
+    return res;
   }
 
   /// 改结束时间。
   ///
   /// 会顺手把 `endUnknown` 清掉 —— 不变式是「有结束时间就必然不是未记结束」。
   Future<RecordEditResult> updateEndedAt(String id, DateTime at) async {
-    final rec = await _find(id);
-    if (rec == null) return const EditOk();
-    if (at.isBefore(rec.startedAt)) return const EditEndBeforeStart();
+    final res = await transaction<RecordEditResult>(() async {
+      final rec = await _find(id);
+      if (rec == null) return const EditOk();
+      if (at.isBefore(rec.startedAt)) return const EditEndBeforeStart();
 
-    await transaction(() async {
       final ts = nextUpdatedAtMs(rec.updatedAtMs);
       await (update(poopRecords)..where((t) => t.id.equals(id))).write(
         PoopRecordsCompanion(
@@ -103,9 +106,12 @@ extension RecordEdits on AppDatabase {
         ),
       );
       await markSyncOutbox(SyncEntityTypes.record, id, atMs: ts);
+      return const EditOk();
     });
-    unawaited(WidgetSyncManager.sync(this));
-    return const EditOk();
+    if (res is EditOk) {
+      unawaited(WidgetSyncManager.sync(this));
+    }
+    return res;
   }
 
   /// 把一条已结束的记录**重新打开**（变回"正在屙"）。

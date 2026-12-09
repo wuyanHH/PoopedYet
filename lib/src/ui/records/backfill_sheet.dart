@@ -274,181 +274,26 @@ class _BackfillSheetState extends ConsumerState<BackfillSheet> {
             const SizedBox(height: 18),
 
             // ---------------- 便便感受 ----------------
-            Row(
-              children: [
-                const SheetFieldLabel(
-                  text: '便便感受',
-                  trailing: '点选本次便便状态 · 可多选',
-                ),
-                const Spacer(),
-                GestureDetector(
-                  onTap: () => _promptNewTopic(context, ref),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: t.brandSoft,
-                      borderRadius: BorderRadius.circular(99),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(LucideIcons.plus, size: 12, color: t.brandInk),
-                        const SizedBox(width: 3),
-                        Text(
-                          '自定义感受',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: t.brandInk,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
+            SheetFieldLabel(
+              text: '便便感受',
+              trailing: '可多选',
+              action: RecordAddTopicButton(
+                onTap: () => _promptNewTopic(context, ref),
+              ),
             ),
             if (templates.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Builder(
-                builder: (context) {
-                  // 已选中的主题置顶排在最前，其余按原顺序排列，保证已选主题不被折叠掩盖
-                  final sortedTemplates = [...templates]..sort((a, b) {
-                      final aSelected = _selectedTopics.contains(a.content);
-                      final bSelected = _selectedTopics.contains(b.content);
-                      if (aSelected && !bSelected) return -1;
-                      if (!aSelected && bSelected) return 1;
-                      return a.sortOrder.compareTo(b.sortOrder);
-                    });
-
-                  final hasOverflow = sortedTemplates.length > 7;
-
-                  Widget wrapWidget = Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final item in sortedTemplates)
-                        RecordTopicChip(
-                          label: item.content,
-                          selected: _selectedTopics.contains(item.content),
-                          onTap: () {
-                            setState(() {
-                              if (_selectedTopics.contains(item.content)) {
-                                _selectedTopics.remove(item.content);
-                              } else {
-                                _selectedTopics.add(item.content);
-                              }
-                            });
-                          },
-                        ),
-                    ],
-                  );
-
-                  if (!hasOverflow) {
-                    return wrapWidget;
-                  }
-
-                  return Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      AnimatedSize(
-                        duration: const Duration(milliseconds: 240),
-                        curve: Curves.easeOutCubic,
-                        alignment: Alignment.topCenter,
-                        child: Stack(
-                          clipBehavior: _tagsExpanded ? Clip.none : Clip.hardEdge,
-                          children: [
-                            ConstrainedBox(
-                              constraints: _tagsExpanded
-                                  ? const BoxConstraints()
-                                  : const BoxConstraints(maxHeight: 92),
-                              child: ClipRect(
-                                clipBehavior: _tagsExpanded ? Clip.none : Clip.hardEdge,
-                                child: Padding(
-                                  // 展开态预留 10px 底部间距，避免最后一行选中标签的下阴影被裁切
-                                  padding: EdgeInsets.only(bottom: _tagsExpanded ? 10 : 0),
-                                  child: wrapWidget,
-                                ),
-                              ),
-                            ),
-                            // 折叠状态下底部平滑渐隐遮罩（仅柔化第三行边缘，前两行清晰直接可点）
-                            if (!_tagsExpanded)
-                              Positioned(
-                                left: 0,
-                                right: 0,
-                                bottom: 0,
-                                height: 22,
-                                child: IgnorePointer(
-                                  child: Container(
-                                    decoration: BoxDecoration(
-                                      gradient: LinearGradient(
-                                        begin: Alignment.topCenter,
-                                        end: Alignment.bottomCenter,
-                                        colors: [
-                                          t.paper.withValues(alpha: 0.0),
-                                          t.paper.withValues(alpha: 0.92),
-                                          t.paper,
-                                        ],
-                                        stops: const [0.0, 0.65, 1.0],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Center(
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () {
-                            HapticFeedback.selectionClick();
-                            setState(() => _tagsExpanded = !_tagsExpanded);
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: _tagsExpanded ? t.paperDeep : t.brandSoft,
-                              borderRadius: BorderRadius.circular(PoopRadii.pill),
-                              border: Border.all(
-                                color: _tagsExpanded
-                                    ? t.lineSoft
-                                    : t.brand.withValues(alpha: 0.22),
-                                width: 0.8,
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  _tagsExpanded
-                                      ? '收起感受'
-                                      : '展开全部感受（共 ${sortedTemplates.length} 个）',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: _tagsExpanded ? t.ink2 : t.brandInk,
-                                  ),
-                                ),
-                                const SizedBox(width: 4),
-                                Icon(
-                                  _tagsExpanded
-                                      ? LucideIcons.chevronUp
-                                      : LucideIcons.chevronDown,
-                                  size: 14,
-                                  color: _tagsExpanded ? t.ink2 : t.brandInk,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  );
+              RecordTopicGrid(
+                templates: templates,
+                selectedContents: _selectedTopics,
+                pinSelectedToTop: true,
+                collapseThreshold: 7,
+                smoothTransition: false,
+                onToggleTag: (item) async {
+                  setState(() {
+                    if (!_selectedTopics.remove(item.content)) {
+                      _selectedTopics.add(item.content);
+                    }
+                  });
                 },
               ),
             ],
@@ -499,7 +344,6 @@ class _BackfillSheetState extends ConsumerState<BackfillSheet> {
 
   /// 选中的排便主题
   final Set<String> _selectedTopics = {};
-  bool _tagsExpanded = false;
 
   bool get _canSave => _pooperId != null && !_saving;
 

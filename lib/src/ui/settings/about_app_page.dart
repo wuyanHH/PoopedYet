@@ -39,53 +39,65 @@ class AboutAppPage extends ConsumerStatefulWidget {
     WidgetRef ref,
   ) async {
     final t = context.tokens;
-    // 弹出轻量 Loading 弹窗
+    // 追踪 Loading 弹窗是否仍在栈顶，避免任何异常路径下误 pop 掉底层业务页面
+    var loadingDialogOpen = true;
+    // 弹出轻量 Loading 弹窗，并禁用返回键直接关闭，防止异步回调误 pop 底层路由
     unawaited(
       showDialog<void>(
         context: context,
         barrierDismissible: false,
-        builder: (ctx) => Center(
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 18),
-            decoration: BoxDecoration(
-              color: t.surface,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: t.lineSoft),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x142D1B0D),
-                  blurRadius: 16,
-                  offset: Offset(0, 4),
-                ),
-              ],
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2.4,
-                    color: t.brandInk,
+        builder: (ctx) => PopScope(
+          canPop: false,
+          child: Center(
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 18),
+              decoration: BoxDecoration(
+                color: t.surface,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: t.lineSoft),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x142D1B0D),
+                    blurRadius: 16,
+                    offset: Offset(0, 4),
                   ),
-                ),
-                const SizedBox(width: 14),
-                Text(
-                  '正在检查新版本...',
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                    color: t.ink,
-                    decoration: TextDecoration.none,
+                ],
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.4,
+                      color: t.brandInk,
+                    ),
                   ),
-                ),
-              ],
+                  const SizedBox(width: 14),
+                  Text(
+                    '正在检查新版本...',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: t.ink,
+                      decoration: TextDecoration.none,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
-      ),
+      ).whenComplete(() => loadingDialogOpen = false),
     );
+
+    void closeLoadingIfNeeded() {
+      if (loadingDialogOpen && context.mounted) {
+        loadingDialogOpen = false;
+        Navigator.of(context, rootNavigator: true).pop();
+      }
+    }
 
     try {
       final store = ref.read(updatePrefsProvider.notifier);
@@ -96,7 +108,7 @@ class AboutAppPage extends ConsumerStatefulWidget {
       );
 
       if (!context.mounted) return;
-      Navigator.of(context, rootNavigator: true).pop(); // 关闭 Loading
+      closeLoadingIfNeeded();
 
       if (result.hasUpdate) {
         final release = result.release!;
@@ -111,12 +123,14 @@ class AboutAppPage extends ConsumerStatefulWidget {
         );
       } else if (result.status == AutoUpdateStatus.upToDate) {
         _showSnack(context, '当前已是最新版本 (v$kAppVersion)');
+      } else if (result.status == AutoUpdateStatus.failed) {
+        _showSnack(context, '检查更新失败，请检查网络连接后重试');
       } else {
         _showSnack(context, '未检测到新版本发布（若网络受限可稍后重试）');
       }
     } catch (_) {
       if (!context.mounted) return;
-      Navigator.of(context, rootNavigator: true).pop(); // 关闭 Loading
+      closeLoadingIfNeeded();
       _showSnack(context, '检查更新超时，请检查网络连接后重试');
     }
   }

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../theme/tokens.dart';
+import 'settings_widgets.dart';
 
 /// 操作通知的语义色调。
 enum AppNoticeTone {
@@ -398,7 +399,7 @@ class _AppNoticeOverlayState extends State<_AppNoticeOverlay>
   }
 }
 
-class _NoticeActionButton extends StatefulWidget {
+class _NoticeActionButton extends StatelessWidget {
   const _NoticeActionButton({
     required this.tokens,
     required this.label,
@@ -412,61 +413,42 @@ class _NoticeActionButton extends StatefulWidget {
   final VoidCallback onTap;
 
   @override
-  State<_NoticeActionButton> createState() => _NoticeActionButtonState();
-}
-
-class _NoticeActionButtonState extends State<_NoticeActionButton> {
-  bool _pressed = false;
-
-  @override
   Widget build(BuildContext context) {
-    final t = widget.tokens;
-
-    return GestureDetector(
-      onTapDown: (_) => setState(() => _pressed = true),
-      onTapUp: (_) => setState(() => _pressed = false),
-      onTapCancel: () => setState(() => _pressed = false),
-      onTap: widget.onTap,
-      child: AnimatedScale(
-        scale: _pressed ? 0.92 : 1.0,
-        duration: PoopMotions.pressDuration,
-        curve: PoopMotions.pressCurve,
-        child: Container(
-          padding: EdgeInsets.symmetric(
-            horizontal: math.max(12, 14),
-            vertical: 7.5,
-          ),
-          decoration: BoxDecoration(
-            color: t.brandFill,
-            borderRadius: BorderRadius.circular(PoopRadii.pill),
-            boxShadow: [
-              BoxShadow(
-                color: t.brandFill.withValues(alpha: 0.32),
-                blurRadius: 8,
-                offset: const Offset(0, 2),
-              ),
-            ],
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                widget.icon,
-                size: 13.5,
+    final t = tokens;
+    return PressScaleTap(
+      scale: 0.92,
+      onTap: onTap,
+      child: Container(
+        padding: EdgeInsets.symmetric(
+          horizontal: math.max(12, 14),
+          vertical: 7.5,
+        ),
+        decoration: BoxDecoration(
+          color: t.brandFill,
+          borderRadius: BorderRadius.circular(PoopRadii.pill),
+          boxShadow: [
+            BoxShadow(
+              color: t.brandFill.withValues(alpha: 0.32),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 13.5, color: Colors.white),
+            const SizedBox(width: 4.5),
+            Text(
+              label,
+              style: const TextStyle(
                 color: Colors.white,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.5,
               ),
-              const SizedBox(width: 4.5),
-              Text(
-                widget.label,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 0.5,
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

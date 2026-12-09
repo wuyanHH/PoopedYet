@@ -109,10 +109,14 @@ extension RecordActions on AppDatabase {
           .getSingleOrNull();
       if (existing == null) return;
 
+      final rawEnd = at ?? DateTime.now();
+      // 不变式保护：结束时间绝不能早于开始时间，避免产生负时长
+      final safeEnd =
+          rawEnd.isBefore(existing.startedAt) ? existing.startedAt : rawEnd;
       final ts = nextUpdatedAtMs(existing.updatedAtMs);
       await (update(poopRecords)..where((t) => t.id.equals(recordId))).write(
         PoopRecordsCompanion(
-          endedAt: Value(at ?? DateTime.now()),
+          endedAt: Value(safeEnd),
           // 不变式：有结束时间就必然不是"未记结束"
           endUnknown: const Value(false),
           updatedAtMs: Value(ts),
@@ -163,10 +167,15 @@ extension RecordActions on AppDatabase {
     DateTime? endedAt,
     bool endUnknown = false,
   }) async {
-    assert(
-      !(endedAt != null && endUnknown),
-      '不变式：有结束时间就不能同时是「未记结束」',
-    );
+    if (endedAt != null && endedAt.isBefore(startedAt)) {
+      throw ArgumentError.value(
+        endedAt,
+        'endedAt',
+        '不变式：结束时间不能早于开始时间',
+      );
+    }
+    // 不变式：有结束时间就必然不是「未记结束」
+    final effectiveEndUnknown = endedAt != null ? false : endUnknown;
     final ts = nowEpochMs();
     final rec = await transaction(() async {
       final created = await into(poopRecords).insertReturning(
@@ -174,7 +183,7 @@ extension RecordActions on AppDatabase {
           pooperId: pooperId,
           startedAt: startedAt,
           endedAt: Value(endedAt),
-          endUnknown: Value(endUnknown),
+          endUnknown: Value(effectiveEndUnknown),
           updatedAtMs: Value(ts),
         ),
       );
@@ -234,7 +243,16 @@ extension RecordActions on AppDatabase {
           null;
       if (!recExists) return;
 
-      final ts = nextUpdatedAtMs(note.updatedAtMs);
+      final tomb = await (select(syncTombstones)
+            ..where(
+              (t) =>
+                  t.entityType.equals(SyncEntityTypes.note) &
+                  t.entityId.equals(note.id),
+            ))
+          .getSingleOrNull();
+      final ts = nextUpdatedAtMs(
+        math.max(note.updatedAtMs, tomb?.deletedAtMs ?? 0),
+      );
       await into(poopNotes).insert(
         PoopNotesCompanion(
           id: Value(note.id),
@@ -310,7 +328,16 @@ extension RecordActions on AppDatabase {
         }
       }
 
-      final ts = nextUpdatedAtMs(r.updatedAtMs);
+      final recTomb = await (select(syncTombstones)
+            ..where(
+              (t) =>
+                  t.entityType.equals(SyncEntityTypes.record) &
+                  t.entityId.equals(r.id),
+            ))
+          .getSingleOrNull();
+      final ts = nextUpdatedAtMs(
+        math.max(r.updatedAtMs, recTomb?.deletedAtMs ?? 0),
+      );
       await into(poopRecords).insert(
         PoopRecordsCompanion(
           id: Value(r.id),
@@ -326,7 +353,16 @@ extension RecordActions on AppDatabase {
       await markSyncOutbox(SyncEntityTypes.record, r.id, atMs: ts);
 
       for (final n in detail.notes) {
-        final noteTs = nextUpdatedAtMs(n.updatedAtMs);
+        final noteTomb = await (select(syncTombstones)
+              ..where(
+                (t) =>
+                    t.entityType.equals(SyncEntityTypes.note) &
+                    t.entityId.equals(n.id),
+              ))
+            .getSingleOrNull();
+        final noteTs = nextUpdatedAtMs(
+          math.max(n.updatedAtMs, noteTomb?.deletedAtMs ?? 0),
+        );
         await into(poopNotes).insert(
           PoopNotesCompanion(
             id: Value(n.id),

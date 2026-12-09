@@ -183,8 +183,10 @@ async function readMeta(db: D1Database): Promise<{ serverSeq: number; generation
   return { serverSeq, generation };
 }
 
-/** 原子预分配下一个同步批次序号（不提前暴露给 pull，待整批落库后再推进可见游标 seq）。 */
-async function allocateNextSeq(db: D1Database): Promise<number> {
+const INFLIGHT_TTL_MS = 5 * 60 * 1000;
+
+/** 原子预分配下一个同步批次序号并登记为 in-flight，避免并发乱序提交导致 pull 跳过较小 seq。 */
+export async function allocateNextSeq(db: D1Database, nowMs = Date.now()): Promise<number> {
   await db
     .prepare(
       "INSERT OR IGNORE INTO sync_meta (key, value) SELECT 'next_seq', COALESCE((SELECT value FROM sync_meta WHERE key = 'seq'), '0')",
@@ -200,18 +202,40 @@ async function allocateNextSeq(db: D1Database): Promise<number> {
   if (!row || typeof row.seq !== 'number') {
     throw new Error('无法分配服务端递增同步序号 seq');
   }
+
+  // 清理超时僵尸 inflight 占位（防止极端 Worker 崩溃导致水位线永久阻塞），并登记本批次
+  await db.batch([
+    db.prepare('DELETE FROM sync_inflight WHERE created_at < ?').bind(nowMs - INFLIGHT_TTL_MS),
+    db
+      .prepare('INSERT OR REPLACE INTO sync_inflight (seq, created_at) VALUES (?, ?)')
+      .bind(row.seq, nowMs),
+  ]);
+
   return row.seq;
 }
 
-/** 仅在所有分片落库与收敛完成后，单调推进对外可见的全局游标 seq。 */
-async function commitVisibleSeq(db: D1Database, committedSeq: number): Promise<void> {
+/**
+ * 在批次收尾阶段注销 in-flight 占位，并仅按安全高水位线单调推进对外可见的全局游标 seq：
+ * 若仍有更小编号批次正在进行中，visible seq 停在 `MIN(inflight.seq) - 1`，待其完成后再跃升。
+ */
+export async function commitVisibleSeq(db: D1Database, committedSeq: number): Promise<void> {
   await db.batch([
+    db.prepare('DELETE FROM sync_inflight WHERE seq = ?').bind(committedSeq),
     db.prepare("INSERT OR IGNORE INTO sync_meta (key, value) VALUES ('seq', '0')"),
-    db
-      .prepare(
-        "UPDATE sync_meta SET value = CAST(MAX(CAST(value AS INTEGER), ?) AS TEXT) WHERE key = 'seq'",
-      )
-      .bind(committedSeq),
+    db.prepare(
+      `UPDATE sync_meta
+       SET value = CAST(
+         MAX(
+           CAST(value AS INTEGER),
+           COALESCE(
+             (SELECT MIN(seq) - 1 FROM sync_inflight),
+             (SELECT CAST(value AS INTEGER) FROM sync_meta WHERE key = 'next_seq'),
+             0
+           )
+         ) AS TEXT
+       )
+       WHERE key = 'seq'`,
+    ),
   ]);
 }
 
@@ -236,6 +260,11 @@ const upgradedDbs = new WeakSet<object>();
 async function ensureSchemaUpgraded(db: D1Database): Promise<void> {
   if (upgradedDbs.has(db as unknown as object)) return;
   try {
+    await db
+      .prepare(
+        'CREATE TABLE IF NOT EXISTS sync_inflight (seq INTEGER PRIMARY KEY, created_at INTEGER NOT NULL)',
+      )
+      .run();
     await db
       .prepare('ALTER TABLE poopers ADD COLUMN archive_updated_at INTEGER NOT NULL DEFAULT 0')
       .run();
@@ -395,10 +424,12 @@ async function handlePush(db: D1Database, request: Request): Promise<Response> {
     });
   }
 
-  const batchSeq = await allocateNextSeq(db);
+  const batchSeq = await allocateNextSeq(db, Date.now());
   const statements: D1PreparedStatement[] = [];
   const touchedPooperIdsForRecords = new Set<string>();
   const nowMs = Date.now();
+
+  try {
 
   // 1. 先处理删除墓碑（确保先清理被删数据，避免同一批的旧级联关系误触发）
   for (const raw of tombstones) {
@@ -460,8 +491,11 @@ async function handlePush(db: D1Database, request: Request): Promise<Response> {
           .prepare('DELETE FROM poop_records WHERE pooper_id = ? AND updated_at <= ?')
           .bind(entityId, deletedAtMs),
         db
-          .prepare('DELETE FROM poopers WHERE id = ? AND updated_at <= ?')
-          .bind(entityId, deletedAtMs),
+          .prepare(
+            `DELETE FROM poopers WHERE id = ? AND updated_at <= ?
+             AND NOT EXISTS (SELECT 1 FROM poop_records WHERE pooper_id = ?)`,
+          )
+          .bind(entityId, deletedAtMs, entityId),
       );
     } else if (entityType === 'record') {
       statements.push(
@@ -513,6 +547,8 @@ async function handlePush(db: D1Database, request: Request): Promise<Response> {
       archivedAtMs != null ? updatedAtMs : 0,
     );
 
+    const effectivePooperMs = Math.max(updatedAtMs, archiveUpdatedAtMs);
+
     statements.push(
       db
         .prepare(
@@ -551,7 +587,7 @@ async function handlePush(db: D1Database, request: Request): Promise<Response> {
           archiveUpdatedAtMs,
           batchSeq,
           id,
-          updatedAtMs,
+          effectivePooperMs,
         ),
       // 若实体比旧墓碑更晚恢复/重建，清理该实体的过期墓碑避免死墓碑长期堆积
       db
@@ -559,7 +595,7 @@ async function handlePush(db: D1Database, request: Request): Promise<Response> {
           `DELETE FROM sync_tombstones
            WHERE entity_type = 'pooper' AND entity_id = ? AND deleted_at < ?`,
         )
-        .bind(id, updatedAtMs),
+        .bind(id, effectivePooperMs),
     );
   }
 
@@ -649,6 +685,7 @@ async function handlePush(db: D1Database, request: Request): Promise<Response> {
              WHERE (t.entity_type = 'note' AND t.entity_id = ? AND t.deleted_at >= ?)
                 OR (t.entity_type = 'record' AND t.entity_id = ? AND t.deleted_at >= ?)
            )
+             AND EXISTS (SELECT 1 FROM poop_records pr WHERE pr.id = ?)
            ON CONFLICT(id) DO UPDATE SET
              record_id = excluded.record_id,
              content = excluded.content,
@@ -669,6 +706,7 @@ async function handlePush(db: D1Database, request: Request): Promise<Response> {
           updatedAtMs,
           recordId,
           updatedAtMs,
+          recordId,
         ),
       // 若备注复活且所属记录未被墓碑删除，清除该备注的过期墓碑
       db
@@ -774,8 +812,10 @@ async function handlePush(db: D1Database, request: Request): Promise<Response> {
     }
   }
 
-  // 所有分片写入与收敛完成后，再对外提交可见游标 seq
-  await commitVisibleSeq(db, batchSeq);
+  } finally {
+    // 无论成功或异常，必须注销 in-flight 占位并推进安全高水位线
+    await commitVisibleSeq(db, batchSeq);
+  }
 
   const { generation } = await readMeta(db);
   return jsonResponse({

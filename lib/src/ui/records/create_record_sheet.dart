@@ -18,7 +18,6 @@ import '../../state/sync_state.dart';
 import '../../theme/tokens.dart';
 import '../../widget/widget_snapshot_service.dart';
 import '../widgets/app_notice.dart';
-import '../widgets/poop_button_icon.dart';
 import '../widgets/pooper_picker.dart';
 import '../widgets/sheet_shell.dart';
 import '../widgets/time_card.dart';
@@ -63,7 +62,6 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
 
   /// 选中的便便感受/模板标签
   final Set<String> _selectedTags = {};
-  bool _tagsExpanded = false;
 
   /// 补充自定义备注输入
   late final TextEditingController _noteCtrl = TextEditingController();
@@ -130,12 +128,10 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
           : '已指定时间，保存后直接归档',
       scrollable: true,
       // 底部大按钮固定吸底显示，不随内容滚动，兼容小白条
-      bottomBar: _SubmitButton(
-        saving: _saving,
+      bottomBar: RecordPrimaryButton(
+        loading: _saving,
         label: _isLiveNow ? '立即开始开屙' : '保存打卡记录',
-        iconWidget: _isLiveNow
-            ? const PoopButtonIcon.start(size: 20, onDarkButton: true)
-            : const PoopButtonIcon.finish(size: 19, onDarkButton: true),
+        isFinishIcon: !_isLiveNow,
         onTap: _submit,
       ),
       child: Padding(
@@ -467,181 +463,26 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
             const SizedBox(height: 18),
 
             // ---------------- 便便感受 ----------------
-            Row(
-              children: [
-                const SheetFieldLabel(
-                  text: '便便感受',
-                  trailing: '点选本次便便状态 · 可多选',
-                ),
-                const Spacer(),
-                GestureDetector(
-                  onTap: () => _promptNewTopic(context, ref),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: t.brandSoft,
-                      borderRadius: BorderRadius.circular(99),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(LucideIcons.plus, size: 12, color: t.brandInk),
-                        const SizedBox(width: 3),
-                        Text(
-                          '自定义感受',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: t.brandInk,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
+            SheetFieldLabel(
+              text: '便便感受',
+              trailing: '可多选',
+              action: RecordAddTopicButton(
+                onTap: () => _promptNewTopic(context, ref),
+              ),
             ),
             if (templates.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Builder(
-                builder: (context) {
-                  // 已选中的标签置顶排在最前，其余按原顺序排列，保证已选标签不被折叠掩盖
-                  final sortedTemplates = [...templates]..sort((a, b) {
-                      final aSelected = _selectedTags.contains(a.content);
-                      final bSelected = _selectedTags.contains(b.content);
-                      if (aSelected && !bSelected) return -1;
-                      if (!aSelected && bSelected) return 1;
-                      return a.sortOrder.compareTo(b.sortOrder);
-                    });
-
-                  final hasOverflow = sortedTemplates.length > 8;
-
-                  Widget wrapWidget = Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final item in sortedTemplates)
-                        RecordTopicChip(
-                          label: item.content,
-                          selected: _selectedTags.contains(item.content),
-                          onTap: () {
-                            setState(() {
-                              if (_selectedTags.contains(item.content)) {
-                                _selectedTags.remove(item.content);
-                              } else {
-                                _selectedTags.add(item.content);
-                              }
-                            });
-                          },
-                        ),
-                    ],
-                  );
-
-                  if (!hasOverflow) {
-                    return wrapWidget;
-                  }
-
-                  return Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      AnimatedSize(
-                        duration: const Duration(milliseconds: 240),
-                        curve: Curves.easeOutCubic,
-                        alignment: Alignment.topCenter,
-                        child: Stack(
-                          clipBehavior: _tagsExpanded ? Clip.none : Clip.hardEdge,
-                          children: [
-                            ConstrainedBox(
-                              constraints: _tagsExpanded
-                                  ? const BoxConstraints()
-                                  : const BoxConstraints(maxHeight: 92),
-                              child: ClipRect(
-                                clipBehavior: _tagsExpanded ? Clip.none : Clip.hardEdge,
-                                child: Padding(
-                                  // 展开态预留 10px 底部间距，避免最后一行选中标签的下阴影被裁切
-                                  padding: EdgeInsets.only(bottom: _tagsExpanded ? 10 : 0),
-                                  child: wrapWidget,
-                                ),
-                              ),
-                            ),
-                            // 折叠状态下底部平滑渐隐遮罩（仅柔化第三行边缘，前两行清晰直接可点）
-                            if (!_tagsExpanded)
-                              Positioned(
-                                left: 0,
-                                right: 0,
-                                bottom: 0,
-                                height: 22,
-                                child: IgnorePointer(
-                                  child: Container(
-                                    decoration: BoxDecoration(
-                                      gradient: LinearGradient(
-                                        begin: Alignment.topCenter,
-                                        end: Alignment.bottomCenter,
-                                        colors: [
-                                          t.paper.withValues(alpha: 0.0),
-                                          t.paper.withValues(alpha: 0.92),
-                                          t.paper,
-                                        ],
-                                        stops: const [0.0, 0.65, 1.0],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Center(
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () {
-                            HapticFeedback.selectionClick();
-                            setState(() => _tagsExpanded = !_tagsExpanded);
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: _tagsExpanded ? t.paperDeep : t.brandSoft,
-                              borderRadius: BorderRadius.circular(PoopRadii.pill),
-                              border: Border.all(
-                                color: _tagsExpanded
-                                    ? t.lineSoft
-                                    : t.brand.withValues(alpha: 0.22),
-                                width: 0.8,
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  _tagsExpanded
-                                      ? '收起感受'
-                                      : '展开全部感受（共 ${sortedTemplates.length} 个）',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: _tagsExpanded ? t.ink2 : t.brandInk,
-                                  ),
-                                ),
-                                const SizedBox(width: 4),
-                                Icon(
-                                  _tagsExpanded
-                                      ? LucideIcons.chevronUp
-                                      : LucideIcons.chevronDown,
-                                  size: 14,
-                                  color: _tagsExpanded ? t.ink2 : t.brandInk,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  );
+              RecordTopicGrid(
+                templates: templates,
+                selectedContents: _selectedTags,
+                pinSelectedToTop: true,
+                collapseThreshold: 7,
+                smoothTransition: false,
+                onToggleTag: (item) async {
+                  setState(() {
+                    if (!_selectedTags.remove(item.content)) {
+                      _selectedTags.add(item.content);
+                    }
+                  });
                 },
               ),
             ],
@@ -866,60 +707,4 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
 
   static String _wd(DateTime d) =>
       const ['一', '二', '三', '四', '五', '六', '日'][d.weekday - 1];
-}
-
-class _SubmitButton extends StatelessWidget {
-  const _SubmitButton({
-    required this.saving,
-    required this.label,
-    required this.iconWidget,
-    required this.onTap,
-  });
-
-  final bool saving;
-  final String label;
-  final Widget iconWidget;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = context.tokens;
-    return GestureDetector(
-      onTap: saving ? null : onTap,
-      child: Container(
-        height: 50,
-        decoration: BoxDecoration(
-          gradient: t.brandGradient,
-          borderRadius: BorderRadius.circular(16),
-          boxShadow: t.brandShadow,
-        ),
-        alignment: Alignment.center,
-        child: saving
-            ? const SizedBox(
-                width: 22,
-                height: 22,
-                child: CircularProgressIndicator(
-                  color: Colors.white,
-                  strokeWidth: 2.5,
-                ),
-              )
-            : Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  iconWidget,
-                  const SizedBox(width: 8),
-                  Text(
-                    label,
-                    style: const TextStyle(
-                      fontSize: 15.5,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.8,
-                      color: Colors.white,
-                    ),
-                  ),
-                ],
-              ),
-      ),
-    );
-  }
 }

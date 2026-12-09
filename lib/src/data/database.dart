@@ -411,18 +411,66 @@ class AppDatabase extends _$AppDatabase {
       }
 
       final ts = nextUpdatedAtMs(maxUpdatedMs);
-      for (final nid in allNoteIds) {
-        await recordSyncTombstone(SyncEntityTypes.note, nid, atMs: ts);
+
+      // 批量删除 outbox 占位并一次性用多值 SQL 写入全部墓碑，消除数千次 SQLite prepare 开销
+      Future<void> clearOutboxInChunks(String entityType, List<String> ids) async {
+        const chunkSize = 500;
+        for (var i = 0; i < ids.length; i += chunkSize) {
+          final end = (i + chunkSize < ids.length) ? i + chunkSize : ids.length;
+          final chunk = ids.sublist(i, end);
+          await (delete(syncOutbox)
+                ..where(
+                  (t) => t.entityType.equals(entityType) & t.entityId.isIn(chunk),
+                ))
+              .go();
+        }
       }
-      for (final rid in recordIds) {
-        await recordSyncTombstone(SyncEntityTypes.record, rid, atMs: ts);
+
+      if (allNoteIds.isNotEmpty) {
+        await clearOutboxInChunks(SyncEntityTypes.note, allNoteIds);
+      }
+      if (recordIds.isNotEmpty) {
+        await clearOutboxInChunks(SyncEntityTypes.record, recordIds);
+      }
+      await (delete(syncOutbox)
+            ..where(
+              (t) =>
+                  t.entityType.equals(SyncEntityTypes.pooper) &
+                  t.entityId.equals(id),
+            ))
+          .go();
+
+      final tombEntries = <(String, String)>[
+        for (final nid in allNoteIds) (SyncEntityTypes.note, nid),
+        for (final rid in recordIds) (SyncEntityTypes.record, rid),
+        (SyncEntityTypes.pooper, id),
+      ];
+      // 每行 3 个占位符，300 行 = 900 变量 < SQLite 999 限制
+      const tombChunkSize = 300;
+      for (var i = 0; i < tombEntries.length; i += tombChunkSize) {
+        final end = (i + tombChunkSize < tombEntries.length)
+            ? i + tombChunkSize
+            : tombEntries.length;
+        final chunk = tombEntries.sublist(i, end);
+        final placeholders = List.filled(chunk.length, '(?, ?, ?)').join(',');
+        final vars = <Variable<Object>>[
+          for (final (eType, eId) in chunk) ...[
+            Variable.withString(eType),
+            Variable.withString(eId),
+            Variable.withInt(ts),
+          ],
+        ];
+        await customInsert(
+          'INSERT OR REPLACE INTO sync_tombstones (entity_type, entity_id, deleted_at_ms) VALUES $placeholders',
+          variables: vars,
+          updates: {syncTombstones},
+        );
       }
 
       final removed = await (delete(poopRecords)
             ..where((t) => t.pooperId.equals(id)))
           .go();
 
-      await recordSyncTombstone(SyncEntityTypes.pooper, id, atMs: ts);
       await (delete(poopers)..where((t) => t.id.equals(id))).go();
 
       // 保证始终至少有一个可用的默认屙屎人（若删除了唯一的默认人或最后一个人，自动提拔或补齐兜底人「我」）
@@ -436,8 +484,20 @@ class AppDatabase extends _$AppDatabase {
   }
 
   /// 设置默认屙屎人（纯本地偏好，不推进 updatedAtMs 也不写入 Outbox，避免多端互相覆盖）。
+  ///
+  /// 不变量保护：仅允许将**存在且未归档**的成员设为默认；若目标不存在或已归档则直接忽略，
+  /// 绝不破坏「全局存在活跃成员时必有且仅有一个活跃默认成员」的不变量。
   Future<void> setDefaultPooper(String id) async {
-    await transaction(() async {
+    final changed = await transaction(() async {
+      final target = await (select(poopers)..where((t) => t.id.equals(id)))
+          .getSingleOrNull();
+      if (target == null || target.archivedAt != null) {
+        return false;
+      }
+      if (target.isDefault) {
+        return false;
+      }
+
       final prevDefaults =
           await (select(poopers)..where((t) => t.isDefault.equals(true))).get();
       for (final p in prevDefaults) {
@@ -447,14 +507,13 @@ class AppDatabase extends _$AppDatabase {
         );
       }
 
-      final target = await (select(poopers)..where((t) => t.id.equals(id)))
-          .getSingleOrNull();
-      if (target != null && !target.isDefault) {
-        await (update(poopers)..where((t) => t.id.equals(id))).write(
-          const PoopersCompanion(isDefault: Value(true)),
-        );
-      }
+      await (update(poopers)..where((t) => t.id.equals(id))).write(
+        const PoopersCompanion(isDefault: Value(true)),
+      );
+      return true;
     });
+
+    if (!changed) return;
 
     // 「跟随默认成员」的小组件全靠这份默认值，不同步的话换了默认人
     // 桌面上那些组件还显示着旧的人（头像自然也不对）。

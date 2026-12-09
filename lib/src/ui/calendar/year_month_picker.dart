@@ -8,6 +8,7 @@ import '../../state/calendar_data.dart';
 import '../../state/calendar_view.dart';
 import '../../state/settings.dart';
 import '../../theme/tokens.dart';
+import '../widgets/settings_widgets.dart';
 import '../widgets/sheet_shell.dart';
 
 // ============================================================================
@@ -536,7 +537,7 @@ class _IntegratedCapsuleNavigator extends StatelessWidget {
 }
 
 /// 胶囊内部内嵌的微触感箭头按键
-class _NavArrowButton extends StatefulWidget {
+class _NavArrowButton extends StatelessWidget {
   const _NavArrowButton({
     required this.icon,
     required this.enabled,
@@ -548,45 +549,24 @@ class _NavArrowButton extends StatefulWidget {
   final VoidCallback onTap;
 
   @override
-  State<_NavArrowButton> createState() => _NavArrowButtonState();
-}
-
-class _NavArrowButtonState extends State<_NavArrowButton> {
-  bool _pressed = false;
-
-  @override
   Widget build(BuildContext context) {
     final t = context.tokens;
-    final enabled = widget.enabled;
-
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapDown: enabled ? (_) => setState(() => _pressed = true) : null,
-      onTapUp: enabled ? (_) => setState(() => _pressed = false) : null,
-      onTapCancel: enabled ? () => setState(() => _pressed = false) : null,
+    return PressScaleTap(
+      scale: 0.88,
       onTap: enabled
           ? () {
               HapticFeedback.lightImpact();
-              widget.onTap();
+              onTap();
             }
           : null,
-      child: AnimatedScale(
-        scale: _pressed ? 0.88 : 1.0,
-        duration: PoopMotions.pressDuration,
-        curve: PoopMotions.pressCurve,
-        child: Container(
-          width: 40,
-          height: double.infinity,
-          alignment: Alignment.center,
-          child: AnimatedOpacity(
-            duration: const Duration(milliseconds: 150),
-            opacity: enabled ? 1.0 : 0.3,
-            child: Icon(
-              widget.icon,
-              size: 17,
-              color: t.ink2,
-            ),
-          ),
+      child: Container(
+        width: 40,
+        height: double.infinity,
+        alignment: Alignment.center,
+        child: AnimatedOpacity(
+          duration: const Duration(milliseconds: 150),
+          opacity: enabled ? 1.0 : 0.3,
+          child: Icon(icon, size: 17, color: t.ink2),
         ),
       ),
     );

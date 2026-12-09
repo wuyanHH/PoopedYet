@@ -186,20 +186,33 @@ class SheetShell extends StatelessWidget {
 
 /// 弹层里的小节标签（「谁在屙」「时间」「备注」…）。
 class SheetFieldLabel extends StatelessWidget {
-  const SheetFieldLabel({super.key, required this.text, this.trailing});
+  const SheetFieldLabel({
+    super.key,
+    required this.text,
+    this.trailing,
+    this.action,
+    this.bottomPadding = 8,
+  });
 
   final String text;
 
-  /// 右侧的附属信息，如「2 条」「时长 14 分钟」。
+  /// 附属提示信息，如「2 条」「时长 14 分钟」「可多选」。
   final String? trailing;
+
+  /// 可选右侧自定义操作控件（如「+ 自定义感受」胶囊）；
+  /// 传入时 [trailing] 将紧随 [text] 展示在左侧并保留呼吸间距，[action] 靠右对齐。
+  final Widget? action;
+
+  /// 底部留白，默认 8px。
+  final double bottomPadding;
 
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
+      padding: EdgeInsets.only(bottom: bottomPadding),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Text(
             text,
@@ -210,11 +223,26 @@ class SheetFieldLabel extends StatelessWidget {
               letterSpacing: 0.6,
             ),
           ),
-          if (trailing != null)
-            Text(
-              trailing!,
-              style: TextStyle(fontSize: 11.5, color: t.ink3),
+          if (trailing != null) ...[
+            const SizedBox(width: 8),
+            Expanded(
+              child: Align(
+                alignment:
+                    action != null ? Alignment.centerLeft : Alignment.centerRight,
+                child: Text(
+                  trailing!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11.5, color: t.ink3),
+                ),
+              ),
             ),
+          ] else if (action != null)
+            const Spacer(),
+          if (action != null) ...[
+            const SizedBox(width: 8),
+            action!,
+          ],
         ],
       ),
     );

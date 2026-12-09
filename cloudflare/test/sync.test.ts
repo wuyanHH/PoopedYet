@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import worker, { verifyBearerToken } from '../src/index.ts';
+import worker, { allocateNextSeq, commitVisibleSeq, verifyBearerToken } from '../src/index.ts';
 
 /**
  * 基于 Node 24 原生 `node:sqlite` 封装轻量 D1Database 适配器，
@@ -444,5 +444,128 @@ describe('Cloudflare Sync Worker D1 增量同步与冲突裁决端到端', () =>
       body: '{}',
     });
     assert.equal(tooLarge.status, 413);
+  });
+
+  it('并发乱序提交水位线测试：高 seq 先完成时 visible seq 不得跃过未完成的低 seq', async () => {
+    const db = createInMemoryD1();
+    const seq1 = await allocateNextSeq(db, 10000);
+    const seq2 = await allocateNextSeq(db, 10001);
+    assert.equal(seq1, 1);
+    assert.equal(seq2, 2);
+
+    // 模拟 seq2 先写入并先提交
+    await db
+      .prepare(
+        'INSERT INTO note_templates (id, content, use_count, sort_order, created_at, updated_at, seq) VALUES (?, ?, 0, 0, 1000, 1000, ?)',
+      )
+      .bind('t_seq2', '来自seq2', seq2)
+      .run();
+    await commitVisibleSeq(db, seq2);
+
+    // 此时 seq1 仍在 in-flight，pull 的 serverSeq 必须停在 0，绝不能跃升到 2 而永久跳过 seq1
+    const pullMid = await callApi(db, '/v2/pull?since=0', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    assert.equal(pullMid.data.serverSeq, 0);
+    assert.equal(pullMid.data.changes.templates.length, 0);
+
+    // seq1 完成并提交后，visible seq 原子跃升至 2，两端完整拿到两条变更
+    await db
+      .prepare(
+        'INSERT INTO note_templates (id, content, use_count, sort_order, created_at, updated_at, seq) VALUES (?, ?, 0, 1, 1000, 1000, ?)',
+      )
+      .bind('t_seq1', '来自seq1', seq1)
+      .run();
+    await commitVisibleSeq(db, seq1);
+
+    const pullFinal = await callApi(db, '/v2/pull?since=0', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    assert.equal(pullFinal.data.serverSeq, 2);
+    assert.equal(pullFinal.data.changes.templates.length, 2);
+  });
+
+  it('随机操作序列属性测试：服务端无孤儿备注、同成员活跃记录 <= 1、墓碑压制生效', async () => {
+    const db = createInMemoryD1();
+    let seed = 0x506f6f70;
+    const nextInt = (max: number) => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed % max;
+    };
+
+    const pooperIds = ['p1', 'p2'];
+    const recIds = ['r1', 'r2', 'r3', 'r4'];
+    let lastSeq = 0;
+
+    for (let step = 0; step < 30; step++) {
+      const ts = 10000 + step * 100 + nextInt(50);
+      const pid = pooperIds[nextInt(pooperIds.length)];
+      const rid = recIds[nextInt(recIds.length)];
+      const nid = `n_${rid}`;
+
+      const changes: Record<string, unknown[]> = {
+        poopers: [
+          {
+            id: pid,
+            name: `成员_${step % 3}`,
+            isDefault: pid === 'p1',
+            sortOrder: 0,
+            createdAtMs: 5000,
+            updatedAtMs: ts,
+          },
+        ],
+        records: [
+          {
+            id: rid,
+            pooperId: pid,
+            startedAtMs: ts,
+            endedAtMs: nextInt(2) === 0 ? null : ts + 60000,
+            endUnknown: nextInt(3) === 0,
+            createdAtMs: ts,
+            updatedAtMs: ts,
+          },
+        ],
+        notes: [
+          {
+            id: nid,
+            recordId: rid,
+            content: `备注_${step}`,
+            notedAtMs: ts,
+            createdAtMs: ts,
+            updatedAtMs: ts,
+          },
+        ],
+        tombstones:
+          step % 5 === 0
+            ? [{ entityType: 'record', entityId: recIds[nextInt(recIds.length)], deletedAtMs: ts + 10 }]
+            : [],
+      };
+
+      const pushRes = await callApi(db, '/v2/push', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ clientId: `dev-${step % 2}`, changes }),
+      });
+      assert.equal(pushRes.status, 200);
+      assert.ok(pushRes.data.serverSeq >= lastSeq);
+      lastSeq = pushRes.data.serverSeq;
+
+      const pull = await callApi(db, '/v2/pull?since=0', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const pullRecIds = new Set(pull.data.changes.records.map((r: any) => r.id));
+      for (const n of pull.data.changes.notes) {
+        assert.ok(pullRecIds.has(n.recordId), `发现孤儿备注 ${n.id} -> ${n.recordId}`);
+      }
+      const activePerPooper = new Map<string, number>();
+      for (const r of pull.data.changes.records) {
+        if (r.endedAtMs == null && !r.endUnknown) {
+          activePerPooper.set(r.pooperId, (activePerPooper.get(r.pooperId) ?? 0) + 1);
+        }
+      }
+      for (const cnt of activePerPooper.values()) {
+        assert.ok(cnt <= 1, `成员存在多条进行中记录: ${cnt}`);
+      }
+    }
   });
 });

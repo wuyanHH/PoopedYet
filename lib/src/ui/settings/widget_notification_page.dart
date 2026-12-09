@@ -206,7 +206,7 @@ class _WidgetNotificationPageState extends ConsumerState<WidgetNotificationPage>
                           ? t.brandSoft
                           : t.paperDeep,
                   title: '标准计时卡片（默认）',
-                  subtitle: '标题栏展示开始时间与实时跳秒，附带成员头像与快捷完成按钮',
+                  subtitle: '最左侧展示成员头像，顶栏实时跳秒，多人同时自动成组各自打卡',
                   trailing: notifStyle == LiveNotificationStyle.messaging
                       ? Icon(LucideIcons.check, size: 18, color: t.brandInk)
                       : null,
@@ -223,7 +223,7 @@ class _WidgetNotificationPageState extends ConsumerState<WidgetNotificationPage>
                       ? t.brandSoft
                       : t.paperDeep,
                   title: '自定义快捷卡片',
-                  subtitle: '顶栏展示状态与计时，右侧直接外露「完成打卡」按钮',
+                  subtitle: '左侧头像配右侧直出「完成打卡」按钮，多人各自独立卡片不误触',
                   trailing: notifStyle == LiveNotificationStyle.custom
                       ? Icon(LucideIcons.check, size: 18, color: t.brandInk)
                       : null,

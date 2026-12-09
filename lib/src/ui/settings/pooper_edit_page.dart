@@ -18,6 +18,7 @@ import '../widgets/app_notice.dart';
 import '../widgets/avatar_cropper_page.dart';
 import '../widgets/pooper_avatar.dart';
 import '../widgets/settings_widgets.dart';
+import '../widgets/sheet_shell.dart';
 import '../widgets/smooth_page_route.dart';
 import '../widgets/undo_snack_bar.dart';
 
@@ -600,25 +601,13 @@ class _PooperEditPageState extends ConsumerState<PooperEditPage> {
     final p = widget.pooper;
     if (p == null) return;
 
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('归档「${p.name}」？'),
-        content: const Text(
-          '归档后不再出现在新建选择列表中，桌面上绑定他的小组件会自动改为跟随默认成员；'
+    final ok = await showPoopConfirmDialog(
+      context,
+      title: '归档「${p.name}」？',
+      content: '归档后不再出现在新建选择列表中，桌面上绑定他的小组件会自动改为跟随默认成员；'
           '日历历史记录与统计照常保留，可随时在列表下方恢复。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text('确认归档', style: TextStyle(color: context.tokens.danger)),
-          ),
-        ],
-      ),
+      confirmLabel: '确认归档',
+      destructive: true,
     );
     if (ok != true || !context.mounted) return;
 
@@ -661,30 +650,15 @@ class _PooperEditPageState extends ConsumerState<PooperEditPage> {
     final recordCount = await db.countRecordsOf(p.id);
     if (!context.mounted) return;
 
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('彻底删除「${p.name}」？'),
-        content: Text(
-          recordCount > 0
-              ? 'TA 名下的 $recordCount 条记录会一并删掉，删除后可短时间内撤销恢复。\n\n'
-                  '如果只是不想再在打卡列表里看到他，请改用「归档」—— 历史记录会完整保留。'
-              : '「${p.name}」名下还没有任何记录，删除后可短时间内撤销恢复。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(
-              recordCount > 0 ? '永久删除 $recordCount 条' : '永久删除',
-              style: TextStyle(color: context.tokens.danger),
-            ),
-          ),
-        ],
-      ),
+    final ok = await showPoopConfirmDialog(
+      context,
+      title: '彻底删除「${p.name}」？',
+      content: recordCount > 0
+          ? 'TA 名下的 $recordCount 条记录会一并删掉，删除后可短时间内撤销恢复。\n\n'
+              '如果只是不想再在打卡列表里看到他，请改用「归档」—— 历史记录会完整保留。'
+          : '「${p.name}」名下还没有任何记录，删除后可短时间内撤销恢复。',
+      confirmLabel: recordCount > 0 ? '永久删除 $recordCount 条' : '永久删除',
+      destructive: true,
     );
     if (ok != true || !context.mounted) return;
 

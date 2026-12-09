@@ -18,8 +18,8 @@ import '../../state/data_refresh.dart';
 import '../../state/sync_state.dart';
 import '../../theme/tokens.dart';
 import '../widgets/app_notice.dart';
-import '../widgets/poop_button_icon.dart';
 import '../widgets/pooper_picker.dart';
+import '../widgets/settings_widgets.dart';
 import '../widgets/sheet_shell.dart';
 import '../widgets/time_card.dart';
 import '../widgets/undo_snack_bar.dart';
@@ -188,7 +188,7 @@ class _Body extends ConsumerWidget {
             // 按钮「关闭」，和「删除」等宽并列；顶部右上角本来也有个 ✕。
             flex: isOngoing ? 2 : 1,
             child: isOngoing
-                ? _DetailDoneButton(
+                ? RecordPrimaryButton(
                     label: '完成打卡',
                     onTap: () => _endNow(context, ref),
                   )
@@ -332,53 +332,24 @@ class _Body extends ConsumerWidget {
             const SizedBox(height: 14),
 
             // ---------------- 便便感受 ----------------
-            Row(
-              children: [
-                const SheetFieldLabel(
-                  text: '便便感受',
-                  trailing: '轻点切换',
-                ),
-                const Spacer(),
-                GestureDetector(
-                  onTap: () => _promptNewTopicForDetail(context, ref, r.id),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: t.brandSoft,
-                      borderRadius: BorderRadius.circular(99),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(LucideIcons.plus, size: 12, color: t.brandInk),
-                        const SizedBox(width: 3),
-                        Text(
-                          '自定义感受',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: t.brandInk,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
+            SheetFieldLabel(
+              text: '便便感受',
+              trailing: '轻点切换',
+              action: RecordAddTopicButton(
+                onTap: () => _promptNewTopicForDetail(context, ref, r.id),
+              ),
             ),
             if (templates.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              _DetailTopicGrid(
+              RecordTopicGrid(
                 templates: templates,
-                existingTagNotes: existingTagNotes,
+                selectedContents: existingTagNotes.keys.toSet(),
+                collapseThreshold: 7,
                 onToggleTag: (item) async {
                   unawaited(HapticFeedback.selectionClick());
                   final existing = existingTagNotes[item.content];
                   if (existing != null) {
-                    // 已有该主题，再次点击卸下
                     await ref.read(databaseProvider).deleteNote(existing.id);
                   } else {
-                    // 点击立即为记录打上该主题
                     await ref.read(databaseProvider).addNote(r.id, item.content);
                     await ref.read(databaseProvider).bumpNoteTemplate(item.content);
                   }
@@ -545,10 +516,12 @@ class _Body extends ConsumerWidget {
     WidgetRef ref,
     PoopNote n,
   ) async {
-    final text = await _promptText(
+    final text = await showPoopInputDialog(
       context,
       title: '改备注',
-      initial: n.content,
+      initialText: n.content,
+      hintText: '写点什么…',
+      maxLength: 200,
     );
     if (text == null) return;
     final ok = await ref.read(databaseProvider).updateNote(n.id, text);
@@ -668,46 +641,6 @@ class _Body extends ConsumerWidget {
   }
 }
 
-/// 单行文字编辑弹窗（改备注用）。空字符串会被拒绝，取消返回 null。
-Future<String?> _promptText(
-  BuildContext context, {
-  required String title,
-  required String initial,
-}) async {
-  final controller = TextEditingController(text: initial);
-  try {
-    return await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLines: null,
-          minLines: 2,
-          maxLength: 200,
-          decoration: const InputDecoration(hintText: '写点什么…'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () {
-              final t = controller.text.trim();
-              Navigator.of(ctx).pop(t.isEmpty ? null : t);
-            },
-            child: const Text('保存'),
-          ),
-        ],
-      ),
-    );
-  } finally {
-    controller.dispose();
-  }
-}
-
 /// 一条备注：时刻 + 内容 + 改/删。
 class _NoteRow extends StatelessWidget {
   const _NoteRow({
@@ -778,290 +711,6 @@ class _NoteRow extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-class _DetailDoneButton extends StatefulWidget {
-  const _DetailDoneButton({required this.onTap, this.label = '完 成'});
-
-  final VoidCallback onTap;
-
-  /// 按钮文案。进行中的记录是「完成打卡」（真的结束），否则是「完 成」（收尾关弹层）。
-  final String label;
-
-  @override
-  State<_DetailDoneButton> createState() => _DetailDoneButtonState();
-}
-
-class _DetailDoneButtonState extends State<_DetailDoneButton> {
-  bool _pressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = context.tokens;
-    return GestureDetector(
-      onTapDown: (_) => setState(() => _pressed = true),
-      onTapUp: (_) => setState(() => _pressed = false),
-      onTapCancel: () => setState(() => _pressed = false),
-      onTap: widget.onTap,
-      child: AnimatedScale(
-        scale: _pressed ? 0.96 : 1.0,
-        duration: PoopMotions.pressDuration,
-        curve: PoopMotions.pressCurve,
-        child: Container(
-          height: 48,
-          decoration: BoxDecoration(
-            gradient: t.brandGradient,
-            borderRadius: BorderRadius.circular(14),
-            boxShadow: t.brandShadow,
-          ),
-          alignment: Alignment.center,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const PoopButtonIcon.finish(size: 19, onDarkButton: true),
-              const SizedBox(width: 8),
-              Text(
-                widget.label,
-                style: displayStyle(
-                  size: 15,
-                  letterSpacing: 2,
-                  color: Colors.white,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 详情与修改弹窗中的排便主题胶囊（与新建页保持 100% 视觉语言一致）。
-class _DetailTopicChip extends StatefulWidget {
-  const _DetailTopicChip({
-    super.key,
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  State<_DetailTopicChip> createState() => _DetailTopicChipState();
-}
-
-class _DetailTopicChipState extends State<_DetailTopicChip> {
-  bool _pressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = context.tokens;
-    final isSelected = widget.selected;
-
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapDown: (_) => setState(() => _pressed = true),
-      onTapUp: (_) => setState(() => _pressed = false),
-      onTapCancel: () => setState(() => _pressed = false),
-      onTap: widget.onTap,
-      child: AnimatedScale(
-        scale: _pressed ? 0.94 : 1.0,
-        duration: const Duration(milliseconds: 110),
-        curve: Curves.easeOut,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOutCubic,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-          decoration: BoxDecoration(
-            // ⚠ 选中态不要再用 `gradient ↔ color` 来表达：
-            //   BoxDecoration.lerp 没法在渐变和纯色之间插值，切换时会硬切一下。
-            //   统一走 color，才能真的淡入淡出。
-            color: isSelected ? t.brandFill : t.paperDeep,
-            borderRadius: BorderRadius.circular(PoopRadii.pill),
-            border: Border.all(
-              color: isSelected ? t.brandFill : t.lineSoft,
-              width: 1.0,
-            ),
-            // 未选中也给一层完全透明的同参数阴影：让插值有起点，
-            // 选中时阴影是"长出来"的，而不是啪地出现。
-            boxShadow: [
-              BoxShadow(
-                color: t.brandFill.withValues(alpha: isSelected ? 0.28 : 0),
-                blurRadius: 7,
-                offset: const Offset(0, 2),
-              ),
-            ],
-          ),
-          // 文字颜色必须跟着一起过渡，否则胶囊变了色、字还在黑/白之间跳。
-          // 字重固定 w700：w600↔w800 会改变字宽，胶囊会跟着抽一下。
-          child: AnimatedDefaultTextStyle(
-            duration: const Duration(milliseconds: 180),
-            curve: Curves.easeOutCubic,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: isSelected ? Colors.white : t.ink,
-              letterSpacing: 0.2,
-            ),
-            child: Text(widget.label),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 支持已选置顶、默认紧凑折叠（最多 8 项）与平滑展开收起的排便主题网格。
-class _DetailTopicGrid extends StatefulWidget {
-  const _DetailTopicGrid({
-    required this.templates,
-    required this.existingTagNotes,
-    required this.onToggleTag,
-  });
-
-  final List<NoteTemplate> templates;
-  final Map<String, PoopNote> existingTagNotes;
-  final Future<void> Function(NoteTemplate item) onToggleTag;
-
-  @override
-  State<_DetailTopicGrid> createState() => _DetailTopicGridState();
-}
-
-class _DetailTopicGridState extends State<_DetailTopicGrid> {
-  bool _expanded = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = context.tokens;
-    // 顺序固定按模板原有的 sortOrder，**不因为选中而重排**。
-    //
-    // 早先会把已选项提到最前（初衷是折叠时别被藏住），但那样每点一下
-    // 整个 Wrap 都会重排：自己跳到第一格、其余胶囊集体左移。
-    // Wrap 没有可用的重排动画（它按顺序排版，不是 sliver / Flow），
-    // 于是观感就是"点一下全乱了" —— 这是胶囊动画显得奇怪的主要来源。
-    // 现在位置不动，只用颜色 + 阴影 + 文字颜色表达选中，反馈就干净了。
-    final sortedTemplates = widget.templates;
-
-    final hasOverflow = sortedTemplates.length > 8;
-
-    Widget wrapWidget = Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: [
-        for (final item in sortedTemplates)
-          _DetailTopicChip(
-            // 稳定标识：胶囊文案会和备注行文字重名，只靠 find.text 定位
-            // 会在"已选中"时同时命中两个 widget，没法写测试。
-            key: ValueKey('noteChip:${item.content}'),
-            label: item.content,
-            selected: widget.existingTagNotes.containsKey(item.content),
-            onTap: () => widget.onToggleTag(item),
-          ),
-      ],
-    );
-
-    if (!hasOverflow) {
-      return wrapWidget;
-    }
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        AnimatedSize(
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOutCubic,
-          alignment: Alignment.topCenter,
-          child: Stack(
-            clipBehavior: _expanded ? Clip.none : Clip.hardEdge,
-            children: [
-              // 折叠态保留完整 2 行高度（92px）且不缩进右侧宽度，前两行直接清晰可点
-              ConstrainedBox(
-                constraints: _expanded
-                    ? const BoxConstraints()
-                    : const BoxConstraints(maxHeight: 92),
-                child: ClipRect(
-                  clipBehavior: _expanded ? Clip.none : Clip.hardEdge,
-                  child: Padding(
-                    padding: EdgeInsets.only(bottom: _expanded ? 10 : 0),
-                    child: wrapWidget,
-                  ),
-                ),
-              ),
-              if (!_expanded)
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  height: 22,
-                  child: IgnorePointer(
-                    child: Container(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            t.paper.withValues(alpha: 0.0),
-                            t.paper.withValues(alpha: 0.92),
-                            t.paper,
-                          ],
-                          stops: const [0.0, 0.65, 1.0],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 6),
-        Center(
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () {
-              HapticFeedback.selectionClick();
-              setState(() => _expanded = !_expanded);
-            },
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              decoration: BoxDecoration(
-                color: _expanded ? t.paperDeep : t.brandSoft,
-                borderRadius: BorderRadius.circular(PoopRadii.pill),
-                border: Border.all(
-                  color: _expanded
-                      ? t.lineSoft
-                      : t.brand.withValues(alpha: 0.22),
-                  width: 0.8,
-                ),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    _expanded ? '收起感受' : '展开全部 (${sortedTemplates.length})',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: _expanded ? t.ink3 : t.brandInk,
-                    ),
-                  ),
-                  const SizedBox(width: 3),
-                  Icon(
-                    _expanded ? LucideIcons.chevronUp : LucideIcons.chevronDown,
-                    size: 13,
-                    color: _expanded ? t.ink3 : t.brandInk,
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ],
     );
   }
 }

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' as drift;
@@ -146,63 +145,54 @@ class SyncService {
     try {
       await prefs.setBool(kWidgetPendingPushKey, true);
       final mode = resolveActiveMode(prefs);
+      if (mode == SyncBackendMode.none) {
+        await prefs.setBool(kWidgetPendingPushKey, false);
+        return;
+      }
 
-      switch (mode) {
-        case SyncBackendMode.cloudflare:
-          final cfg = CloudflareSyncConfig.load(prefs);
-          if (!cfg.isConfigured || !cfg.autoSync) {
-            await prefs.setBool(kWidgetPendingPushKey, false);
-            return;
-          }
-          final outcome = await syncCloudflareNow(
-            db: db,
-            prefs: prefs,
-            config: cfg,
-          ).timeout(timeout);
-          if (outcome.success && !outcome.skipped) {
-            await cfg
-                .copyWith(
-                  lastServerSeq: outcome.newServerSeq ?? cfg.lastServerSeq,
-                  serverGeneration:
-                      outcome.newGeneration ?? cfg.serverGeneration,
-                  lastTombstoneSyncMs:
-                      outcome.newLastTombstoneSyncMs ?? cfg.lastTombstoneSyncMs,
-                  lastSyncAt: DateTime.now(),
-                  lastSyncStatus: outcome.statusLine,
-                )
-                .save(prefs);
-            await prefs.setBool(kWidgetPendingPushKey, false);
-          }
-          if (outcome.localChanged) {
-            await WidgetSyncManager.sync(db);
-          }
-
-        case SyncBackendMode.webdav:
-          final cfg = WebDavConfig.load(prefs);
-          if (!cfg.isConfigured || !cfg.autoSync) {
-            await prefs.setBool(kWidgetPendingPushKey, false);
-            return;
-          }
-          final outcome = await syncNow(
-            db: db,
-            prefs: prefs,
-            config: cfg,
-          ).timeout(timeout);
-          if (outcome.success && !outcome.skipped) {
-            await cfg
-                .copyWith(
-                  lastSyncAt: DateTime.now(),
-                  lastSyncStatus: outcome.statusLine,
-                )
-                .save(prefs);
-            await prefs.setBool(kWidgetPendingPushKey, false);
-          }
-          if (outcome.localChanged) {
-            await WidgetSyncManager.sync(db);
-          }
-
-        case SyncBackendMode.none:
+      SyncOutcome? outcome;
+      if (mode == SyncBackendMode.cloudflare) {
+        final cfg = CloudflareSyncConfig.load(prefs);
+        if (!cfg.isConfigured || !cfg.autoSync) {
           await prefs.setBool(kWidgetPendingPushKey, false);
+          return;
+        }
+        outcome = await syncCloudflareNow(db: db, prefs: prefs, config: cfg)
+            .timeout(timeout);
+        if (outcome.success && !outcome.skipped) {
+          await cfg
+              .copyWith(
+                lastServerSeq: outcome.newServerSeq ?? cfg.lastServerSeq,
+                serverGeneration: outcome.newGeneration ?? cfg.serverGeneration,
+                lastTombstoneSyncMs:
+                    outcome.newLastTombstoneSyncMs ?? cfg.lastTombstoneSyncMs,
+                lastSyncAt: DateTime.now(),
+                lastSyncStatus: outcome.statusLine,
+              )
+              .save(prefs);
+          await prefs.setBool(kWidgetPendingPushKey, false);
+        }
+      } else {
+        final cfg = WebDavConfig.load(prefs);
+        if (!cfg.isConfigured || !cfg.autoSync) {
+          await prefs.setBool(kWidgetPendingPushKey, false);
+          return;
+        }
+        outcome =
+            await syncNow(db: db, prefs: prefs, config: cfg).timeout(timeout);
+        if (outcome.success && !outcome.skipped) {
+          await cfg
+              .copyWith(
+                lastSyncAt: DateTime.now(),
+                lastSyncStatus: outcome.statusLine,
+              )
+              .save(prefs);
+          await prefs.setBool(kWidgetPendingPushKey, false);
+        }
+      }
+
+      if (outcome.localChanged) {
+        await WidgetSyncManager.sync(db);
       }
     } catch (e) {
       // 超时或离线时不中断后台收尾，保留 pending 标记与本地 outbox 等主进程恢复后补推
@@ -530,40 +520,24 @@ class SyncService {
 
         // 若在 pull 与 push 之间服务端 seq 被另一台设备先步推高，顺手补拉一次中间增量保证严格齐平
         if (pushRes.serverSeq > initialPull.serverSeq + 1) {
-          final catchUp = await client.pull(
+          var catchUp = await client.pull(
             since: initialPull.serverSeq,
             generation: latestGen,
           );
-          if (catchUp.generation > latestGen) {
+          if (catchUp.generation > latestGen) latestGen = catchUp.generation;
+          if (catchUp.resetRequired) {
+            catchUp = await client.pull(since: 0, generation: latestGen);
             latestGen = catchUp.generation;
           }
-          if (catchUp.resetRequired) {
-            final fullSnap = await client.pull(since: 0, generation: latestGen);
-            final fullDelta = _payloadToSnapshot(fullSnap);
-            if (fullDelta.isNotEmpty) {
-              final fullStats = await _withLocalWriteGuard(
-                () => db.transaction(
-                  () => _applyCloudflareDelta(db, fullDelta),
-                ),
-                runLocalWrite,
-              );
-              if (!fullStats.isNoop) localChanged = true;
-            }
-            latestSeq = fullSnap.serverSeq;
-            latestGen = fullSnap.generation;
-          } else {
-            final catchUpDelta = _payloadToSnapshot(catchUp);
-            if (catchUpDelta.isNotEmpty) {
-              final catchUpStats = await _withLocalWriteGuard(
-                () => db.transaction(
-                  () => _applyCloudflareDelta(db, catchUpDelta),
-                ),
-                runLocalWrite,
-              );
-              if (!catchUpStats.isNoop) localChanged = true;
-            }
-            latestSeq = catchUp.serverSeq;
+          final catchUpDelta = _payloadToSnapshot(catchUp);
+          if (catchUpDelta.isNotEmpty) {
+            final catchUpStats = await _withLocalWriteGuard(
+              () => db.transaction(() => _applyCloudflareDelta(db, catchUpDelta)),
+              runLocalWrite,
+            );
+            if (!catchUpStats.isNoop) localChanged = true;
           }
+          latestSeq = catchUp.serverSeq;
         }
       } else if (isInitialFullSync &&
           initialLocalSnapshot != null &&
@@ -635,74 +609,23 @@ class SyncService {
   }
 
   Future<void> _applyToDatabase(AppDatabase db, SyncMergeResult result) async {
-    // ---- 0. 处理被墓碑裁决需要从本地删除的人员（先清子记录与小组件绑定） ----
+    // ---- 0. 处理被墓碑裁决需要从本地删除的人员 ----
     if (result.pooperIdsToDelete.isNotEmpty) {
-      for (final pid in result.pooperIdsToDelete) {
-        await const WidgetBindingService().clearBindingsFor(pid);
-      }
-      final recIds = <String>[];
-      await _forEachChunk(result.pooperIdsToDelete, (chunk) async {
-        final rows = await (db.selectOnly(db.poopRecords)
-              ..addColumns([db.poopRecords.id])
-              ..where(db.poopRecords.pooperId.isIn(chunk)))
-            .map((r) => r.read(db.poopRecords.id)!)
-            .get();
-        recIds.addAll(rows);
-      });
-      if (recIds.isNotEmpty) {
-        await _forEachChunk(recIds, (chunk) async {
-          await (db.delete(db.poopNotes)
-                ..where((t) => t.recordId.isIn(chunk)))
-              .go();
-          await (db.delete(db.poopRecords)
-                ..where((t) => t.id.isIn(chunk)))
-              .go();
-        });
-      }
-      await _forEachChunk(result.pooperIdsToDelete, (chunk) async {
-        await (db.delete(db.poopers)..where((t) => t.id.isIn(chunk))).go();
-      });
+      await _cascadeDeletePoopers(db, result.pooperIdsToDelete);
     }
 
-    // ---- 1. 人员 ----
-    for (final p in result.poopersToWrite) {
-      final exists = await (db.select(db.poopers)
-                ..where((t) => t.id.equals(p.id)))
-              .getSingleOrNull() !=
-          null;
-
-      final fields = PoopersCompanion(
-        id: drift.Value(p.id),
-        name: drift.Value(p.name),
-        iconKey: drift.Value(p.iconKey),
-        avatarBlob: drift.Value(p.avatarBlob),
-        remark: drift.Value(p.remark),
-        archivedAt: drift.Value(p.archivedAt),
-        sortOrder: drift.Value(p.sortOrder),
-        createdAt: drift.Value(p.createdAt),
-        updatedAtMs: drift.Value(p.updatedAtMs),
-        archiveUpdatedAtMs: drift.Value(p.archiveUpdatedAtMs),
-      );
-
-      if (exists) {
-        await (db.update(db.poopers)..where((t) => t.id.equals(p.id)))
-            .write(fields);
-      } else {
-        await db.into(db.poopers).insert(fields);
-      }
-    }
-
-    // ---- 2. 记录 ----
-    // 即将被删/被指纹去重淘汰的记录先释放进行中占位锁（稍后步骤 4 再物理删除，保证先改嫁备注不受 CASCADE 牵连）
+    // ---- 1 & 2 & 3 & 5 & 6：使用共享批处理原语消除 N+1 往返 ----
     if (result.recordIdsToDelete.isNotEmpty) {
-      await (db.update(db.poopRecords)
-            ..where(
-              (t) =>
-                  t.id.isIn(result.recordIdsToDelete) &
-                  t.endedAt.isNull() &
-                  t.endUnknown.equals(false),
-            ))
-          .write(const PoopRecordsCompanion(endUnknown: drift.Value(true)));
+      await _forEachChunk(result.recordIdsToDelete, (chunk) async {
+        await (db.update(db.poopRecords)
+              ..where(
+                (t) =>
+                    t.id.isIn(chunk) &
+                    t.endedAt.isNull() &
+                    t.endUnknown.equals(false),
+              ))
+            .write(const PoopRecordsCompanion(endUnknown: drift.Value(true)));
+      });
     }
 
     final liveHolder = <String, String>{};
@@ -712,18 +635,30 @@ class SyncService {
       liveHolder[row.pooperId] = row.id;
     }
 
-    final ordered = [...result.recordsToWrite]..sort((a, b) {
+    final existingPooperIds = <String>{};
+    if (result.poopersToWrite.isNotEmpty) {
+      await _forEachChunk([for (final p in result.poopersToWrite) p.id], (chunk) async {
+        final rows = await (db.selectOnly(db.poopers)
+              ..addColumns([db.poopers.id])
+              ..where(db.poopers.id.isIn(chunk)))
+            .map((r) => r.read(db.poopers.id)!)
+            .get();
+        existingPooperIds.addAll(rows);
+      });
+    }
+
+    final orderedRecords = [...result.recordsToWrite]..sort((a, b) {
         final aLive = a.endedAt == null && !a.endUnknown;
         final bLive = b.endedAt == null && !b.endUnknown;
         if (aLive == bLive) return 0;
         return aLive ? 1 : -1;
       });
 
-    for (final r in ordered) {
+    final resolvedRecords = <PoopRecordsCompanion>[];
+    for (final r in orderedRecords) {
       var endedAt = r.endedAt;
       var endUnknown = r.endUnknown;
       final isLive = endedAt == null && !endUnknown;
-
       if (isLive) {
         final holder = liveHolder[r.pooperId];
         if (holder != null && holder != r.id) {
@@ -735,84 +670,86 @@ class SyncService {
       } else if (liveHolder[r.pooperId] == r.id) {
         liveHolder.remove(r.pooperId);
       }
-
-      await db.into(db.poopRecords).insertOnConflictUpdate(
-            PoopRecordsCompanion.insert(
-              id: drift.Value(r.id),
-              pooperId: r.pooperId,
-              startedAt: r.startedAt,
-              endedAt: drift.Value(endedAt),
-              endUnknown: drift.Value(endUnknown),
-              createdAt: drift.Value(r.createdAt),
-              updatedAtMs: drift.Value(r.updatedAtMs),
-            ),
-          );
+      resolvedRecords.add(
+        PoopRecordsCompanion.insert(
+          id: drift.Value(r.id),
+          pooperId: r.pooperId,
+          startedAt: r.startedAt,
+          endedAt: drift.Value(endedAt),
+          endUnknown: drift.Value(endUnknown),
+          createdAt: drift.Value(r.createdAt),
+          updatedAtMs: drift.Value(r.updatedAtMs),
+        ),
+      );
     }
 
-    // ---- 3. 备注 ----
-    for (final n in result.notesToWrite) {
-      await db.into(db.poopNotes).insertOnConflictUpdate(
-            PoopNotesCompanion.insert(
-              id: drift.Value(n.id),
-              recordId: n.recordId,
-              content: n.content,
-              notedAt: n.notedAt,
-              createdAt: drift.Value(n.createdAt),
-              updatedAtMs: drift.Value(n.updatedAtMs),
-            ),
-          );
-    }
+    await db.batch((b) {
+      for (final p in result.poopersToWrite) {
+        final fields = PoopersCompanion(
+          id: drift.Value(p.id),
+          name: drift.Value(p.name),
+          iconKey: drift.Value(p.iconKey),
+          avatarBlob: drift.Value(p.avatarBlob),
+          remark: drift.Value(p.remark),
+          archivedAt: drift.Value(p.archivedAt),
+          sortOrder: drift.Value(p.sortOrder),
+          createdAt: drift.Value(p.createdAt),
+          updatedAtMs: drift.Value(p.updatedAtMs),
+          archiveUpdatedAtMs: drift.Value(p.archiveUpdatedAtMs),
+        );
+        if (existingPooperIds.contains(p.id)) {
+          b.update(db.poopers, fields, where: (t) => t.id.equals(p.id));
+        } else {
+          b.insert(db.poopers, fields);
+        }
+      }
+      for (final t in result.templatesToWrite) {
+        b.insert(
+          db.noteTemplates,
+          NoteTemplatesCompanion.insert(
+            id: drift.Value(t.id),
+            content: t.content,
+            useCount: drift.Value(t.useCount),
+            sortOrder: drift.Value(t.sortOrder),
+            createdAt: drift.Value(t.createdAt),
+            updatedAtMs: drift.Value(t.updatedAtMs),
+          ),
+          mode: drift.InsertMode.insertOrReplace,
+        );
+      }
+      for (final key in result.tombstoneKeysToDelete) {
+        b.deleteWhere(
+          db.syncTombstones,
+          (t) => t.entityType.equals(key.$1) & t.entityId.equals(key.$2),
+        );
+      }
+    });
 
-    // ---- 4. 删除无效或去重淘汰项（必须在写完改嫁备注后执行） ----
-    if (result.noteIdsToDelete.isNotEmpty) {
-      await (db.delete(db.poopNotes)
-            ..where((t) => t.id.isIn(result.noteIdsToDelete)))
-          .go();
-    }
-    if (result.recordIdsToDelete.isNotEmpty) {
-      await (db.delete(db.poopRecords)
-            ..where((t) => t.id.isIn(result.recordIdsToDelete)))
-          .go();
-    }
-    if (result.templateIdsToDelete.isNotEmpty) {
-      await (db.delete(db.noteTemplates)
-            ..where((t) => t.id.isIn(result.templateIdsToDelete)))
-          .go();
-    }
+    await _bulkUpsertRecords(db, resolvedRecords);
+    await _bulkUpsertNotes(db, [
+      for (final n in result.notesToWrite)
+        PoopNotesCompanion.insert(
+          id: drift.Value(n.id),
+          recordId: n.recordId,
+          content: n.content,
+          notedAt: n.notedAt,
+          createdAt: drift.Value(n.createdAt),
+          updatedAtMs: drift.Value(n.updatedAtMs),
+        ),
+    ]);
+    await _bulkUpsertTombstones(db, [
+      for (final tomb in result.tombstonesToWrite)
+        SyncTombstonesCompanion.insert(
+          entityType: tomb.entityType,
+          entityId: tomb.entityId,
+          deletedAtMs: tomb.deletedAtMs,
+        ),
+    ]);
 
-    // ---- 5. 模板 ----
-    for (final t in result.templatesToWrite) {
-      await db.into(db.noteTemplates).insertOnConflictUpdate(
-            NoteTemplatesCompanion.insert(
-              id: drift.Value(t.id),
-              content: t.content,
-              useCount: drift.Value(t.useCount),
-              sortOrder: drift.Value(t.sortOrder),
-              createdAt: drift.Value(t.createdAt),
-              updatedAtMs: drift.Value(t.updatedAtMs),
-            ),
-          );
-    }
-
-    // ---- 6. 同步墓碑表 ----
-    for (final tomb in result.tombstonesToWrite) {
-      await db.into(db.syncTombstones).insert(
-            SyncTombstonesCompanion.insert(
-              entityType: tomb.entityType,
-              entityId: tomb.entityId,
-              deletedAtMs: tomb.deletedAtMs,
-            ),
-            mode: drift.InsertMode.insertOrReplace,
-          );
-    }
-    for (final key in result.tombstoneKeysToDelete) {
-      await (db.delete(db.syncTombstones)
-            ..where(
-              (t) =>
-                  t.entityType.equals(key.$1) & t.entityId.equals(key.$2),
-            ))
-          .go();
-    }
+    // ---- 4. 删除无效或去重淘汰项（必须在写完改嫁备注后分块执行） ----
+    await _deleteIds(db, db.poopNotes, db.poopNotes.id, result.noteIdsToDelete);
+    await _deleteIds(db, db.poopRecords, db.poopRecords.id, result.recordIdsToDelete);
+    await _deleteIds(db, db.noteTemplates, db.noteTemplates.id, result.templateIdsToDelete);
 
     // ---- 7. 收敛全局默认成员 ----
     final targetDefaultId = result.snapshot.poopers
@@ -840,6 +777,14 @@ class SyncService {
   //  Cloudflare D1 增量合流与打包推送工具
   // ==========================================================================
 
+  @visibleForTesting
+  Future<SyncMergeStats> applyCloudflareDeltaForTest(
+    AppDatabase db,
+    SyncSnapshot delta,
+  ) =>
+      db.transaction(() => _applyCloudflareDelta(db, delta));
+
+  /// 三段式批量增量合流：单次预加载 Map → 纯内存 LWW/墓碑/不变量决策 → `db.batch()` 批量落盘。
   Future<SyncMergeStats> _applyCloudflareDelta(
     AppDatabase db,
     SyncSnapshot delta,
@@ -857,160 +802,223 @@ class SyncService {
     var templatesUpdated = 0;
     var templatesDeleted = 0;
 
-    // 1. 应用远端墓碑（严格与本地当前 updatedAtMs 比对，本地有更晚操作时保留本地不删）
-    for (final tomb in delta.tombstones) {
-      final localTomb = await (db.select(db.syncTombstones)
-            ..where(
-              (t) =>
-                  t.entityType.equals(tomb.entityType) &
-                  t.entityId.equals(tomb.entityId),
-            ))
-          .getSingleOrNull();
+    // ======================================================================
+    //  阶段 1：按需批量预加载本地关联状态到内存 Map（消除循环内 N+1 SQL 往返）
+    // ======================================================================
+    final tombByKey = <String, SyncTombstone>{};
+    for (final t in await db.select(db.syncTombstones).get()) {
+      tombByKey['${t.entityType}#${t.entityId}'] = t;
+    }
 
+    final pooperById = <String, Pooper>{};
+    for (final p in await db.select(db.poopers).get()) {
+      pooperById[p.id] = p;
+    }
+
+    final templateById = <String, NoteTemplate>{};
+    final templateContentSet = <String>{};
+    var maxTplSort = -1;
+    for (final t in await db.select(db.noteTemplates).get()) {
+      templateById[t.id] = t;
+      templateContentSet.add(t.content);
+      if (t.sortOrder > maxTplSort) maxTplSort = t.sortOrder;
+    }
+
+    final neededRecordIds = <String>{
+      for (final t in delta.tombstones)
+        if (t.entityType == SyncEntityTypes.record) t.entityId,
+      for (final r in delta.records) r.id,
+      for (final n in delta.notes) n.recordId,
+    };
+    final tombPooperIds = <String>[
+      for (final t in delta.tombstones)
+        if (t.entityType == SyncEntityTypes.pooper) t.entityId,
+    ];
+
+    final recordById = <String, PoopRecord>{};
+    if (neededRecordIds.isNotEmpty) {
+      await _forEachChunk(neededRecordIds.toList(), (chunk) async {
+        for (final r in await (db.select(db.poopRecords)
+              ..where((t) => t.id.isIn(chunk)))
+            .get()) {
+          recordById[r.id] = r;
+        }
+      });
+    }
+    if (tombPooperIds.isNotEmpty) {
+      await _forEachChunk(tombPooperIds, (chunk) async {
+        for (final r in await (db.select(db.poopRecords)
+              ..where((t) => t.pooperId.isIn(chunk)))
+            .get()) {
+          recordById[r.id] = r;
+        }
+      });
+    }
+
+    // 预加载当前所有进行中记录，供活跃记录唯一性收敛使用
+    final liveByPooper = <String, PoopRecord>{};
+    for (final r in await (db.select(db.poopRecords)
+          ..where((t) => t.endedAt.isNull() & t.endUnknown.equals(false)))
+        .get()) {
+      liveByPooper[r.pooperId] = r;
+      recordById[r.id] = r;
+    }
+
+    final neededNoteIds = <String>{
+      for (final t in delta.tombstones)
+        if (t.entityType == SyncEntityTypes.note) t.entityId,
+      for (final n in delta.notes) n.id,
+    };
+    final noteById = <String, PoopNote>{};
+    if (neededNoteIds.isNotEmpty) {
+      await _forEachChunk(neededNoteIds.toList(), (chunk) async {
+        for (final n in await (db.select(db.poopNotes)
+              ..where((t) => t.id.isIn(chunk)))
+            .get()) {
+          noteById[n.id] = n;
+        }
+      });
+    }
+
+    // ======================================================================
+    //  阶段 2：纯内存决策（墓碑处理 → 成员 → 记录 → 备注 → 模板）
+    // ======================================================================
+    final tombstonesToUpsert = <SyncTombstonesCompanion>[];
+    final tombstoneKeysToDelete = <(String, String)>[];
+    final outboxKeysToDelete = <(String, String)>[];
+
+    final poopersToDelete = <String>[];
+    final recordsToDelete = <String>[];
+    final notesToDelete = <String>[];
+    final templatesToDelete = <String>[];
+
+    final poopersToInsert = <PoopersCompanion>[];
+    final poopersToUpdate = <(String, PoopersCompanion)>[];
+    final recordsToUpsert = <PoopRecordsCompanion>[];
+    final recordsToReleaseLock = <(String, int)>[];
+    final notesToUpsert = <PoopNotesCompanion>[];
+    final templatesToInsert = <NoteTemplatesCompanion>[];
+    final templatesToUpdate = <(String, NoteTemplatesCompanion)>[];
+
+    // 2.1 应用远端墓碑
+    for (final tomb in delta.tombstones) {
+      final tKey = '${tomb.entityType}#${tomb.entityId}';
+      final localTomb = tombByKey[tKey];
       if (localTomb == null || tomb.deletedAtMs > localTomb.deletedAtMs) {
-        await db.into(db.syncTombstones).insert(
-              SyncTombstonesCompanion.insert(
-                entityType: tomb.entityType,
-                entityId: tomb.entityId,
-                deletedAtMs: tomb.deletedAtMs,
-              ),
-              mode: drift.InsertMode.insertOrReplace,
-            );
+        tombByKey[tKey] = SyncTombstone(
+          entityType: tomb.entityType,
+          entityId: tomb.entityId,
+          deletedAtMs: tomb.deletedAtMs,
+        );
+        tombstonesToUpsert.add(
+          SyncTombstonesCompanion.insert(
+            entityType: tomb.entityType,
+            entityId: tomb.entityId,
+            deletedAtMs: tomb.deletedAtMs,
+          ),
+        );
       }
 
       switch (tomb.entityType) {
         case SyncEntityTypes.pooper:
-          final existing = await (db.select(db.poopers)
-                ..where((t) => t.id.equals(tomb.entityId)))
-              .getSingleOrNull();
+          final existing = pooperById[tomb.entityId];
           if (existing != null && existing.updatedAtMs <= tomb.deletedAtMs) {
             await const WidgetBindingService().clearBindingsFor(existing.id);
-            final recIds = await (db.selectOnly(db.poopRecords)
-                  ..addColumns([db.poopRecords.id])
-                  ..where(db.poopRecords.pooperId.equals(existing.id)))
-                .map((r) => r.read(db.poopRecords.id)!)
-                .get();
-            if (recIds.isNotEmpty) {
-              await _forEachChunk(recIds, (chunk) async {
-                await (db.delete(db.poopNotes)
-                      ..where((t) => t.recordId.isIn(chunk)))
-                    .go();
-                await (db.delete(db.poopRecords)
-                      ..where((t) => t.id.isIn(chunk)))
-                    .go();
-              });
+            final childRecs = recordById.values
+                .where((r) => r.pooperId == existing.id)
+                .map((r) => r.id)
+                .toList();
+            for (final rid in childRecs) {
+              recordById.remove(rid);
+              recordsToDelete.add(rid);
             }
-            await (db.delete(db.poopers)
-                  ..where((t) => t.id.equals(existing.id)))
-                .go();
-            await (db.delete(db.syncOutbox)
-                  ..where(
-                    (t) =>
-                        t.entityType.equals(SyncEntityTypes.pooper) &
-                        t.entityId.equals(existing.id),
-                  ))
-                .go();
+            liveByPooper.remove(existing.id);
+            pooperById.remove(existing.id);
+            poopersToDelete.add(existing.id);
+            outboxKeysToDelete.add((SyncEntityTypes.pooper, existing.id));
             poopersDeleted++;
           }
         case SyncEntityTypes.record:
-          final existing = await (db.select(db.poopRecords)
-                ..where((t) => t.id.equals(tomb.entityId)))
-              .getSingleOrNull();
+          final existing = recordById[tomb.entityId];
           if (existing != null && existing.updatedAtMs <= tomb.deletedAtMs) {
-            await (db.delete(db.poopRecords)
-                  ..where((t) => t.id.equals(existing.id)))
-                .go();
-            await (db.delete(db.syncOutbox)
-                  ..where(
-                    (t) =>
-                        t.entityType.equals(SyncEntityTypes.record) &
-                        t.entityId.equals(existing.id),
-                  ))
-                .go();
+            if (liveByPooper[existing.pooperId]?.id == existing.id) {
+              liveByPooper.remove(existing.pooperId);
+            }
+            recordById.remove(existing.id);
+            recordsToDelete.add(existing.id);
+            outboxKeysToDelete.add((SyncEntityTypes.record, existing.id));
             recordsDeleted++;
           }
         case SyncEntityTypes.note:
-          final existing = await (db.select(db.poopNotes)
-                ..where((t) => t.id.equals(tomb.entityId)))
-              .getSingleOrNull();
+          final existing = noteById[tomb.entityId];
           if (existing != null && existing.updatedAtMs <= tomb.deletedAtMs) {
-            await (db.delete(db.poopNotes)
-                  ..where((t) => t.id.equals(existing.id)))
-                .go();
-            await (db.delete(db.syncOutbox)
-                  ..where(
-                    (t) =>
-                        t.entityType.equals(SyncEntityTypes.note) &
-                        t.entityId.equals(existing.id),
-                  ))
-                .go();
+            noteById.remove(existing.id);
+            notesToDelete.add(existing.id);
+            outboxKeysToDelete.add((SyncEntityTypes.note, existing.id));
             notesDeleted++;
           }
         case SyncEntityTypes.template:
-          final existing = await (db.select(db.noteTemplates)
-                ..where((t) => t.id.equals(tomb.entityId)))
-              .getSingleOrNull();
+          final existing = templateById[tomb.entityId];
           if (existing != null && existing.updatedAtMs <= tomb.deletedAtMs) {
-            await (db.delete(db.noteTemplates)
-                  ..where((t) => t.id.equals(existing.id)))
-                .go();
-            await (db.delete(db.syncOutbox)
-                  ..where(
-                    (t) =>
-                        t.entityType.equals(SyncEntityTypes.template) &
-                        t.entityId.equals(existing.id),
-                  ))
-                .go();
+            templateById.remove(existing.id);
+            templatesToDelete.add(existing.id);
+            outboxKeysToDelete.add((SyncEntityTypes.template, existing.id));
             templatesDeleted++;
           }
       }
     }
 
-    // 2. 应用远端成员变更
+    // 2.2 应用远端成员变更
+    var nextPooperSort = pooperById.isEmpty
+        ? 0
+        : pooperById.values
+                .map((p) => p.sortOrder)
+                .reduce((a, b) => a > b ? a : b) +
+            1;
     for (final p in delta.poopers) {
-      final tomb = await (db.select(db.syncTombstones)
-            ..where(
-              (t) =>
-                  t.entityType.equals(SyncEntityTypes.pooper) &
-                  t.entityId.equals(p.id),
-            ))
-          .getSingleOrNull();
-      if (tomb != null && tomb.deletedAtMs >= p.updatedAtMs) continue;
+      final tKey = '${SyncEntityTypes.pooper}#${p.id}';
+      final tomb = tombByKey[tKey];
+      final effectiveMs = p.updatedAtMs > p.archiveUpdatedAtMs
+          ? p.updatedAtMs
+          : p.archiveUpdatedAtMs;
+      if (tomb != null && tomb.deletedAtMs >= effectiveMs) continue;
       if (tomb != null) {
-        await (db.delete(db.syncTombstones)
-              ..where(
-                (t) =>
-                    t.entityType.equals(SyncEntityTypes.pooper) &
-                    t.entityId.equals(p.id),
-              ))
-            .go();
+        tombByKey.remove(tKey);
+        tombstoneKeysToDelete.add((SyncEntityTypes.pooper, p.id));
       }
 
-      final existing = await (db.select(db.poopers)
-            ..where((t) => t.id.equals(p.id)))
-          .getSingleOrNull();
+      final existing = pooperById[p.id];
       if (existing == null) {
-        // 默认成员与成员排序为纯本地偏好：远端新增成员不抢占本机默认，排序顺延至末尾
-        final maxSortRow = await (db.selectOnly(db.poopers)
-              ..addColumns([db.poopers.sortOrder.max()]))
-            .getSingleOrNull();
-        final nextSort =
-            (maxSortRow?.read(db.poopers.sortOrder.max()) ?? -1) + 1;
-        await db.into(db.poopers).insert(
-              PoopersCompanion.insert(
-                id: drift.Value(p.id),
-                name: p.name,
-                iconKey: drift.Value(p.iconKey),
-                avatarBlob: drift.Value(p.avatarBlob),
-                remark: drift.Value(p.remark),
-                isDefault: const drift.Value(false),
-                archivedAt: drift.Value(p.archivedAt),
-                sortOrder: drift.Value(nextSort),
-                createdAt: drift.Value(p.createdAt),
-                updatedAtMs: drift.Value(p.updatedAtMs),
-                archiveUpdatedAtMs: drift.Value(p.archiveUpdatedAtMs),
-              ),
-            );
+        final avatar = p.avatarBlob;
+        final sort = nextPooperSort++;
+        poopersToInsert.add(
+          PoopersCompanion.insert(
+            id: drift.Value(p.id),
+            name: p.name,
+            iconKey: drift.Value(p.iconKey),
+            avatarBlob: drift.Value(avatar),
+            remark: drift.Value(p.remark),
+            isDefault: const drift.Value(false),
+            archivedAt: drift.Value(p.archivedAt),
+            sortOrder: drift.Value(sort),
+            createdAt: drift.Value(p.createdAt),
+            updatedAtMs: drift.Value(p.updatedAtMs),
+            archiveUpdatedAtMs: drift.Value(p.archiveUpdatedAtMs),
+          ),
+        );
+        pooperById[p.id] = Pooper(
+          id: p.id,
+          name: p.name,
+          iconKey: p.iconKey,
+          avatarBlob: avatar,
+          remark: p.remark,
+          isDefault: false,
+          archivedAt: p.archivedAt,
+          sortOrder: sort,
+          createdAt: p.createdAt,
+          updatedAtMs: p.updatedAtMs,
+          archiveUpdatedAtMs: p.archiveUpdatedAtMs,
+        );
         poopersAdded++;
       } else {
         final updateProfile = p.updatedAtMs > existing.updatedAtMs;
@@ -1022,82 +1030,62 @@ class SyncService {
           final nextArchiveMs = updateArchive
               ? p.archiveUpdatedAtMs
               : existing.archiveUpdatedAtMs;
-          // 若当前本地默认成员被远端新归档，先释放默认标记，末尾由 ensureDefaultPooper 顺延
           final keepDefault = existing.isDefault && nextArchivedAt == null;
-          await (db.update(db.poopers)..where((t) => t.id.equals(p.id))).write(
+          final nextName = updateProfile ? p.name : existing.name;
+          final nextIcon = updateProfile ? p.iconKey : existing.iconKey;
+          final nextAvatar =
+              updateProfile ? p.avatarBlob : existing.avatarBlob;
+          final nextRemark = updateProfile ? p.remark : existing.remark;
+          final nextUpdatedMs =
+              updateProfile ? p.updatedAtMs : existing.updatedAtMs;
+
+          poopersToUpdate.add((
+            p.id,
             PoopersCompanion(
-              name: drift.Value(updateProfile ? p.name : existing.name),
-              iconKey:
-                  drift.Value(updateProfile ? p.iconKey : existing.iconKey),
-              avatarBlob: drift.Value(
-                updateProfile ? p.avatarBlob : existing.avatarBlob,
-              ),
-              remark: drift.Value(updateProfile ? p.remark : existing.remark),
+              name: drift.Value(nextName),
+              iconKey: drift.Value(nextIcon),
+              avatarBlob: drift.Value(nextAvatar),
+              remark: drift.Value(nextRemark),
               isDefault: drift.Value(keepDefault),
               archivedAt: drift.Value(nextArchivedAt),
-              updatedAtMs: drift.Value(
-                updateProfile ? p.updatedAtMs : existing.updatedAtMs,
-              ),
+              updatedAtMs: drift.Value(nextUpdatedMs),
               archiveUpdatedAtMs: drift.Value(nextArchiveMs),
             ),
+          ));
+          pooperById[p.id] = Pooper(
+            id: p.id,
+            name: nextName,
+            iconKey: nextIcon,
+            avatarBlob: nextAvatar,
+            remark: nextRemark,
+            isDefault: keepDefault,
+            archivedAt: nextArchivedAt,
+            sortOrder: existing.sortOrder,
+            createdAt: existing.createdAt,
+            updatedAtMs: nextUpdatedMs,
+            archiveUpdatedAtMs: nextArchiveMs,
           );
           poopersUpdated++;
         }
       }
     }
 
-    // 3. 应用远端记录变更
-    final liveHolder = <String, String>{};
-    for (final row in await (db.select(db.poopRecords)
-          ..where((t) => t.endedAt.isNull() & t.endUnknown.equals(false)))
-        .get()) {
-      liveHolder[row.pooperId] = row.id;
-    }
-
+    // 2.3 应用远端记录变更
     final sortedRecords = [...delta.records]
       ..sort((a, b) => b.startedAt.compareTo(a.startedAt));
     for (final r in sortedRecords) {
-      final tomb = await (db.select(db.syncTombstones)
-            ..where(
-              (t) =>
-                  t.entityType.equals(SyncEntityTypes.record) &
-                  t.entityId.equals(r.id),
-            ))
-          .getSingleOrNull();
+      final tKey = '${SyncEntityTypes.record}#${r.id}';
+      final tomb = tombByKey[tKey];
       if (tomb != null && tomb.deletedAtMs >= r.updatedAtMs) continue;
 
-      final owner = await (db.select(db.poopers)
-            ..where((t) => t.id.equals(r.pooperId)))
-          .getSingleOrNull();
-      if (owner == null) continue;
-
-      // 归档保护：成员归档后远端新增更晚记录时唤醒成员
-      if (owner.archivedAt != null &&
-          r.updatedAtMs > owner.archivedAt!.toUtc().millisecondsSinceEpoch) {
-        await (db.update(db.poopers)..where((t) => t.id.equals(owner.id))).write(
-          PoopersCompanion(
-            archivedAt: const drift.Value(null),
-            updatedAtMs: drift.Value(
-              r.updatedAtMs > owner.updatedAtMs ? r.updatedAtMs : owner.updatedAtMs,
-            ),
-          ),
-        );
-      }
+      if (!pooperById.containsKey(r.pooperId)) continue;
 
       if (tomb != null) {
-        await (db.delete(db.syncTombstones)
-              ..where(
-                (t) =>
-                    t.entityType.equals(SyncEntityTypes.record) &
-                    t.entityId.equals(r.id),
-              ))
-            .go();
+        tombByKey.remove(tKey);
+        tombstoneKeysToDelete.add((SyncEntityTypes.record, r.id));
       }
 
-      final existing = await (db.select(db.poopRecords)
-            ..where((t) => t.id.equals(r.id)))
-          .getSingleOrNull();
-
+      final existing = recordById[r.id];
       if (existing != null && r.updatedAtMs <= existing.updatedAtMs) {
         continue;
       }
@@ -1107,45 +1095,64 @@ class SyncService {
       final isLive = endedAt == null && !endUnknown;
 
       if (isLive) {
-        final holderId = liveHolder[r.pooperId];
-        if (holderId != null && holderId != r.id) {
-          final holderRow = await (db.select(db.poopRecords)
-                ..where((t) => t.id.equals(holderId)))
-              .getSingleOrNull();
-          if (holderRow != null && r.startedAt.isAfter(holderRow.startedAt)) {
-            // 新拉来的记录开始更晚：将原有本地进行中转为未记结束
-            await (db.update(db.poopRecords)
-                  ..where((t) => t.id.equals(holderId)))
-                .write(
-              PoopRecordsCompanion(
-                endedAt: const drift.Value(null),
-                endUnknown: const drift.Value(true),
-                updatedAtMs: drift.Value(db.nextUpdatedAtMs(holderRow.updatedAtMs)),
-              ),
+        final holder = liveByPooper[r.pooperId];
+        if (holder != null && holder.id != r.id) {
+          if (r.startedAt.isAfter(holder.startedAt)) {
+            final bumpedMs = db.nextUpdatedAtMs(holder.updatedAtMs);
+            recordsToReleaseLock.add((holder.id, bumpedMs));
+            recordById[holder.id] = holder.copyWith(
+              endedAt: const drift.Value(null),
+              endUnknown: true,
+              updatedAtMs: bumpedMs,
             );
-            liveHolder[r.pooperId] = r.id;
+            liveByPooper[r.pooperId] = PoopRecord(
+              id: r.id,
+              pooperId: r.pooperId,
+              startedAt: r.startedAt,
+              endedAt: null,
+              endUnknown: false,
+              createdAt: r.createdAt,
+              updatedAtMs: r.updatedAtMs,
+            );
           } else {
             endUnknown = true;
             endedAt = null;
           }
         } else {
-          liveHolder[r.pooperId] = r.id;
+          liveByPooper[r.pooperId] = PoopRecord(
+            id: r.id,
+            pooperId: r.pooperId,
+            startedAt: r.startedAt,
+            endedAt: null,
+            endUnknown: false,
+            createdAt: r.createdAt,
+            updatedAtMs: r.updatedAtMs,
+          );
         }
-      } else if (liveHolder[r.pooperId] == r.id) {
-        liveHolder.remove(r.pooperId);
+      } else if (liveByPooper[r.pooperId]?.id == r.id) {
+        liveByPooper.remove(r.pooperId);
       }
 
-      await db.into(db.poopRecords).insertOnConflictUpdate(
-            PoopRecordsCompanion.insert(
-              id: drift.Value(r.id),
-              pooperId: r.pooperId,
-              startedAt: r.startedAt,
-              endedAt: drift.Value(endedAt),
-              endUnknown: drift.Value(endUnknown),
-              createdAt: drift.Value(r.createdAt),
-              updatedAtMs: drift.Value(r.updatedAtMs),
-            ),
-          );
+      recordsToUpsert.add(
+        PoopRecordsCompanion.insert(
+          id: drift.Value(r.id),
+          pooperId: r.pooperId,
+          startedAt: r.startedAt,
+          endedAt: drift.Value(endedAt),
+          endUnknown: drift.Value(endUnknown),
+          createdAt: drift.Value(r.createdAt),
+          updatedAtMs: drift.Value(r.updatedAtMs),
+        ),
+      );
+      recordById[r.id] = PoopRecord(
+        id: r.id,
+        pooperId: r.pooperId,
+        startedAt: r.startedAt,
+        endedAt: endedAt,
+        endUnknown: endUnknown,
+        createdAt: r.createdAt,
+        updatedAtMs: r.updatedAtMs,
+      );
       if (existing == null) {
         recordsAdded++;
       } else {
@@ -1153,50 +1160,41 @@ class SyncService {
       }
     }
 
-    // 4. 应用远端备注变更
+    // 2.4 应用远端备注变更
     for (final n in delta.notes) {
-      final tomb = await (db.select(db.syncTombstones)
-            ..where(
-              (t) =>
-                  t.entityType.equals(SyncEntityTypes.note) &
-                  t.entityId.equals(n.id),
-            ))
-          .getSingleOrNull();
+      final tKey = '${SyncEntityTypes.note}#${n.id}';
+      final tomb = tombByKey[tKey];
       if (tomb != null && tomb.deletedAtMs >= n.updatedAtMs) continue;
-
-      final recExists = await (db.select(db.poopRecords)
-                ..where((t) => t.id.equals(n.recordId)))
-              .getSingleOrNull() !=
-          null;
-      if (!recExists) continue;
+      if (!recordById.containsKey(n.recordId)) continue;
 
       if (tomb != null) {
-        await (db.delete(db.syncTombstones)
-              ..where(
-                (t) =>
-                    t.entityType.equals(SyncEntityTypes.note) &
-                    t.entityId.equals(n.id),
-              ))
-            .go();
+        tombByKey.remove(tKey);
+        tombstoneKeysToDelete.add((SyncEntityTypes.note, n.id));
       }
 
-      final existing = await (db.select(db.poopNotes)
-            ..where((t) => t.id.equals(n.id)))
-          .getSingleOrNull();
+      final existing = noteById[n.id];
       if (existing != null && n.updatedAtMs <= existing.updatedAtMs) {
         continue;
       }
 
-      await db.into(db.poopNotes).insertOnConflictUpdate(
-            PoopNotesCompanion.insert(
-              id: drift.Value(n.id),
-              recordId: n.recordId,
-              content: n.content,
-              notedAt: n.notedAt,
-              createdAt: drift.Value(n.createdAt),
-              updatedAtMs: drift.Value(n.updatedAtMs),
-            ),
-          );
+      notesToUpsert.add(
+        PoopNotesCompanion.insert(
+          id: drift.Value(n.id),
+          recordId: n.recordId,
+          content: n.content,
+          notedAt: n.notedAt,
+          createdAt: drift.Value(n.createdAt),
+          updatedAtMs: drift.Value(n.updatedAtMs),
+        ),
+      );
+      noteById[n.id] = PoopNote(
+        id: n.id,
+        recordId: n.recordId,
+        content: n.content,
+        notedAt: n.notedAt,
+        createdAt: n.createdAt,
+        updatedAtMs: n.updatedAtMs,
+      );
       if (existing == null) {
         notesAdded++;
       } else {
@@ -1204,69 +1202,115 @@ class SyncService {
       }
     }
 
-    // 5. 应用远端快捷模板变更
+    // 2.5 应用远端快捷模板变更
     for (final tpl in delta.templates) {
-      final tomb = await (db.select(db.syncTombstones)
-            ..where(
-              (t) =>
-                  t.entityType.equals(SyncEntityTypes.template) &
-                  t.entityId.equals(tpl.id),
-            ))
-          .getSingleOrNull();
+      final tKey = '${SyncEntityTypes.template}#${tpl.id}';
+      final tomb = tombByKey[tKey];
       if (tomb != null && tomb.deletedAtMs >= tpl.updatedAtMs) continue;
-
       if (tomb != null) {
-        await (db.delete(db.syncTombstones)
-              ..where(
-                (t) =>
-                    t.entityType.equals(SyncEntityTypes.template) &
-                    t.entityId.equals(tpl.id),
-              ))
-            .go();
+        tombByKey.remove(tKey);
+        tombstoneKeysToDelete.add((SyncEntityTypes.template, tpl.id));
       }
 
-      final existing = await (db.select(db.noteTemplates)
-            ..where((t) => t.id.equals(tpl.id)))
-          .getSingleOrNull();
+      final existing = templateById[tpl.id];
       if (existing != null && tpl.updatedAtMs <= existing.updatedAtMs) {
         continue;
       }
 
-      // 若按 ID 没找到但已有同文字不同 ID 的模板，直接跳过（useCount 为本地统计，不再合并覆盖）
       if (existing == null) {
-        final byContent = await (db.select(db.noteTemplates)
-              ..where((t) => t.content.equals(tpl.content)))
-            .getSingleOrNull();
-        if (byContent != null) {
-          continue;
-        }
-        final maxSortRow = await (db.selectOnly(db.noteTemplates)
-              ..addColumns([db.noteTemplates.sortOrder.max()]))
-            .getSingleOrNull();
-        final nextSort =
-            (maxSortRow?.read(db.noteTemplates.sortOrder.max()) ?? -1) + 1;
-        await db.into(db.noteTemplates).insert(
-              NoteTemplatesCompanion.insert(
-                id: drift.Value(tpl.id),
-                content: tpl.content,
-                useCount: const drift.Value(0),
-                sortOrder: drift.Value(nextSort),
-                createdAt: drift.Value(tpl.createdAt),
-                updatedAtMs: drift.Value(tpl.updatedAtMs),
-              ),
-            );
+        if (templateContentSet.contains(tpl.content)) continue;
+        final nextSort = ++maxTplSort;
+        templatesToInsert.add(
+          NoteTemplatesCompanion.insert(
+            id: drift.Value(tpl.id),
+            content: tpl.content,
+            useCount: const drift.Value(0),
+            sortOrder: drift.Value(nextSort),
+            createdAt: drift.Value(tpl.createdAt),
+            updatedAtMs: drift.Value(tpl.updatedAtMs),
+          ),
+        );
+        templateContentSet.add(tpl.content);
+        templateById[tpl.id] = NoteTemplate(
+          id: tpl.id,
+          content: tpl.content,
+          useCount: 0,
+          sortOrder: nextSort,
+          createdAt: tpl.createdAt,
+          updatedAtMs: tpl.updatedAtMs,
+        );
         templatesAdded++;
       } else {
-        await (db.update(db.noteTemplates)..where((t) => t.id.equals(tpl.id)))
-            .write(
+        templatesToUpdate.add((
+          tpl.id,
           NoteTemplatesCompanion(
             content: drift.Value(tpl.content),
             updatedAtMs: drift.Value(tpl.updatedAtMs),
           ),
+        ));
+        templateById[tpl.id] = existing.copyWith(
+          content: tpl.content,
+          updatedAtMs: tpl.updatedAtMs,
         );
         templatesUpdated++;
       }
     }
+
+    // ======================================================================
+    //  阶段 3：批量落盘（先清理外键子表与活跃锁，再调用共享批处理原语写入实体）
+    // ======================================================================
+    await _deleteIds(db, db.poopNotes, db.poopNotes.id, notesToDelete);
+    if (recordsToDelete.isNotEmpty) {
+      await _forEachChunk(recordsToDelete, (chunk) async {
+        await (db.delete(db.poopNotes)..where((t) => t.recordId.isIn(chunk)))
+            .go();
+        await (db.delete(db.poopRecords)..where((t) => t.id.isIn(chunk))).go();
+      });
+    }
+    await _deleteIds(db, db.poopers, db.poopers.id, poopersToDelete);
+    await _deleteIds(db, db.noteTemplates, db.noteTemplates.id, templatesToDelete);
+
+    await db.batch((b) {
+      for (final key in tombstoneKeysToDelete) {
+        b.deleteWhere(
+          db.syncTombstones,
+          (t) => t.entityType.equals(key.$1) & t.entityId.equals(key.$2),
+        );
+      }
+      for (final key in outboxKeysToDelete) {
+        b.deleteWhere(
+          db.syncOutbox,
+          (t) => t.entityType.equals(key.$1) & t.entityId.equals(key.$2),
+        );
+      }
+      for (final item in poopersToInsert) {
+        b.insert(db.poopers, item);
+      }
+      for (final (id, comp) in poopersToUpdate) {
+        b.update(db.poopers, comp, where: (t) => t.id.equals(id));
+      }
+      for (final (id, bumpedMs) in recordsToReleaseLock) {
+        b.update(
+          db.poopRecords,
+          PoopRecordsCompanion(
+            endedAt: const drift.Value(null),
+            endUnknown: const drift.Value(true),
+            updatedAtMs: drift.Value(bumpedMs),
+          ),
+          where: (t) => t.id.equals(id),
+        );
+      }
+      for (final item in templatesToInsert) {
+        b.insert(db.noteTemplates, item);
+      }
+      for (final (id, comp) in templatesToUpdate) {
+        b.update(db.noteTemplates, comp, where: (t) => t.id.equals(id));
+      }
+    });
+
+    await _bulkUpsertTombstones(db, tombstonesToUpsert);
+    await _bulkUpsertRecords(db, recordsToUpsert);
+    await _bulkUpsertNotes(db, notesToUpsert);
 
     await db.ensureDefaultPooper();
 
@@ -1442,55 +1486,8 @@ class SyncService {
     final notesJson = <Map<String, dynamic>>[];
     final templatesJson = <Map<String, dynamic>>[];
     final tombstonesJson = <Map<String, dynamic>>[
-      for (final t in tombstones)
-        {
-          'entityType': t.entityType,
-          'entityId': t.entityId,
-          'deletedAtMs': t.deletedAtMs,
-        },
+      for (final t in tombstones) t.toJsonMap(),
     ];
-
-    Map<String, dynamic> pooperToCfMap(BackupPooper p) => {
-          'id': p.id,
-          'name': p.name,
-          'iconKey': p.iconKey,
-          'avatarBlobBase64': p.avatarBlobBase64,
-          'remark': p.remark,
-          'isDefault': p.isDefault,
-          'archivedAtMs': p.archivedAt?.toUtc().millisecondsSinceEpoch,
-          'sortOrder': p.sortOrder,
-          'createdAtMs': p.createdAt.toUtc().millisecondsSinceEpoch,
-          'updatedAtMs': p.updatedAtMs,
-          'archiveUpdatedAtMs': p.archiveUpdatedAtMs,
-        };
-
-    Map<String, dynamic> recordToCfMap(BackupRecord r) => {
-          'id': r.id,
-          'pooperId': r.pooperId,
-          'startedAtMs': r.startedAt.toUtc().millisecondsSinceEpoch,
-          'endedAtMs': r.endedAt?.toUtc().millisecondsSinceEpoch,
-          'endUnknown': r.endUnknown,
-          'createdAtMs': r.createdAt.toUtc().millisecondsSinceEpoch,
-          'updatedAtMs': r.updatedAtMs,
-        };
-
-    Map<String, dynamic> noteToCfMap(BackupNote n) => {
-          'id': n.id,
-          'recordId': n.recordId,
-          'content': n.content,
-          'notedAtMs': n.notedAt.toUtc().millisecondsSinceEpoch,
-          'createdAtMs': n.createdAt.toUtc().millisecondsSinceEpoch,
-          'updatedAtMs': n.updatedAtMs,
-        };
-
-    Map<String, dynamic> templateToCfMap(BackupNoteTemplate t) => {
-          'id': t.id,
-          'content': t.content,
-          'useCount': t.useCount,
-          'sortOrder': t.sortOrder,
-          'createdAtMs': t.createdAt.toUtc().millisecondsSinceEpoch,
-          'updatedAtMs': t.updatedAtMs,
-        };
 
     if (isInitialFullSync && fullSnapshot != null) {
       // 首次接入仅推送云端尚未齐平的条目，节省带宽与不必要的 seq 跳动
@@ -1505,136 +1502,73 @@ class SyncService {
         if (rp == null ||
             p.updatedAtMs > rp.updatedAtMs ||
             p.archiveUpdatedAtMs > rp.archiveUpdatedAtMs) {
-          poopersJson.add(pooperToCfMap(p));
+          poopersJson.add(p.toCloudflareJson());
         }
       }
       for (final r in fullSnapshot.records) {
         final rr = remoteRecords[r.id];
         if (rr == null || r.updatedAtMs > rr.updatedAtMs) {
-          recordsJson.add(recordToCfMap(r));
+          recordsJson.add(r.toCloudflareJson());
         }
       }
       for (final n in fullSnapshot.notes) {
         final rn = remoteNotes[n.id];
         if (rn == null || n.updatedAtMs > rn.updatedAtMs) {
-          notesJson.add(noteToCfMap(n));
+          notesJson.add(n.toCloudflareJson());
         }
       }
       for (final t in fullSnapshot.templates) {
         final rt = remoteTemplates[t.id];
         if (rt == null || t.updatedAtMs > rt.updatedAtMs) {
-          templatesJson.add(templateToCfMap(t));
+          templatesJson.add(t.toCloudflareJson());
         }
       }
     } else if (outboxRows.isNotEmpty) {
-      final pooperIds = outboxRows
-          .where((e) => e.entityType == SyncEntityTypes.pooper)
-          .map((e) => e.entityId)
-          .toList();
-      final recordIds = outboxRows
-          .where((e) => e.entityType == SyncEntityTypes.record)
-          .map((e) => e.entityId)
-          .toList();
-      final noteIds = outboxRows
-          .where((e) => e.entityType == SyncEntityTypes.note)
-          .map((e) => e.entityId)
-          .toList();
-      final tplIds = outboxRows
-          .where((e) => e.entityType == SyncEntityTypes.template)
-          .map((e) => e.entityId)
-          .toList();
+      List<String> idsOf(String type) => [
+            for (final e in outboxRows)
+              if (e.entityType == type) e.entityId,
+          ];
 
+      final pooperIds = idsOf(SyncEntityTypes.pooper);
       if (pooperIds.isNotEmpty) {
         await _forEachChunk(pooperIds, (chunk) async {
-          final rows = await (db.select(db.poopers)
+          for (final p in await (db.select(db.poopers)
                 ..where((t) => t.id.isIn(chunk)))
-              .get();
-          for (final p in rows) {
-            poopersJson.add(
-              pooperToCfMap(
-                BackupPooper(
-                  id: p.id,
-                  name: p.name,
-                  iconKey: p.iconKey,
-                  avatarBlobBase64:
-                      p.avatarBlob != null ? base64Encode(p.avatarBlob!) : null,
-                  remark: p.remark,
-                  isDefault: p.isDefault,
-                  archivedAt: p.archivedAt,
-                  sortOrder: p.sortOrder,
-                  createdAt: p.createdAt,
-                  updatedAtMs: p.updatedAtMs,
-                  archiveUpdatedAtMs: p.archiveUpdatedAtMs,
-                ),
-              ),
-            );
+              .get()) {
+            poopersJson.add(BackupPooper.fromDb(p).toCloudflareJson());
           }
         });
       }
 
+      final recordIds = idsOf(SyncEntityTypes.record);
       if (recordIds.isNotEmpty) {
         await _forEachChunk(recordIds, (chunk) async {
-          final rows = await (db.select(db.poopRecords)
+          for (final r in await (db.select(db.poopRecords)
                 ..where((t) => t.id.isIn(chunk)))
-              .get();
-          for (final r in rows) {
-            recordsJson.add(
-              recordToCfMap(
-                BackupRecord(
-                  id: r.id,
-                  pooperId: r.pooperId,
-                  startedAt: r.startedAt,
-                  endedAt: r.endedAt,
-                  endUnknown: r.endUnknown,
-                  createdAt: r.createdAt,
-                  updatedAtMs: r.updatedAtMs,
-                ),
-              ),
-            );
+              .get()) {
+            recordsJson.add(BackupRecord.fromDb(r).toCloudflareJson());
           }
         });
       }
 
+      final noteIds = idsOf(SyncEntityTypes.note);
       if (noteIds.isNotEmpty) {
         await _forEachChunk(noteIds, (chunk) async {
-          final rows = await (db.select(db.poopNotes)
+          for (final n in await (db.select(db.poopNotes)
                 ..where((t) => t.id.isIn(chunk)))
-              .get();
-          for (final n in rows) {
-            notesJson.add(
-              noteToCfMap(
-                BackupNote(
-                  id: n.id,
-                  recordId: n.recordId,
-                  content: n.content,
-                  notedAt: n.notedAt,
-                  createdAt: n.createdAt,
-                  updatedAtMs: n.updatedAtMs,
-                ),
-              ),
-            );
+              .get()) {
+            notesJson.add(BackupNote.fromDb(n).toCloudflareJson());
           }
         });
       }
 
+      final tplIds = idsOf(SyncEntityTypes.template);
       if (tplIds.isNotEmpty) {
         await _forEachChunk(tplIds, (chunk) async {
-          final rows = await (db.select(db.noteTemplates)
+          for (final t in await (db.select(db.noteTemplates)
                 ..where((t) => t.id.isIn(chunk)))
-              .get();
-          for (final t in rows) {
-            templatesJson.add(
-              templateToCfMap(
-                BackupNoteTemplate(
-                  id: t.id,
-                  content: t.content,
-                  useCount: t.useCount,
-                  sortOrder: t.sortOrder,
-                  createdAt: t.createdAt,
-                  updatedAtMs: t.updatedAtMs,
-                ),
-              ),
-            );
+              .get()) {
+            templatesJson.add(BackupNoteTemplate.fromDb(t).toCloudflareJson());
           }
         });
       }
@@ -1666,18 +1600,131 @@ class SyncService {
     AppDatabase db,
     List<SyncOutboxItem> outboxRows,
   ) async {
+    if (outboxRows.isEmpty) return;
     await db.transaction(() async {
-      for (final item in outboxRows) {
-        await (db.delete(db.syncOutbox)
-              ..where(
-                (t) =>
-                    t.entityType.equals(item.entityType) &
-                    t.entityId.equals(item.entityId) &
-                    t.updatedAtMs.isSmallerOrEqualValue(item.updatedAtMs),
-              ))
-            .go();
-      }
+      await db.batch((b) {
+        for (final item in outboxRows) {
+          b.deleteWhere(
+            db.syncOutbox,
+            (t) =>
+                t.entityType.equals(item.entityType) &
+                t.entityId.equals(item.entityId) &
+                t.updatedAtMs.isSmallerOrEqualValue(item.updatedAtMs),
+          );
+        }
+      });
     });
+  }
+
+  /// 按 ID 列表分块级联删除成员（小组件绑定 → 备注 → 记录 → 成员）。
+  Future<void> _cascadeDeletePoopers(AppDatabase db, List<String> pooperIds) async {
+    for (final pid in pooperIds) {
+      await const WidgetBindingService().clearBindingsFor(pid);
+    }
+    final recIds = <String>[];
+    await _forEachChunk(pooperIds, (chunk) async {
+      final rows = await (db.selectOnly(db.poopRecords)
+            ..addColumns([db.poopRecords.id])
+            ..where(db.poopRecords.pooperId.isIn(chunk)))
+          .map((r) => r.read(db.poopRecords.id)!)
+          .get();
+      recIds.addAll(rows);
+    });
+    if (recIds.isNotEmpty) {
+      await _forEachChunk(recIds, (chunk) async {
+        await (db.delete(db.poopNotes)..where((t) => t.recordId.isIn(chunk))).go();
+        await (db.delete(db.poopRecords)..where((t) => t.id.isIn(chunk))).go();
+      });
+    }
+    await _deleteIds(db, db.poopers, db.poopers.id, pooperIds);
+  }
+
+  Future<void> _deleteIds<T extends drift.Table, D>(
+    AppDatabase db,
+    drift.TableInfo<T, D> table,
+    drift.GeneratedColumn<String> idCol,
+    List<String> ids,
+  ) async {
+    if (ids.isEmpty) return;
+    await _forEachChunk(ids, (chunk) async {
+      await (db.delete(table)..where((_) => idCol.isIn(chunk))).go();
+    });
+  }
+
+  Future<void> _bulkUpsertTombstones(
+    AppDatabase db,
+    List<SyncTombstonesCompanion> items,
+  ) async {
+    if (items.isEmpty) return;
+    await _forEachChunk(items, (chunk) async {
+      final ph = List.filled(chunk.length, '(?, ?, ?)').join(',');
+      await db.customInsert(
+        'INSERT OR REPLACE INTO sync_tombstones (entity_type, entity_id, deleted_at_ms) VALUES $ph',
+        variables: [
+          for (final t in chunk) ...[
+            drift.Variable.withString(t.entityType.value),
+            drift.Variable.withString(t.entityId.value),
+            drift.Variable.withInt(t.deletedAtMs.value),
+          ],
+        ],
+        updates: {db.syncTombstones},
+      );
+    }, chunkSize: 300);
+  }
+
+  Future<void> _bulkUpsertRecords(
+    AppDatabase db,
+    List<PoopRecordsCompanion> items,
+  ) async {
+    if (items.isEmpty) return;
+    await _forEachChunk(items, (chunk) async {
+      final ph = List.filled(chunk.length, '(?, ?, ?, ?, ?, ?, ?)').join(',');
+      await db.customInsert(
+        'INSERT OR REPLACE INTO poop_records '
+        '(id, pooper_id, started_at, ended_at, end_unknown, created_at, updated_at_ms) '
+        'VALUES $ph',
+        variables: [
+          for (final r in chunk) ...[
+            drift.Variable.withString(r.id.value),
+            drift.Variable.withString(r.pooperId.value),
+            drift.Variable.withInt(r.startedAt.value.millisecondsSinceEpoch ~/ 1000),
+            r.endedAt.value == null
+                ? const drift.Variable<Object>(null)
+                : drift.Variable.withInt(r.endedAt.value!.millisecondsSinceEpoch ~/ 1000),
+            drift.Variable.withBool(r.endUnknown.value),
+            drift.Variable.withInt(r.createdAt.value.millisecondsSinceEpoch ~/ 1000),
+            drift.Variable.withInt(r.updatedAtMs.value),
+          ],
+        ],
+        updates: {db.poopRecords},
+      );
+    }, chunkSize: 120);
+  }
+
+  Future<void> _bulkUpsertNotes(
+    AppDatabase db,
+    List<PoopNotesCompanion> items,
+  ) async {
+    if (items.isEmpty) return;
+    await _forEachChunk(items, (chunk) async {
+      final ph = List.filled(chunk.length, '(?, ?, ?, ?, ?, ?)').join(',');
+      await db.customInsert(
+        'INSERT OR REPLACE INTO poop_notes '
+        '(id, record_id, content, noted_at, created_at, updated_at_ms) '
+        'VALUES $ph',
+        variables: [
+          for (final n in chunk) ...[
+            drift.Variable.withString(n.id.value),
+            drift.Variable.withString(n.recordId.value),
+            drift.Variable.withString(n.content.value),
+            drift.Variable.withInt(n.notedAt.value.millisecondsSinceEpoch ~/ 1000),
+            drift.Variable.withInt(n.createdAt.value.millisecondsSinceEpoch ~/ 1000),
+            drift.Variable.withInt(n.updatedAtMs.value),
+          ],
+        ],
+        updates: {db.poopNotes},
+      );
+    }, chunkSize: 150);
   }
 
   /// 按 SQLite 安全批次上限（500 < 999）分批执行 `isIn` 查询或删除，避免触发变量上限异常。
@@ -1705,4 +1752,12 @@ class SyncService {
     final short = deviceId.length >= 4 ? deviceId.substring(0, 4) : deviceId;
     return '${Platform.operatingSystem}·$short';
   }
+}
+
+extension on SyncTombstone {
+  Map<String, dynamic> toJsonMap() => {
+        'entityType': entityType,
+        'entityId': entityId,
+        'deletedAtMs': deletedAtMs,
+      };
 }
