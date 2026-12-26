@@ -146,6 +146,18 @@ abstract final class SyncEntityTypes {
   static const String record = 'record';
   static const String note = 'note';
   static const String template = 'template';
+
+  /// 墓碑在 `sync_outbox` 中的队列类型前缀：
+  /// 与活实体主键隔离，确保 NTP 时钟回拨时删除操作仍通过 Outbox 可靠送达云端。
+  static const String tombstoneOutboxPrefix = 'tombstone:';
+
+  static String tombstoneOutboxType(String entityType) =>
+      '$tombstoneOutboxPrefix$entityType';
+
+  static String? unwrapTombstoneOutboxType(String outboxType) =>
+      outboxType.startsWith(tombstoneOutboxPrefix)
+          ? outboxType.substring(tombstoneOutboxPrefix.length)
+          : null;
 }
 
 /// 本地物理删除墓碑表。

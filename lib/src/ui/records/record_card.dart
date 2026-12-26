@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -16,6 +17,7 @@ import '../widgets/expand_toggle_button.dart';
 import '../widgets/ongoing_poop_badge.dart';
 import '../widgets/poop_button_icon.dart';
 import '../widgets/pooper_avatar.dart';
+import 'active_minute_ticker.dart';
 
 /// 一条记录的卡片。
 ///
@@ -31,6 +33,7 @@ class RecordCard extends ConsumerStatefulWidget {
     super.key,
     required this.detail,
     required this.now,
+    this.liveTick = false,
     this.onTap,
     this.onQuickEnd,
     this.onDelete,
@@ -39,6 +42,10 @@ class RecordCard extends ConsumerStatefulWidget {
 
   final RecordDetail detail;
   final DateTime now;
+
+  /// 为 true 时，仅当该条记录仍未结束（进行中）才在单卡内部挂载整分钟定时器，
+  /// 避免在列表外层包定时器导致每次跳分钟都重建所有已完成卡片。
+  final bool liveTick;
   final VoidCallback? onTap;
 
   /// 左滑快捷结束打卡（仅在无结束时间时触发）
@@ -62,8 +69,11 @@ class _RecordCardState extends ConsumerState<RecordCard>
   bool _isCompleting = false;
   bool _hasTriggeredHaptic = false;
 
-  // 水平阻尼拖拽与弹簧复位
-  double _dragOffset = 0.0;
+  // 水平阻尼拖拽与弹簧复位：使用 ValueNotifier 驱动平移与底板，避免拖拽每帧重建整棵卡片子树
+  final ValueNotifier<double> _dragOffsetNotifier = ValueNotifier<double>(0.0);
+  double get _dragOffset => _dragOffsetNotifier.value;
+  set _dragOffset(double v) => _dragOffsetNotifier.value = v;
+
   late final AnimationController _springController = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 260),
@@ -75,7 +85,9 @@ class _RecordCardState extends ConsumerState<RecordCard>
   /// 复用的 controller 上，滑一次加一个、永远不摘 —— 滑过几次之后，
   /// 每一帧都会连续触发好几次 setState。
   Animation<double>? _springAnimation;
+  CurvedAnimation? _springCurved;
   VoidCallback? _springListener;
+  int _springGen = 0;
 
   // 丝滑删除动效控制器：向左滑出淡出 + 高度折叠闭合
   late final AnimationController _deleteController = AnimationController(
@@ -136,18 +148,22 @@ class _RecordCardState extends ConsumerState<RecordCard>
   @override
   void dispose() {
     _stopSpring();
+    _dragOffsetNotifier.dispose();
     _springController.dispose();
     _deleteController.dispose();
     super.dispose();
   }
 
   void _stopSpring() {
+    _springGen++;
     _springController.stop();
     final animation = _springAnimation;
     final listener = _springListener;
     if (animation != null && listener != null) {
       animation.removeListener(listener);
     }
+    _springCurved?.dispose();
+    _springCurved = null;
     _springAnimation = null;
     _springListener = null;
   }
@@ -155,29 +171,35 @@ class _RecordCardState extends ConsumerState<RecordCard>
   void _resetPosition({bool spring = true}) {
     if (!spring || _dragOffset == 0.0) {
       _stopSpring();
-      setState(() {
-        _dragOffset = 0.0;
-        _isCompleting = false;
-      });
+      _dragOffset = 0.0;
+      if (_isCompleting && mounted) {
+        setState(() => _isCompleting = false);
+      }
       return;
     }
 
     _stopSpring();
-    final animation = Tween<double>(begin: _dragOffset, end: 0.0).animate(
-      CurvedAnimation(parent: _springController, curve: Curves.easeOutCubic),
+    final gen = _springGen;
+    final curved = CurvedAnimation(
+      parent: _springController,
+      curve: Curves.easeOutCubic,
     );
+    final animation = Tween<double>(begin: _dragOffset, end: 0.0).animate(curved);
     void listener() {
       if (!mounted) return;
-      setState(() => _dragOffset = animation.value);
+      _dragOffset = animation.value;
     }
 
+    _springCurved = curved;
     _springAnimation = animation;
     _springListener = listener;
     animation.addListener(listener);
     _springController.forward(from: 0.0).whenComplete(() {
-      if (!mounted) return;
+      if (!mounted || gen != _springGen) return;
       _stopSpring();
-      setState(() => _isCompleting = false);
+      if (_isCompleting) {
+        setState(() => _isCompleting = false);
+      }
     });
   }
 
@@ -194,15 +216,50 @@ class _RecordCardState extends ConsumerState<RecordCard>
     // 动画收起完毕后，再触发真正的数据库删除与数据流刷新，实现 0 跳跃 0 抽搐的自然过渡
     if (!mounted) return;
     if (widget.onDelete != null) {
-      await widget.onDelete!();
+      try {
+        await widget.onDelete!();
+      } catch (e) {
+        // 删除落库失败时立即恢复卡片视觉状态，杜绝记录仍在库中但卡片永久假消失
+        if (mounted) {
+          _deleteController.reset();
+          setState(() {
+            _isDeleting = false;
+            _dragOffset = 0.0;
+          });
+          showAppNotice(
+            context,
+            tone: AppNoticeTone.error,
+            title: '删除失败：$e',
+          );
+        }
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final r = widget.detail.record;
+    if (!widget.liveTick) {
+      return _buildCard(context, widget.now);
+    }
+    // 始终保持 ActiveMinuteTicker 挂载在同一层级，避免 active -> pending 或状态切换时卸载重建子树；
+    // 通过 hasActive + shouldTick 保证跨过 2 小时阈值后自动停表。
+    final isOpen = r.endedAt == null && !r.endUnknown;
+    final isActive =
+        isOpen && recordStateOf(r, now: widget.now) == RecordState.active;
+    return ActiveMinuteTicker(
+      hasActive: isActive,
+      shouldTick: isOpen
+          ? (now) => recordStateOf(r, now: now) == RecordState.active
+          : null,
+      builder: (ctx, liveNow) => _buildCard(ctx, isOpen ? liveNow : widget.now),
+    );
+  }
+
+  Widget _buildCard(BuildContext context, DateTime effectiveNow) {
     final t = context.tokens;
     final r = widget.detail.record;
-    final state = recordStateOf(r, now: widget.now);
+    final state = recordStateOf(r, now: effectiveNow);
     // 只有「正在屙 / 待确认」才允许左滑快捷结束；「已完成 / 未记结束」均进入删除流
     final isSwipeDeleteMode =
         state == RecordState.done || state == RecordState.endUnknown;
@@ -295,30 +352,34 @@ class _RecordCardState extends ConsumerState<RecordCard>
                                       ),
                                     ),
                                   ),
-                                  // 排便主题徽标（一眼看清本次排便性质）
+                                  // 排便主题徽标（外层 Flexible 防止长自定义感受标签触发 RenderFlex overflow）
                                   if (topicNotes.isNotEmpty) ...[
                                     const SizedBox(width: 6),
                                     for (final topic in topicNotes.take(2)) ...[
-                                      Container(
-                                        margin: const EdgeInsets.only(right: 4),
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 6,
-                                          vertical: 2,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: t.brandSoft,
-                                          borderRadius: BorderRadius.circular(6),
-                                          border: Border.all(
-                                            color: t.brand.withValues(alpha: 0.25),
-                                            width: 0.8,
+                                      Flexible(
+                                        child: Container(
+                                          margin: const EdgeInsets.only(right: 4),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 2,
                                           ),
-                                        ),
-                                        child: Text(
-                                          topic.content,
-                                          style: TextStyle(
-                                            fontSize: 10.5,
-                                            fontWeight: FontWeight.w800,
-                                            color: t.brandInk,
+                                          decoration: BoxDecoration(
+                                            color: t.brandSoft,
+                                            borderRadius: BorderRadius.circular(6),
+                                            border: Border.all(
+                                              color: t.brand.withValues(alpha: 0.25),
+                                              width: 0.8,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            topic.content,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w800,
+                                              color: t.brandInk,
+                                            ),
                                           ),
                                         ),
                                       ),
@@ -344,10 +405,17 @@ class _RecordCardState extends ConsumerState<RecordCard>
                                 ],
                               ),
                               const SizedBox(height: 2),
-                              // 起止时间主行
+                              // 起止时间主行（跨天记录标注「次日」或「+N天」，避免跨日显示产生误解）
                               _TimeRow(
                                 start: hhmm(r.startedAt),
-                                end: endLabel(r, now: widget.now),
+                                end: r.endedAt != null
+                                    ? endLabelWithDayOffset(
+                                        r.startedAt,
+                                        r.endedAt!,
+                                        timeText:
+                                            endLabel(r, now: effectiveNow),
+                                      )
+                                    : endLabel(r, now: effectiveNow),
                                 state: state,
                                 accent: accent,
                               ),
@@ -359,7 +427,7 @@ class _RecordCardState extends ConsumerState<RecordCard>
                         if (isLive)
                           OngoingPoopBadge(
                             label: '正在屙',
-                            durationText: durationLabel(r, now: widget.now),
+                            durationText: durationLabel(r, now: effectiveNow),
                             iconSize: 16,
                             onTap: widget.onTap,
                           )
@@ -391,7 +459,7 @@ class _RecordCardState extends ConsumerState<RecordCard>
                                 ),
                                 const SizedBox(width: 4),
                                 Text(
-                                  durationLabel(r, now: widget.now),
+                                  durationLabel(r, now: effectiveNow),
                                   style: TextStyle(
                                     fontSize: 12,
                                     fontWeight: FontWeight.w800,
@@ -424,108 +492,120 @@ class _RecordCardState extends ConsumerState<RecordCard>
 
     return AnimatedBuilder(
       animation: _deleteController,
-      // cardContent 不随删除动画变化，作为 child 传进去复用：
-      // 删除的那 320ms 里只重建位移/折叠层，不再重建整棵卡片子树。
+      // cardContent 不随删除/拖拽动画变化，作为 child 传进去复用：
+      // 拖拽期间仅 ValueListenableBuilder 更新位移和底板，彻底零整卡重建！
       child: cardContent,
       builder: (context, child) {
-        // 如果处于删除动效中，卡片沿原方向迅速加速滑出屏幕
-        final effectiveOffset = _isDeleting
-            ? _dragOffset -
-                (_deleteSlideAnimation.value *
-                    (MediaQuery.sizeOf(context).width + 120))
-            : _dragOffset;
-
         final collapsing = _deleteController.value > 0;
-        final card = FadeTransition(
-          opacity: _deleteOpacityAnimation,
-          // 外层不再套冗余的 border 与 blurRadius=0 的硬投影，避免卡片底部出现生硬的“双下巴”底边，
-          // 也避免左右滑动时阴影和边框残留在原地；卡片层次由内层 cardContent 的表面底色与 1px 描边承担。
-          child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onHorizontalDragStart: (_) {
-                    if (_isDeleting) return;
-                    _hasTriggeredHaptic = false;
-                    _stopSpring();
-                  },
-                  onHorizontalDragUpdate: (d) {
-                    if (_isDeleting) return;
-                    setState(() {
-                      // 优化渐进阻尼手感：在 90px 内保持敏捷跟手，超过 90px 阻尼增大，最大可滑动 220px 彻底露出所有信息
-                      final abs = _dragOffset.abs();
-                      final factor = abs < 90.0
-                          ? 0.85
-                          : (0.85 - ((abs - 90.0) / 240.0)).clamp(0.35, 0.85);
-                      _dragOffset = (_dragOffset + d.delta.dx * factor)
-                          .clamp(-kMaxDragDistance, kMaxDragDistance);
+        final card = Semantics(
+          customSemanticsActions: {
+            if (!isSwipeDeleteMode && widget.onQuickEnd != null)
+              const CustomSemanticsAction(label: '完成打卡'): () {
+                unawaited(widget.onQuickEnd!());
+              },
+            if (isSwipeDeleteMode && widget.onDelete != null)
+              const CustomSemanticsAction(label: '删除记录'): () {
+                unawaited(_executeDelete());
+              },
+            if (widget.onAddNote != null)
+              const CustomSemanticsAction(label: '添加便签'): () {
+                widget.onAddNote!();
+              },
+          },
+          child: FadeTransition(
+            opacity: _deleteOpacityAnimation,
+            // 外层不再套冗余的 border 与 blurRadius=0 的硬投影，避免卡片底部出现生硬的“双下巴”底边，
+            // 也避免左右滑动时阴影和边框残留在原地；卡片层次由内层 cardContent 的表面底色与 1px 描边承担。
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onHorizontalDragStart: (_) {
+                if (_isDeleting) return;
+                _hasTriggeredHaptic = false;
+                _stopSpring();
+              },
+              onHorizontalDragUpdate: (d) {
+                if (_isDeleting) return;
+                // 优化渐进阻尼手感：在 90px 内保持敏捷跟手，超过 90px 阻尼增大，最大可滑动 220px 彻底露出所有信息
+                final abs = _dragOffset.abs();
+                final factor = abs < 90.0
+                    ? 0.85
+                    : (0.85 - ((abs - 90.0) / 240.0)).clamp(0.35, 0.85);
+                final nextOffset = (_dragOffset + d.delta.dx * factor)
+                    .clamp(-kMaxDragDistance, kMaxDragDistance);
+                _dragOffset = nextOffset;
 
-                      // 越过触发阈值瞬间触发微触觉反馈，回退时轻微提示，赋予物理操作确认感
-                      final isOver = _dragOffset.abs() >= kTriggerThreshold;
-                      if (isOver && !_hasTriggeredHaptic) {
-                        _hasTriggeredHaptic = true;
-                        HapticFeedback.mediumImpact();
-                      } else if (!isOver && _hasTriggeredHaptic) {
-                        _hasTriggeredHaptic = false;
-                        HapticFeedback.selectionClick();
-                      }
-                    });
-                  },
-                  onHorizontalDragEnd: (d) async {
-                    if (_isDeleting) return;
-                    _hasTriggeredHaptic = false;
-                    final vx = d.velocity.pixelsPerSecond.dx;
-                    // 严格同向性约束：位移方向必须与速度方向保持一致，彻底杜绝右滑回弹时因反向速度误触发左滑删除
-                    final isLeftSwipe =
-                        _dragOffset < 0 && (_dragOffset < -kTriggerThreshold || vx < -360);
-                    final isRightSwipe =
-                        _dragOffset > 0 && (_dragOffset > kTriggerThreshold || vx > 360);
+                // 越过触发阈值瞬间触发微触觉反馈，回退时轻微提示，赋予物理操作确认感
+                final isOver = nextOffset.abs() >= kTriggerThreshold;
+                if (isOver && !_hasTriggeredHaptic) {
+                  _hasTriggeredHaptic = true;
+                  HapticFeedback.mediumImpact();
+                } else if (!isOver && _hasTriggeredHaptic) {
+                  _hasTriggeredHaptic = false;
+                  HapticFeedback.selectionClick();
+                }
+              },
+              onHorizontalDragEnd: (d) async {
+                if (_isDeleting) return;
+                _hasTriggeredHaptic = false;
+                final vx = d.velocity.pixelsPerSecond.dx;
+                // 严格同向性约束：位移方向必须与速度方向保持一致，彻底杜绝右滑回弹时因反向速度误触发左滑删除
+                final isLeftSwipe =
+                    _dragOffset < 0 && (_dragOffset < -kTriggerThreshold || vx < -360);
+                final isRightSwipe =
+                    _dragOffset > 0 && (_dragOffset > kTriggerThreshold || vx > 360);
 
-                    if (isLeftSwipe) {
-                      if (!isSwipeDeleteMode) {
-                        // 未结束且未标「未记结束」则执行结束打卡：保持翡翠绿底板不闪烁
-                        unawaited(HapticFeedback.lightImpact());
-                        setState(() => _isCompleting = true);
-                        _resetPosition(spring: true);
-                        if (widget.onQuickEnd != null) {
-                          await widget.onQuickEnd!();
-                        } else {
-                          showAppNotice(
-                            context,
-                            tone: AppNoticeTone.success,
-                            title: '已记录当前时间（${hhmm(DateTime.now())}）为结束时间',
-                          );
-                        }
-                      } else {
-                        // 已结束则触发丝滑删除物理动效
-                        unawaited(HapticFeedback.mediumImpact());
-                        await _executeDelete();
-                      }
-                    } else if (isRightSwipe) {
-                      // 向右滑：内容补充操作（添加便签备注）
+                if (isLeftSwipe) {
+                  if (!isSwipeDeleteMode) {
+                    // 仅在真正注入了快捷结束回调时才执行并保持翡翠绿底板
+                    if (widget.onQuickEnd != null) {
                       unawaited(HapticFeedback.lightImpact());
+                      setState(() => _isCompleting = true);
                       _resetPosition(spring: true);
-                      if (widget.onAddNote != null) {
-                        widget.onAddNote!();
-                      } else if (widget.onTap != null) {
-                        widget.onTap!();
-                      }
+                      await widget.onQuickEnd!();
                     } else {
                       _resetPosition(spring: true);
                     }
-                  },
-                  onHorizontalDragCancel: () {
-                    if (!_isDeleting) {
-                      _hasTriggeredHaptic = false;
-                      _resetPosition(spring: true);
-                    }
-                  },
-                  child: Stack(
+                  } else {
+                    // 已结束则触发丝滑删除物理动效
+                    unawaited(HapticFeedback.mediumImpact());
+                    await _executeDelete();
+                  }
+                } else if (isRightSwipe) {
+                  // 向右滑：内容补充操作（添加便签备注）
+                  unawaited(HapticFeedback.lightImpact());
+                  _resetPosition(spring: true);
+                  if (widget.onAddNote != null) {
+                    widget.onAddNote!();
+                  } else if (widget.onTap != null) {
+                    widget.onTap!();
+                  }
+                } else {
+                  _resetPosition(spring: true);
+                }
+              },
+              onHorizontalDragCancel: () {
+                if (!_isDeleting) {
+                  _hasTriggeredHaptic = false;
+                  _resetPosition(spring: true);
+                }
+              },
+              child: ValueListenableBuilder<double>(
+                valueListenable: _dragOffsetNotifier,
+                child: child,
+                builder: (context, dragOffset, innerChild) {
+                  // 如果处于删除动效中，卡片沿原方向迅速加速滑出屏幕
+                  final effectiveOffset = _isDeleting
+                      ? dragOffset -
+                          (_deleteSlideAnimation.value *
+                              (MediaQuery.sizeOf(context).width + 120))
+                      : dragOffset;
+
+                  return Stack(
                     // 不裁剪：删除/滑出动画要让卡片真正滑出屏幕，
                     // 而不是在卡片边界处被硬切掉。
                     clipBehavior: Clip.none,
                     children: [
-                      // 底层动作背景层：展示丰富的操作反馈与提示，文字与图标层次分明。
-                      // 没在拖动时（绝大多数时间）直接不挂这个子树，
-                      // 省掉每张卡片一个满尺寸的空盒子和一次布局。
+                      // 底层动作背景层：没在拖动时直接不挂子树，省掉空盒子与布局开销
                       if (effectiveOffset != 0)
                         Positioned.fill(
                           child: _SeamlessSwipeBackground(
@@ -534,18 +614,20 @@ class _RecordCardState extends ConsumerState<RecordCard>
                                 effectiveOffset.abs() >= kTriggerThreshold,
                             hasEnded: isSwipeDeleteMode,
                             isCompleting: _isCompleting,
-                            endedAt: r.endedAt,
-                            now: widget.now,
+                            now: effectiveNow,
                           ),
                         ),
 
                       // 上层主内容卡片：随阻尼位移平移
                       Transform.translate(
                         offset: Offset(effectiveOffset, 0),
-                        child: child,
+                        child: innerChild,
                       ),
                     ],
-                  ),
+                  );
+                },
+              ),
+            ),
           ),
         );
 
@@ -581,7 +663,6 @@ class _SeamlessSwipeBackground extends StatelessWidget {
     required this.isTriggerReady,
     required this.hasEnded,
     this.isCompleting = false,
-    required this.endedAt,
     required this.now,
   });
 
@@ -589,7 +670,6 @@ class _SeamlessSwipeBackground extends StatelessWidget {
   final bool isTriggerReady;
   final bool hasEnded;
   final bool isCompleting;
-  final DateTime? endedAt;
   final DateTime now;
 
   @override
@@ -742,7 +822,7 @@ class _SeamlessSwipeBackground extends StatelessWidget {
                         _ActionIconBadge(
                           icon: icon,
                           isTriggerReady: isTriggerReady,
-                          isFinishIcon: !hasEnded,
+                          isFinishIcon: showFinish,
                         ),
                       ],
                     ],
@@ -880,12 +960,14 @@ class _NotesBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.tokens;
 
-    // 精确估算行数：
-    // 每条备注至少占 1 行；若内容字符过长（按中文每行约 18~20 字折算）累加行数。
+    // 精确估算行数：按显式换行符分段，每段再按中文每行约 18 字折算，避免多行短文本漏折叠
     var totalEstimatedLines = 0;
     for (final n in notes) {
-      final len = n.content.length;
-      totalEstimatedLines += (len <= 18) ? 1 : (1 + (len - 18 + 17) ~/ 18);
+      final paragraphs = n.content.split('\n');
+      for (final p in paragraphs) {
+        final len = p.length;
+        totalEstimatedLines += (len <= 18) ? 1 : (1 + (len - 18 + 17) ~/ 18);
+      }
     }
     // 只有当总行数超过 3 行或者总条数大于 3 时，才真正需要折叠！
     final hasOverflow = totalEstimatedLines > 3 || notes.length > 3;
@@ -1028,64 +1110,6 @@ class _NotesBubble extends StatelessWidget {
               ),
             ],
           ],
-        ),
-      ),
-    );
-  }
-}
-
-/// 「正在屙」那个会呼吸的绿点。
-class _PulsingDot extends StatefulWidget {
-  const _PulsingDot();
-
-  @override
-  State<_PulsingDot> createState() => _PulsingDotState();
-}
-
-class _PulsingDotState extends State<_PulsingDot>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1400),
-  )..repeat(reverse: true);
-
-  late final Animation<double> _scaleAnimation = Tween<double>(
-    begin: 0.88,
-    end: 1.15,
-  ).animate(CurvedAnimation(parent: _c, curve: Curves.easeInOut));
-
-  late final Animation<double> _opacityAnimation = Tween<double>(
-    begin: 0.45,
-    end: 1.0,
-  ).animate(CurvedAnimation(parent: _c, curve: Curves.easeInOut));
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = context.tokens;
-    return ScaleTransition(
-      scale: _scaleAnimation,
-      child: FadeTransition(
-        opacity: _opacityAnimation,
-        child: Container(
-          width: 7.5,
-          height: 7.5,
-          decoration: BoxDecoration(
-            color: t.live,
-            shape: BoxShape.circle,
-            boxShadow: [
-              BoxShadow(
-                color: t.live.withValues(alpha: 0.35),
-                blurRadius: 3.5,
-                spreadRadius: 0.5,
-              ),
-            ],
-          ),
         ),
       ),
     );

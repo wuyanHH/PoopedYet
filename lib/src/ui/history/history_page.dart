@@ -5,22 +5,17 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../data/database.dart';
 import '../../data/queries.dart';
-import '../../data/record_actions.dart';
 import '../../domain/history_filter.dart';
-import '../../domain/record_state.dart';
 import '../../providers.dart';
 import '../../state/calendar_data.dart';
-import '../../state/data_refresh.dart';
 import '../../state/history.dart';
-import '../../state/sync_state.dart';
 import '../../theme/tokens.dart';
-import '../records/active_minute_ticker.dart';
 import '../records/record_card.dart';
+import '../records/record_card_actions.dart';
 import '../records/record_detail_sheet.dart';
-import '../widgets/app_notice.dart';
 import '../widgets/manual_sync_helper.dart';
+import '../widgets/settings_widgets.dart';
 import '../widgets/smooth_page_route.dart';
-import '../widgets/undo_snack_bar.dart';
 import 'history_filter_page.dart';
 
 /// 历史记录 · 时间线（视觉稿 ⑥）。
@@ -206,7 +201,7 @@ class _PooperFilterStrip extends ConsumerWidget {
   }
 }
 
-class _Chip extends StatefulWidget {
+class _Chip extends StatelessWidget {
   const _Chip({
     super.key,
     required this.label,
@@ -221,47 +216,33 @@ class _Chip extends StatefulWidget {
   final bool dimmed;
 
   @override
-  State<_Chip> createState() => _ChipState();
-}
-
-class _ChipState extends State<_Chip> {
-  bool _pressed = false;
-
-  @override
   Widget build(BuildContext context) {
     final t = context.tokens;
     return Center(
-      child: GestureDetector(
-        onTapDown: (_) => setState(() => _pressed = true),
-        onTapUp: (_) => setState(() => _pressed = false),
-        onTapCancel: () => setState(() => _pressed = false),
-        onTap: widget.onTap,
-        child: AnimatedScale(
-          scale: _pressed ? 0.94 : 1.0,
-          duration: PoopMotions.pressDuration,
-          curve: PoopMotions.pressCurve,
-          child: AnimatedContainer(
-            duration: PoopMotions.colorDuration,
-            curve: PoopMotions.colorCurve,
-            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
-            decoration: BoxDecoration(
-              gradient: widget.selected ? t.brandGradient : null,
-              color: widget.selected ? null : t.surface,
-              borderRadius: BorderRadius.circular(PoopRadii.pill),
-              border: Border.all(
-                color: widget.selected ? Colors.transparent : t.lineSoft,
-              ),
-              boxShadow: widget.selected ? t.brandShadow : null,
+      child: PressScaleTap(
+        onTap: onTap,
+        scale: 0.94,
+        child: AnimatedContainer(
+          duration: PoopMotions.colorDuration,
+          curve: PoopMotions.colorCurve,
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
+          decoration: BoxDecoration(
+            gradient: selected ? t.brandGradient : null,
+            color: selected ? null : t.surface,
+            borderRadius: BorderRadius.circular(PoopRadii.pill),
+            border: Border.all(
+              color: selected ? Colors.transparent : t.lineSoft,
             ),
-            child: Text(
-              widget.label,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w700,
-                color: widget.selected
-                    ? Colors.white
-                    : (widget.dimmed ? t.ink4 : t.ink2),
-              ),
+            boxShadow: selected ? t.brandShadow : null,
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w700,
+              color: selected
+                  ? Colors.white
+                  : (dimmed ? t.ink4 : t.ink2),
             ),
           ),
         ),
@@ -341,25 +322,33 @@ class _Timeline extends ConsumerWidget {
     final t = context.tokens;
     final db = ref.read(databaseProvider);
 
-    void refresh() {
-      invalidateAllRecordProviders(ref);
-    }
-
     final bottomInset = MediaQuery.paddingOf(context).bottom;
-    final checkNow = DateTime.now();
-    final hasActiveRecord = groups.any(
-      (g) => g.$2.any(
-        (d) => recordStateOf(d.record, now: checkNow) == RecordState.active,
-      ),
-    );
+    final renderNow = DateTime.now();
+
+    // 将日期分组压平为一维列表项，交给 ListView.builder 按单卡粒度懒构建与回收，
+    // 防止单日含大量记录时整组 Column 一次性挂载造成首帧卡顿与内存飙升。
+    final flatItems = <_TimelineEntry>[
+      const _TimelineTotalEntry(),
+    ];
+    for (var gi = 0; gi < groups.length; gi++) {
+      final (_, items) = groups[gi];
+      flatItems.add(_TimelineHeaderEntry(
+        day: items.first.record.startedAt,
+        count: items.length,
+      ));
+      for (final d in items) {
+        flatItems.add(_TimelineRecordEntry(d));
+      }
+      if (gi < groups.length - 1) {
+        flatItems.add(const _TimelineGapEntry());
+      }
+    }
 
     return RefreshIndicator(
       color: t.brandFill,
       backgroundColor: t.surface,
       onRefresh: () => triggerManualRefreshAndSync(context, ref),
-      child: ActiveMinuteTicker(
-        hasActive: hasActiveRecord,
-        builder: (context, now) => ListView.builder(
+      child: ListView.builder(
         // 600 会让离屏两屏的卡片都保持挂载；RecordCard 有头像、徽标、
         // 备注气泡，构建成本不低，收到 400 能让滚动更稳。
         scrollCacheExtent: const ScrollCacheExtent.pixels(400.0),
@@ -367,108 +356,103 @@ class _Timeline extends ConsumerWidget {
           parent: BouncingScrollPhysics(),
         ),
         padding: EdgeInsets.fromLTRB(14, 8, 14, 32 + bottomInset),
-        itemCount: groups.length + 1,
+        itemCount: flatItems.length,
+        addRepaintBoundaries: false,
         itemBuilder: (context, i) {
-        if (i == 0) {
+          final entry = flatItems[i];
+          if (entry is _TimelineTotalEntry) {
+            return Padding(
+              key: const ValueKey('history_total'),
+              padding: const EdgeInsets.fromLTRB(6, 2, 6, 10),
+              child: Text(
+                '共 $total 条',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: t.ink3,
+                ),
+              ),
+            );
+          }
+          if (entry is _TimelineGapEntry) {
+            return SizedBox(
+              key: ValueKey('history_gap_$i'),
+              height: 7,
+            );
+          }
+          if (entry is _TimelineHeaderEntry) {
+            return _DayHeader(
+              key: ValueKey(
+                'history_header_${entry.day.year}_${entry.day.month}_${entry.day.day}',
+              ),
+              day: entry.day,
+              count: entry.count,
+            );
+          }
+          final d = (entry as _TimelineRecordEntry).detail;
           return Padding(
-            padding: const EdgeInsets.fromLTRB(6, 2, 6, 10),
-            child: Text(
-              '共 $total 条',
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-                color: t.ink3,
+            key: ValueKey('history_item_${d.record.id}'),
+            padding: const EdgeInsets.only(bottom: 9),
+            child: RepaintBoundary(
+              key: ValueKey('history_boundary_${d.record.id}'),
+              child: RecordCard(
+                key: ValueKey('history_card_${d.record.id}'),
+                detail: d,
+                now: renderNow,
+                liveTick: true,
+                onTap: () => onTap(d.record.id),
+                onAddNote: () => onTap(d.record.id),
+                // 未记结束 (endUnknown) 同样视作已收敛状态，左滑应触发删除而非误写入当前结束时间
+                onQuickEnd: (d.record.endedAt == null && !d.record.endUnknown)
+                    ? () => quickEndRecordWithUndo(
+                          context: context,
+                          ref: ref,
+                          db: db,
+                          detail: d,
+                        )
+                    : null,
+                onDelete: () => deleteRecordWithUndo(
+                  context: context,
+                  ref: ref,
+                  db: db,
+                  detail: d,
+                ),
               ),
             ),
           );
-        }
-
-        final (_, items) = groups[i - 1];
-        final day = items.first.record.startedAt;
-
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _DayHeader(day: day, count: items.length),
-            for (final d in items) ...[
-              RepaintBoundary(
-                key: ValueKey('history_boundary_${d.record.id}'),
-                child: RecordCard(
-                  key: ValueKey('history_card_${d.record.id}'),
-                  detail: d,
-                  now: now,
-                  onTap: () => onTap(d.record.id),
-                  onAddNote: () => onTap(d.record.id),
-                  // 未记结束 (endUnknown) 同样视作已收敛状态，左滑应触发删除而非误写入当前结束时间
-                  onQuickEnd: (d.record.endedAt == null && !d.record.endUnknown)
-                      ? () async {
-                          final endedAt = DateTime.now();
-                          final backupDetail = d;
-                          final container = ProviderScope.containerOf(context, listen: false);
-                          await db.endPoop(d.record.id, at: endedAt);
-                          container
-                              .read(autoSyncCoordinatorProvider)
-                              .requestImmediatePush('完成打卡');
-                          if (context.mounted) refresh();
-                          if (context.mounted) {
-                            final mins = minutesBetween(d.record.startedAt, endedAt);
-                            final durStr = formatDuration(Duration(minutes: mins));
-                            showUndoSnackBar(
-                              context,
-                              tone: AppNoticeTone.success,
-                              icon: LucideIcons.check,
-                              title: '${d.pooper.name} 已结束打卡（结束时间 ${hhmm(endedAt)}）',
-                              subtitle: '本次打卡历时约 $durStr · 如需恢复可点击撤销',
-                              onUndo: () async {
-                                await db.restoreRecord(backupDetail);
-                                invalidateAllRecordProviders(
-                                  container,
-                                  recordId: backupDetail.record.id,
-                                );
-                              },
-                            );
-                          }
-                        }
-                      : null,
-                  onDelete: () async {
-                    final backupDetail = d;
-                    final container = ProviderScope.containerOf(context, listen: false);
-                    await db.deleteRecord(d.record.id);
-                    if (context.mounted) refresh();
-                    if (context.mounted) {
-                      showUndoSnackBar(
-                        context,
-                        title: '已删除 ${d.pooper.name} 的打卡记录',
-                        subtitle: d.notes.isNotEmpty
-                            ? '含 ${d.notes.length} 条备注 · 点击右侧可撤销'
-                            : '若为误触，可立即恢复此记录',
-                        onUndo: () async {
-                          await db.restoreRecord(backupDetail);
-                          invalidateAllRecordProviders(
-                            container,
-                            recordId: backupDetail.record.id,
-                          );
-                        },
-                      );
-                    }
-                  },
-                ),
-              ),
-              const SizedBox(height: 9),
-            ],
-            const SizedBox(height: 7),
-          ],
-        );
-      },
+        },
       ),
-    ),
     );
   }
 }
 
+/// 扁平化时间线条目基类（供一维 `ListView.builder` 虚拟化）。
+sealed class _TimelineEntry {
+  const _TimelineEntry();
+}
+
+final class _TimelineTotalEntry extends _TimelineEntry {
+  const _TimelineTotalEntry();
+}
+
+final class _TimelineHeaderEntry extends _TimelineEntry {
+  const _TimelineHeaderEntry({required this.day, required this.count});
+  final DateTime day;
+  final int count;
+}
+
+final class _TimelineRecordEntry extends _TimelineEntry {
+  const _TimelineRecordEntry(this.detail);
+  final RecordDetail detail;
+}
+
+final class _TimelineGapEntry extends _TimelineEntry {
+  const _TimelineGapEntry();
+}
+
 /// 时间线里的日期分隔条。
 class _DayHeader extends StatelessWidget {
-  const _DayHeader({required this.day, required this.count});
+  const _DayHeader({super.key, required this.day, required this.count});
 
   final DateTime day;
   final int count;
@@ -559,7 +543,7 @@ class _EmptyHistory extends ConsumerWidget {
                       )
                     else
                       Text(
-                        '去日历页点「现在开屙」，\n或者长按日历上的某一天补录一条。',
+                        '去日历页点「开屙」，\n或者长按日历上的某一天补录一条。',
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           fontSize: 11.5,

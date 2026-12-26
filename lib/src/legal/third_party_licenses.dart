@@ -26,7 +26,9 @@ void registerThirdPartyLicenses() {
     } catch (e) {
       // 许可页不该因为一个资源读不到就整页崩掉 —— 但要留下痕迹，
       // 否则"许可证没显示"这件事会静默地一直存在。
-      debugPrint('[LICENSE] 读取 $kSmileyLicenseAsset 失败: $e');
+      if (kDebugMode) {
+        debugPrint('[LICENSE] 读取 $kSmileyLicenseAsset 失败: $e');
+      }
       text = '（许可证文本读取失败，文件应位于 $kSmileyLicenseAsset）';
     }
     yield LicenseEntryWithLineBreaks(

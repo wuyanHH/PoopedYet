@@ -75,7 +75,7 @@ class WidgetBindingService {
           .map(WidgetBinding.fromJson)
           .toList(growable: false);
     } catch (e) {
-      debugPrint('[WIDGET-BINDING] 读取小组件绑定失败（可忽略）: $e');
+      if (kDebugMode) debugPrint('[WIDGET-BINDING] 读取小组件绑定失败（可忽略）: $e');
       return const [];
     }
   }
@@ -92,7 +92,7 @@ class WidgetBindingService {
       });
       return true;
     } catch (e) {
-      debugPrint('[WIDGET-BINDING] 写入小组件绑定失败: $e');
+      if (kDebugMode) debugPrint('[WIDGET-BINDING] 写入小组件绑定失败: $e');
       return false;
     }
   }
@@ -109,7 +109,7 @@ class WidgetBindingService {
       );
       return pinned ?? false;
     } catch (e) {
-      debugPrint('[WIDGET-BINDING] 请求固定小组件失败: $e');
+      if (kDebugMode) debugPrint('[WIDGET-BINDING] 请求固定小组件失败: $e');
       return false;
     }
   }

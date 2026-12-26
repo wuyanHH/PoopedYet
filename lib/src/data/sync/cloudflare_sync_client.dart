@@ -31,11 +31,15 @@ class CloudflarePullPayload {
     required this.notes,
     required this.templates,
     required this.tombstones,
+    this.hasMore = false,
+    this.latestServerSeq,
   });
 
   final int serverSeq;
   final int generation;
   final bool resetRequired;
+  final bool hasMore;
+  final int? latestServerSeq;
   final List<Map<String, dynamic>> poopers;
   final List<Map<String, dynamic>> records;
   final List<Map<String, dynamic>> notes;
@@ -132,16 +136,19 @@ class CloudflareSyncClient {
     }
   }
 
-  /// 拉取 `seq > since` 的增量变更。
+  /// 拉取 `seq > since` 的增量变更（支持可选按 batch seq 分页限制 [limit]）。
   Future<CloudflarePullPayload> pull({
     required int since,
     required int generation,
+    int? limit,
   }) async {
     final client = _getClient();
-    final uri = _buildUri('/v2/pull', {
-        'since': '$since',
-        'generation': '$generation',
-      });
+    final query = <String, String>{
+      'since': '$since',
+      'generation': '$generation',
+      if (limit != null && limit > 0) 'limit': '$limit',
+    };
+    final uri = _buildUri('/v2/pull', query);
       final req = await client.getUrl(uri).timeout(_connectTimeout);
       _authHeaders().forEach(req.headers.set);
 
@@ -156,8 +163,11 @@ class CloudflareSyncClient {
       }
 
       final changes = decoded['changes'] as Map<String, dynamic>? ?? const {};
+      final serverSeq = (decoded['serverSeq'] as num?)?.toInt() ?? 0;
       return CloudflarePullPayload(
-        serverSeq: (decoded['serverSeq'] as num?)?.toInt() ?? 0,
+        serverSeq: serverSeq,
+        latestServerSeq: (decoded['latestServerSeq'] as num?)?.toInt() ?? serverSeq,
+        hasMore: decoded['hasMore'] as bool? ?? false,
         generation: (decoded['generation'] as num?)?.toInt() ?? 1,
         resetRequired: decoded['resetRequired'] as bool? ?? false,
         poopers: _asMapList(changes['poopers']),

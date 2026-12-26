@@ -52,7 +52,7 @@ class CalendarGrid extends StatelessWidget {
   /// 长按某一天（用来快速补录到那天）。
   final ValueChanged<DateTime>? onLongPressDay;
 
-  /// 周视图：格子更高、能放更多行徽标。
+  /// 周视图标记。格高与月视图统一采用紧凑基准高度，不再额外增加留白。
   final bool weekMode;
 
   @override
@@ -78,12 +78,13 @@ class CalendarGrid extends StatelessWidget {
   Widget _grid(BuildContext context, double scale) {
     final t = context.tokens;
     const badgeRows = 2;
-    final baseHeight = cellHeightFor(scale, badgeRows: badgeRows);
-    final cellHeight = weekMode ? baseHeight + 4.0 : baseHeight;
+    // 月视图、周视图与设置页预览统一使用 cellHeightFor 紧凑格高，消除额外留白与模式切换跳动
+    final cellHeight = cellHeightFor(scale, badgeRows: badgeRows);
     final rows = days.length ~/ 7;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 9),
+      // 与 CalendarCard 内边距联动收窄，释放窄屏下每一列的可用宽度
+      padding: const EdgeInsets.symmetric(horizontal: 4),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -183,13 +184,13 @@ class WeekdayHeader extends StatelessWidget {
     // ⚠ 周末判断要看**标签本身**，不能看顺序下标 ——
     //   周日作首列时"六"跑到最后一列、"日"在第一列，按下标判断会染错两个。
     return Padding(
-      padding: const EdgeInsets.fromLTRB(9, 0, 9, 5),
+      padding: const EdgeInsets.fromLTRB(4, 0, 4, 5),
       child: Row(
         spacing: 3,
         children: [
-          // 与下方周次序号对齐的微型周数列头
+          // 与下方周次序号对齐的微型周数列头（宽度必须与 _WeekNumBadge 保持一致）
           SizedBox(
-            width: 20,
+            width: 18,
             child: Text(
               'W',
               textAlign: TextAlign.center,
@@ -237,7 +238,7 @@ class _WeekNumBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: 20,
+      width: 18,
       alignment: Alignment.center,
       decoration: isCurrentWeek
           ? BoxDecoration(

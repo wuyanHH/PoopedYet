@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../update/app_version.dart';
+import '../update/update_model.dart';
 import 'webdav_config.dart';
 
 /// HTTP 412 条件请求冲突异常：表示远端同步文件已被另一台设备抢先修改，需重拉合并后重试。
@@ -32,13 +33,7 @@ class WebDavRemoteFile {
   final int sizeBytes;
   final DateTime? modifiedAt;
 
-  String get formattedSize {
-    if (sizeBytes < 1024) return '$sizeBytes B';
-    if (sizeBytes < 1024 * 1024) {
-      return '${(sizeBytes / 1024).toStringAsFixed(1)} KB';
-    }
-    return '${(sizeBytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-  }
+  String get formattedSize => formatBytes(sizeBytes, zeroLabel: '0 B');
 }
 
 /// 连接测试结果。
@@ -68,7 +63,19 @@ class WebDavClient {
     final client = HttpClient();
     client.connectionTimeout = _connectTimeout;
     if (config.allowSelfSignedCert) {
-      client.badCertificateCallback = (cert, host, port) => true;
+      // 安全边界：仅放行用户配置的 WebDAV 目标域名及其端口，绝不对任意第三方 host/port 盲信自签名证书
+      final targetUri = Uri.tryParse(_cleanBaseUrl);
+      final targetHost = targetUri?.host.toLowerCase();
+      final targetPort = targetUri == null
+          ? null
+          : (targetUri.hasPort
+              ? targetUri.port
+              : (targetUri.scheme.toLowerCase() == 'https' ? 443 : 80));
+      client.badCertificateCallback = (cert, host, port) =>
+          targetHost != null &&
+          targetHost.isNotEmpty &&
+          host.toLowerCase() == targetHost &&
+          port == targetPort;
     }
     return client;
   }
@@ -93,18 +100,31 @@ class WebDavClient {
     return '/$folder/';
   }
 
+  /// 对路径中的每个非空段执行 RFC 3986 编码，兼容中文文件夹名与含空格的文件名。
+  String _encodePathSegments(String rawPath) {
+    final segments = rawPath
+        .split('/')
+        .where((s) => s.trim().isNotEmpty)
+        .map(Uri.encodeComponent)
+        .toList();
+    return segments.isEmpty ? '/' : '/${segments.join('/')}';
+  }
+
   Uri _buildUri(String subPath) {
     var cleanSub = subPath.trim();
     if (cleanSub.startsWith('/')) cleanSub = cleanSub.substring(1);
-    return Uri.parse('$_cleanBaseUrl$_cleanDirPath$cleanSub');
+    final encodedDir = _encodePathSegments(_cleanDirPath);
+    final encodedSub = _encodePathSegments(cleanSub);
+    final prefix = encodedDir == '/' ? '' : encodedDir;
+    return Uri.parse('$_cleanBaseUrl$prefix$encodedSub');
   }
 
   Uri _buildDirUri([String? customPath]) {
     final p = customPath ?? _cleanDirPath;
-    var norm = p.trim();
-    if (!norm.startsWith('/')) norm = '/$norm';
-    if (!norm.endsWith('/')) norm = '$norm/';
-    return Uri.parse('$_cleanBaseUrl$norm');
+    final encoded = _encodePathSegments(p);
+    return Uri.parse(
+      '$_cleanBaseUrl${encoded.endsWith('/') ? encoded : '$encoded/'}',
+    );
   }
 
   /// 统一构造并发送带鉴权与超时的 WebDAV 请求，可选读取响应正文。
@@ -133,7 +153,7 @@ class WebDavClient {
       final respBody = readBody
           ? await response.transform(utf8.decoder).join().timeout(_responseTimeout)
           : '';
-      if (!readBody) await response.drain<void>();
+      if (!readBody) await response.drain<void>().timeout(_responseTimeout);
       return (status: status, etag: etag, body: respBody);
     } finally {
       if (sharedClient == null) client.close(force: true);
@@ -226,27 +246,36 @@ class WebDavClient {
   }
 
   /// 上传文件到 WebDAV 远端目录（支持 `If-Match` 乐观锁与 501 自动降级）。
+  ///
+  /// 仅当调用方明确确认远端文件尚不存在（如 GET 返回 404）时传 [failIfExists]: true，
+  /// 避免在远端已存在但服务端未返回 ETag 时误发 `If-None-Match: *` 造成永久 412 死循环。
   Future<void> uploadFile({
     required String fileName,
     required String content,
     String? expectedEtag,
+    bool failIfExists = false,
   }) async {
     final client = _createHttpClient();
     try {
       await ensureRemoteDirectory(sharedClient: client);
       final uri = _buildUri(fileName);
-      Future<int> put(String? etag) async {
+      Future<int> put(String? etag, {bool useIfNoneMatch = false}) async {
         final headers = <String, String>{
           HttpHeaders.contentTypeHeader: 'application/json; charset=utf-8',
-          if (etag != null && etag.isNotEmpty) HttpHeaders.ifMatchHeader: etag,
+          if (etag != null && etag.isNotEmpty)
+            HttpHeaders.ifMatchHeader: etag
+          else if (useIfNoneMatch)
+            HttpHeaders.ifNoneMatchHeader: '*',
         };
         return (await _send('PUT', uri, sharedClient: client, headers: headers, body: content))
             .status;
       }
 
-      var status = await put(expectedEtag);
+      var status = await put(expectedEtag, useIfNoneMatch: failIfExists);
       if (status == 412) throw WebDavPreconditionFailedException();
-      if (status == 501 && expectedEtag != null && expectedEtag.isNotEmpty) {
+      // 部分简陋 WebDAV 服务不支持条件写（返回 501），自动降级为无条件 PUT
+      if (status == 501 &&
+          ((expectedEtag != null && expectedEtag.isNotEmpty) || failIfExists)) {
         status = await put(null);
       }
       if (status != 200 && status != 201 && status != 204) {
@@ -365,10 +394,15 @@ class WebDavClient {
       );
     }
 
-    // 按修改时间倒序排列
+    // 按修改时间倒序排列（null 严格排在末尾，确保比较器满足全序传递性）
     results.sort((a, b) {
-      if (a.modifiedAt == null || b.modifiedAt == null) return 0;
-      return b.modifiedAt!.compareTo(a.modifiedAt!);
+      final am = a.modifiedAt;
+      final bm = b.modifiedAt;
+      if (am == null && bm == null) return b.name.compareTo(a.name);
+      if (am == null) return 1;
+      if (bm == null) return -1;
+      final cmp = bm.compareTo(am);
+      return cmp != 0 ? cmp : b.name.compareTo(a.name);
     });
 
     return results;

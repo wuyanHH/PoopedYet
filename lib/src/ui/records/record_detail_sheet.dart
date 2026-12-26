@@ -22,7 +22,7 @@ import '../widgets/pooper_picker.dart';
 import '../widgets/settings_widgets.dart';
 import '../widgets/sheet_shell.dart';
 import '../widgets/time_card.dart';
-import '../widgets/undo_snack_bar.dart';
+import 'active_minute_ticker.dart';
 import 'note_composer.dart';
 import 'pick_datetime.dart';
 import 'record_form_widgets.dart';
@@ -127,33 +127,41 @@ class _RecordDetailSheetState extends ConsumerState<RecordDetailSheet> {
     }
 
     _maybeSyncOngoingRecord(d);
-    return _Body(detail: d);
+    final isActive = recordStateOf(d.record, now: DateTime.now()) == RecordState.active;
+    // 接入整分钟定时器：停留在详情页时「已屙 X 分钟」实时跳动，跨过 2 小时阈值后自动停表
+    return ActiveMinuteTicker(
+      hasActive: isActive,
+      shouldTick: (now) => recordStateOf(d.record, now: now) == RecordState.active,
+      builder: (_, now) => _Body(detail: d, now: now),
+    );
   }
 }
 
 class _Body extends ConsumerWidget {
-  const _Body({required this.detail});
+  const _Body({required this.detail, required this.now});
 
   final RecordDetail detail;
+  final DateTime now;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = context.tokens;
     final r = detail.record;
-    final now = DateTime.now();
     final state = recordStateOf(r, now: now);
     final dur = durationOf(r);
 
-    // 快捷标签模板与已有备注的分类匹配
+    // 快捷标签模板与已有备注的分类匹配（统一 .trim() 与 RecordCard 口径对齐）
     final templates =
         ref.watch(noteTemplatesProvider).value ?? const <NoteTemplate>[];
-    final templateSet = templates.map((tpl) => tpl.content).toSet();
+    final templateSet = templates.map((tpl) => tpl.content.trim()).toSet();
     final existingTagNotes = {
-      for (final n in detail.notes.where((n) => templateSet.contains(n.content)))
-        n.content: n,
+      for (final n
+          in detail.notes.where((n) => templateSet.contains(n.content.trim())))
+        n.content.trim(): n,
     };
-    final customNotes =
-        detail.notes.where((n) => !templateSet.contains(n.content)).toList();
+    final customNotes = detail.notes
+        .where((n) => !templateSet.contains(n.content.trim()))
+        .toList();
 
     // 这条记录此刻是否还"挂着"（进行中 / 超过阈值待确认）。
     //
@@ -253,7 +261,7 @@ class _Body extends ConsumerWidget {
                     label: '结束时间',
                     value: r.endedAt == null
                         ? _endPlaceholder(state)
-                        : hhmm(r.endedAt!),
+                        : endLabelWithDayOffset(r.startedAt, r.endedAt!),
                     action: '修改',
                     icon: LucideIcons.flag,
                     empty: r.endedAt == null,
@@ -332,32 +340,26 @@ class _Body extends ConsumerWidget {
             const SizedBox(height: 14),
 
             // ---------------- 便便感受 ----------------
-            SheetFieldLabel(
-              text: '便便感受',
-              trailing: '轻点切换',
-              action: RecordAddTopicButton(
-                onTap: () => _promptNewTopicForDetail(context, ref, r.id),
-              ),
+            RecordTopicSection(
+              title: '便便感受',
+              subtitle: '轻点切换',
+              templates: templates,
+              selectedContents: existingTagNotes.keys.toSet(),
+              maxCollapsedRows: 2,
+              onAddTopic: () => _promptNewTopicForDetail(context, ref, r.id),
+              onToggleTag: (item) async {
+                unawaited(HapticFeedback.selectionClick());
+                final existing = existingTagNotes[item.content.trim()];
+                if (existing != null) {
+                  await ref.read(databaseProvider).deleteNote(existing.id);
+                } else {
+                  await ref.read(databaseProvider).addNote(r.id, item.content);
+                  await ref.read(databaseProvider).bumpNoteTemplate(item.content);
+                }
+                if (!context.mounted) return;
+                _refresh(ref);
+              },
             ),
-            if (templates.isNotEmpty) ...[
-              RecordTopicGrid(
-                templates: templates,
-                selectedContents: existingTagNotes.keys.toSet(),
-                collapseThreshold: 7,
-                onToggleTag: (item) async {
-                  unawaited(HapticFeedback.selectionClick());
-                  final existing = existingTagNotes[item.content];
-                  if (existing != null) {
-                    await ref.read(databaseProvider).deleteNote(existing.id);
-                  } else {
-                    await ref.read(databaseProvider).addNote(r.id, item.content);
-                    await ref.read(databaseProvider).bumpNoteTemplate(item.content);
-                  }
-                  if (!context.mounted) return;
-                  _refresh(ref);
-                },
-              ),
-            ],
             const SizedBox(height: 14),
 
             // ---------------- 详细文字备注 ----------------
@@ -507,7 +509,6 @@ class _Body extends ConsumerWidget {
     await ref.read(databaseProvider).createNoteTemplate(text);
     await ref.read(databaseProvider).addNote(recordId, text);
     if (!context.mounted) return;
-    ref.invalidate(noteTemplatesProvider);
     _refresh(ref);
   }
 
@@ -523,7 +524,7 @@ class _Body extends ConsumerWidget {
       hintText: '写点什么…',
       maxLength: 200,
     );
-    if (text == null) return;
+    if (text == null || !context.mounted) return;
     final ok = await ref.read(databaseProvider).updateNote(n.id, text);
     if (!context.mounted) return;
     if (!ok) {
@@ -680,18 +681,20 @@ class _NoteRow extends StatelessWidget {
               style: TextStyle(fontSize: 13, height: 1.45, color: t.ink2),
             ),
           ),
-          const SizedBox(width: 6),
+          const SizedBox(width: 2),
+          // 扩大触控热区至 >=36dp，提升移动端点击与无障碍可达性
           Tooltip(
             message: '修改这条备注',
             preferBelow: false,
             verticalOffset: 16,
             waitDuration: const Duration(milliseconds: 200),
             triggerMode: TooltipTriggerMode.longPress,
-            child: GestureDetector(
+            child: InkResponse(
               onTap: onEdit,
+              radius: 20,
               child: Padding(
-                padding: const EdgeInsets.all(4),
-                child: Icon(LucideIcons.pencil, size: 14, color: t.ink4),
+                padding: const EdgeInsets.all(10),
+                child: Icon(LucideIcons.pencil, size: 15, color: t.ink4),
               ),
             ),
           ),
@@ -701,11 +704,12 @@ class _NoteRow extends StatelessWidget {
             verticalOffset: 16,
             waitDuration: const Duration(milliseconds: 200),
             triggerMode: TooltipTriggerMode.longPress,
-            child: GestureDetector(
+            child: InkResponse(
               onTap: onDelete,
+              radius: 20,
               child: Padding(
-                padding: const EdgeInsets.all(4),
-                child: Icon(LucideIcons.trash2, size: 14, color: t.ink4),
+                padding: const EdgeInsets.all(10),
+                child: Icon(LucideIcons.trash2, size: 15, color: t.ink4),
               ),
             ),
           ),

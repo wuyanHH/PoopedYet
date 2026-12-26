@@ -82,6 +82,3 @@ IconData pooperIconFor(String? key) {
   if (key == null) return kFallbackPooperIcon;
   return _byKey[key] ?? kFallbackPooperIcon;
 }
-
-/// key 是否是我们认识的图标。
-bool isKnownPooperIcon(String? key) => key != null && _byKey.containsKey(key);

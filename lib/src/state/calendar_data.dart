@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart' show OrderingTerm;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -5,6 +7,7 @@ import '../data/database.dart';
 import '../data/holiday_loader.dart';
 import '../data/queries.dart';
 import '../providers.dart';
+import '../widget/widget_snapshot_service.dart';
 import 'settings.dart';
 
 /// 在册的屙屎人（未归档），已按 sortOrder 排好。
@@ -35,11 +38,18 @@ final monthBadgesProvider =
     FutureProvider.family<Map<String, List<PooperCount>>, DateTime>(
   (ref, month) async {
     final db = ref.watch(databaseProvider);
-    final settings = ref.watch(settingsProvider);
+    final (:weekStart, :hideArchived) = ref.watch(
+      settingsProvider.select(
+        (s) => (
+          weekStart: s.weekStart,
+          hideArchived: s.hideArchivedPoopers,
+        ),
+      ),
+    );
     final poopers = await ref.watch(allPoopersProvider.future);
 
-    final raw = await db.monthGridCounts(month, settings.weekStart);
-    return _orderBadges(raw, poopers, settings.hideArchivedPoopers);
+    final raw = await db.monthGridCounts(month, weekStart);
+    return _orderBadges(raw, poopers, hideArchived);
   },
 );
 
@@ -48,11 +58,18 @@ final weekBadgesProvider =
     FutureProvider.family<Map<String, List<PooperCount>>, DateTime>(
   (ref, anyDayInWeek) async {
     final db = ref.watch(databaseProvider);
-    final settings = ref.watch(settingsProvider);
+    final (:weekStart, :hideArchived) = ref.watch(
+      settingsProvider.select(
+        (s) => (
+          weekStart: s.weekStart,
+          hideArchived: s.hideArchivedPoopers,
+        ),
+      ),
+    );
     final poopers = await ref.watch(allPoopersProvider.future);
 
-    final raw = await db.weekCounts(anyDayInWeek, settings.weekStart);
-    return _orderBadges(raw, poopers, settings.hideArchivedPoopers);
+    final raw = await db.weekCounts(anyDayInWeek, weekStart);
+    return _orderBadges(raw, poopers, hideArchived);
   },
 );
 
@@ -92,17 +109,21 @@ Map<String, List<PooperCount>> _orderBadges(
 final dayRecordsProvider =
     FutureProvider.autoDispose.family<List<RecordDetail>, DateTime>(
   (ref, day) {
-    final settings = ref.watch(settingsProvider);
+    final sortOrder = ref.watch(
+      settingsProvider.select((s) => s.recordSortOrder),
+    );
     return ref.watch(databaseProvider).recordsOn(
           day,
-          sortOrder: settings.recordSortOrder,
+          sortOrder: sortOrder,
         );
   },
 );
 
 /// 启动时扫一遍挂起的记录，把超 24 小时的收敛成「未记结束」。
 ///
-/// 结果同时喂给主页面 —— 有待确认的记录时要弹"还在屙吗"。
+/// 作为 [AppDatabase.settleStaleRecords] 的唯一状态入口，绑定在 ProviderContainer
+/// 生命周期内；每次 `invalidate(staleRecordsProvider)` 都会真实重查 SQLite，
+/// 不再使用跨容器共享的全局缓存变量。
 final staleRecordsProvider = FutureProvider<List<RecordDetail>>((ref) async {
   await ref.watch(bootstrapProvider.future);
   return ref.watch(databaseProvider).settleStaleRecords();
@@ -149,9 +170,15 @@ final holidayStatsProvider =
 final bootstrapProvider = FutureProvider<void>((ref) async {
   final db = ref.watch(databaseProvider);
   await db.ensureDefaultPooper();
-  // 顺手把超过 24 小时还挂着的收敛成「未记结束」。
-  // 不做的话，用户第二天打开会看到一条"正在屙"挂了 20 小时。
-  await db.settleStaleRecords();
+  // 延迟 1200ms 再同步桌面小组件快照，避免冷启动第 1 秒抢占启动页动画主线程；
+  // 仅对真实生产库开启，并挂在 ref.onDispose 上取消，防止测试环境残留挂起 Timer。
+  if (db.enableWidgetSync) {
+    final timer = Timer(
+      const Duration(milliseconds: 1200),
+      () => unawaited(WidgetSyncManager.sync(db)),
+    );
+    ref.onDispose(timer.cancel);
+  }
 });
 
 /// 单条记录的完整详情。记录详情弹层用。
@@ -164,16 +191,57 @@ final recordDetailProvider =
   (ref, id) => ref.watch(databaseProvider).recordById(id),
 );
 
-/// 默认备注模板（「拉肚子」「很顺畅」…），按用户排的顺序。
+/// 各便便感受标签的真实使用次数（`TRIM(content) -> 去重打卡记录条数`）。
 ///
-/// 备注输入框上那一排快捷 chip 靠它。用户手打的新备注也会沉淀成模板
-/// （见 `RecordActions.bumpNoteTemplate`），所以这个列表会自己长大。
-final noteTemplatesProvider = FutureProvider<List<NoteTemplate>>((ref) {
+/// 以 `poop_notes` 真实业务表为唯一真相源：无论是本地备份导入、云同步拉取，
+/// 还是本地增删记录/标签，次数始终与真实记录 100% 一致。
+/// 使用 `COUNT(DISTINCT record_id)` 防止单条记录因历史脏数据含重复备注时计数虚高。
+final noteTemplateUsageCountsProvider =
+    FutureProvider<Map<String, int>>((ref) async {
   final db = ref.watch(databaseProvider);
-  return (db.select(db.noteTemplates)
+  final rows = await db.customSelect('''
+    SELECT TRIM(content) AS tag, COUNT(DISTINCT record_id) AS cnt
+    FROM poop_notes
+    WHERE TRIM(content) != ''
+    GROUP BY TRIM(content)
+  ''').get();
+  return {
+    for (final row in rows)
+      row.read<String>('tag'): row.read<int>('cnt'),
+  };
+});
+
+/// 默认备注模板（「拉肚子」「很顺畅」…），全局统一排序出口。
+///
+/// 根据 [Settings.noteTemplateSortMode] 自动返回：
+/// - `manual`：按用户拖拽保存的 `sortOrder` 排序；
+/// - `usageDesc`：按真实记录使用次数倒序排列（同次数按 `sortOrder`、再按 `createdAt` 稳定兜底），
+///   绝不覆写数据库里的手动 `sortOrder`。
+final noteTemplatesProvider = FutureProvider<List<NoteTemplate>>((ref) async {
+  final db = ref.watch(databaseProvider);
+  final sortMode = ref.watch(
+    settingsProvider.select((s) => s.noteTemplateSortMode),
+  );
+  final templates = await (db.select(db.noteTemplates)
         ..orderBy([
           (t) => OrderingTerm(expression: t.sortOrder),
           (t) => OrderingTerm(expression: t.createdAt),
         ]))
       .get();
+
+  if (sortMode != NoteTemplateSortMode.usageDesc) {
+    return templates;
+  }
+
+  final counts = await ref.watch(noteTemplateUsageCountsProvider.future);
+  final sorted = [...templates]..sort((a, b) {
+      final useA = counts[a.content.trim()] ?? 0;
+      final useB = counts[b.content.trim()] ?? 0;
+      final byUse = useB.compareTo(useA);
+      if (byUse != 0) return byUse;
+      final byOrder = a.sortOrder.compareTo(b.sortOrder);
+      if (byOrder != 0) return byOrder;
+      return a.createdAt.compareTo(b.createdAt);
+    });
+  return sorted;
 });

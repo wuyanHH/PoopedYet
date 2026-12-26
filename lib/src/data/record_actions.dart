@@ -243,16 +243,8 @@ extension RecordActions on AppDatabase {
           null;
       if (!recExists) return;
 
-      final tomb = await (select(syncTombstones)
-            ..where(
-              (t) =>
-                  t.entityType.equals(SyncEntityTypes.note) &
-                  t.entityId.equals(note.id),
-            ))
-          .getSingleOrNull();
-      final ts = nextUpdatedAtMs(
-        math.max(note.updatedAtMs, tomb?.deletedAtMs ?? 0),
-      );
+      final tombMs = await maxTombstoneMs(SyncEntityTypes.note, note.id);
+      final ts = nextUpdatedAtMs(math.max(note.updatedAtMs, tombMs));
       await into(poopNotes).insert(
         PoopNotesCompanion(
           id: Value(note.id),
@@ -394,9 +386,11 @@ extension RecordActions on AppDatabase {
           .getSingleOrNull();
 
       if (existing == null) {
-        final all = await select(noteTemplates).get();
-        final maxSort =
-            all.isEmpty ? 0 : all.map((t) => t.sortOrder).reduce(math.max);
+        // 使用 SQL MAX 聚合替代整表拉取计算最大 sortOrder
+        final maxRow = await customSelect(
+          'SELECT MAX(sort_order) AS m FROM note_templates',
+        ).getSingle();
+        final maxSort = maxRow.read<int?>('m') ?? -1;
         final ts = nowEpochMs();
         final inserted = await into(noteTemplates).insertReturning(
           NoteTemplatesCompanion.insert(

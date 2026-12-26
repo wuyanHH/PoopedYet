@@ -5,7 +5,6 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../calendar/calendar_math.dart';
 import '../../state/calendar_data.dart';
-import '../../state/calendar_view.dart';
 import '../../state/settings.dart';
 import '../../theme/tokens.dart';
 import '../widgets/settings_widgets.dart';
@@ -41,20 +40,6 @@ Future<WeekRange?> showWeekPickerSheet(
     useSafeArea: true,
     builder: (_) => _WeekPickerSheet(current: current),
   );
-}
-
-/// 统一跳转分流入口。
-Future<dynamic> showCalendarJumpPickerSheet(
-  BuildContext context, {
-  required CalendarMode initialMode,
-  required DateTime currentDate,
-  required DateTime visibleMonth,
-}) {
-  if (initialMode == CalendarMode.month) {
-    return showYearMonthPickerSheet(context, current: visibleMonth);
-  } else {
-    return showWeekPickerSheet(context, current: currentDate);
-  }
 }
 
 // ============================================================================
@@ -282,13 +267,18 @@ class _WeekPickerSheetState extends ConsumerState<_WeekPickerSheet> {
 
   void _prevWeekMonth() {
     setState(() {
-      _weekMonth = DateTime(_weekMonth.year, _weekMonth.month - 1);
+      // 展开微缩月网格时，左右箭头按年翻页，否则按月翻页
+      _weekMonth = _showMonthGridInWeek
+          ? DateTime(_weekMonth.year - 1, _weekMonth.month)
+          : DateTime(_weekMonth.year, _weekMonth.month - 1);
     });
   }
 
   void _nextWeekMonth() {
     setState(() {
-      _weekMonth = DateTime(_weekMonth.year, _weekMonth.month + 1);
+      _weekMonth = _showMonthGridInWeek
+          ? DateTime(_weekMonth.year + 1, _weekMonth.month)
+          : DateTime(_weekMonth.year, _weekMonth.month + 1);
     });
   }
 
@@ -336,7 +326,7 @@ class _WeekPickerSheetState extends ConsumerState<_WeekPickerSheet> {
               Icon(LucideIcons.calendarCheck, size: 16, color: t.brandInk),
               const SizedBox(width: 8),
               Text(
-                '回到本周 · 今天是周${_wd(today)}',
+                '回到本周 · 今天是周${weekdayCn(today)}',
                 style: TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.w800,
@@ -437,9 +427,6 @@ class _WeekPickerSheetState extends ConsumerState<_WeekPickerSheet> {
       ),
     );
   }
-
-  static String _wd(DateTime d) =>
-      const ['一', '二', '三', '四', '五', '六', '日'][d.weekday - 1];
 }
 
 // ============================================================================
@@ -1130,7 +1117,8 @@ class _WeekDaysStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     final days = <DateTime>[];
     for (var i = 0; i < 7; i++) {
-      days.add(week.first.add(Duration(days: i)));
+      // 使用 addDays 而非 Duration(days: i)，避免夏令时切换日重复日期
+      days.add(addDays(week.first, i));
     }
 
     return Container(

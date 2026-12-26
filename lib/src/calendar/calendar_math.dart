@@ -63,6 +63,10 @@ DateTime parseDayKey(String key) {
 bool isSameDay(DateTime a, DateTime b) =>
     a.year == b.year && a.month == b.month && a.day == b.day;
 
+/// 中文星期简称（`'一'` ~ `'日'`），供日历、记录表单与时间线统一复用。
+String weekdayCn(DateTime d) =>
+    const ['一', '二', '三', '四', '五', '六', '日'][d.weekday - 1];
+
 /// 加减天数。
 ///
 /// 用「显式构造日期」而不是 `add(Duration(days: n))`：

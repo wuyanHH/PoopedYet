@@ -90,9 +90,13 @@ object WidgetAvatarHelper {
 
         bitmapCache.get(key)?.let { return it }
 
-        val bitmap = renderAvatar(appContext, member, sizePx, circleCrop)
-        bitmapCache.put(key, bitmap)
-        return bitmap
+        // 双检锁：renderAvatar 为 @Synchronized，此处再查一次确保并发只解码渲染一次并统一写入缓存
+        synchronized(this) {
+            bitmapCache.get(key)?.let { return it }
+            val bitmap = renderAvatar(appContext, member, sizePx, circleCrop)
+            bitmapCache.put(key, bitmap)
+            return bitmap
+        }
     }
 
     /**
@@ -123,16 +127,6 @@ object WidgetAvatarHelper {
         }
     }
 
-    /** 清掉指定成员的所有尺寸缓存（改过头像 / 图标 / 配色后调用）。 */
-    fun invalidate(memberId: String) {
-        val keys = mutableListOf<String>()
-        val snapshot = bitmapCache.snapshot()
-        for (key in snapshot.keys) {
-            if (key.startsWith("$memberId|")) keys.add(key)
-        }
-        keys.forEach { bitmapCache.remove(it) }
-    }
-
     private fun sizePxOf(context: Context, sizeDp: Int): Int {
         val density = context.resources.displayMetrics.density
         return (sizeDp * density).toInt().coerceAtLeast(24)
@@ -147,8 +141,8 @@ object WidgetAvatarHelper {
     private fun cacheKey(member: JSONObject?, sizePx: Int, circleCrop: Boolean): String {
         val shapeTag = if (circleCrop) "c" else "r"
         if (member == null) return "null|$sizePx|$shapeTag"
-        val avatar = member.optString("avatarBase64", "")
-        val avatarFingerprint = if (avatar.isEmpty() || avatar == "null") {
+        val avatar = WidgetDataProvider.optNullableString(member, "avatarBase64")
+        val avatarFingerprint = if (avatar == null) {
             "-"
         } else {
             val len = avatar.length
@@ -188,18 +182,27 @@ object WidgetAvatarHelper {
         val density = context.resources.displayMetrics.density
         val cornerRadius = if (circleCrop) sizePx / 2f else sizePx / 2.6f
 
-        // ── 第 1 层：用户上传的照片 ──
-        val avatarBase64 = member?.optString("avatarBase64", "")
-            ?.takeIf { it.isNotBlank() && it != "null" }
+        // ── 第 1 层：用户上传的照片（先 inJustDecodeBounds 算 inSampleSize，防大图 OOM） ──
+        val avatarBase64 = WidgetDataProvider.optNullableString(member, "avatarBase64")
         if (avatarBase64 != null) {
             try {
                 val bytes = Base64.decode(avatarBase64, Base64.DEFAULT)
-                val rawBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                var sampleSize = 1
+                if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                    val minDim = minOf(bounds.outWidth, bounds.outHeight)
+                    while (minDim / (sampleSize * 2) >= sizePx.coerceAtLeast(1)) {
+                        sampleSize *= 2
+                    }
+                }
+                val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                val rawBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
                 if (rawBitmap != null) {
                     return getRoundedBitmap(rawBitmap, sizePx, cornerRadius)
                 }
-            } catch (_: Exception) {
-                // 解码失败就继续往下走兜底，不要因为一张坏图整块空白
+            } catch (_: Throwable) {
+                // 解码失败或极端 OOM 就继续往下走兜底，不要因为一张坏图整块空白
             }
         }
 
@@ -308,31 +311,34 @@ object WidgetAvatarHelper {
         value.replace(Regex("([a-z0-9])([A-Z])"), "$1_$2").lowercase()
 
     private fun getRoundedBitmap(source: Bitmap, targetSize: Int, cornerRadius: Float): Bitmap {
-        val output = Bitmap.createBitmap(targetSize, targetSize, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(output)
+        try {
+            val output = Bitmap.createBitmap(targetSize, targetSize, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(output)
 
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val rectF = RectF(0f, 0f, targetSize.toFloat(), targetSize.toFloat())
-        canvas.drawRoundRect(rectF, cornerRadius, cornerRadius, paint)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            val rectF = RectF(0f, 0f, targetSize.toFloat(), targetSize.toFloat())
+            canvas.drawRoundRect(rectF, cornerRadius, cornerRadius, paint)
 
-        paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+            paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
 
-        // 居中按比例填满（Center Crop）
-        val srcRect = Rect()
-        if (source.width > source.height) {
-            val offset = (source.width - source.height) / 2
-            srcRect.set(offset, 0, offset + source.height, source.height)
-        } else {
-            val offset = (source.height - source.width) / 2
-            srcRect.set(0, offset, source.width, offset + source.width)
+            // 居中按比例填满（Center Crop）
+            val srcRect = Rect()
+            if (source.width > source.height) {
+                val offset = (source.width - source.height) / 2
+                srcRect.set(offset, 0, offset + source.height, source.height)
+            } else {
+                val offset = (source.height - source.width) / 2
+                srcRect.set(0, offset, source.width, offset + source.width)
+            }
+            val dstRect = Rect(0, 0, targetSize, targetSize)
+            canvas.drawBitmap(source, srcRect, dstRect, paint)
+            return output
+        } finally {
+            // 即使 createBitmap 抛出 OutOfMemoryError 也确保释放临时源图
+            if (!source.isRecycled) {
+                source.recycle()
+            }
         }
-        val dstRect = Rect(0, 0, targetSize, targetSize)
-        canvas.drawBitmap(source, srcRect, dstRect, paint)
-        if (!source.isRecycled) {
-            source.recycle()
-        }
-
-        return output
     }
 
     private fun safeParseColor(hex: String, defaultColor: Int): Int {

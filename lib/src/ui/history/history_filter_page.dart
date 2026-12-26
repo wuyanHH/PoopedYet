@@ -43,14 +43,10 @@ class _HistoryFilterPageState extends ConsumerState<HistoryFilterPage> {
     _pooperIds = {...f.pooperIds};
     _from = f.from;
     _to = f.to;
-    _kw.addListener(_onTextChanged);
   }
-
-  void _onTextChanged() => setState(() {});
 
   @override
   void dispose() {
-    _kw.removeListener(_onTextChanged);
     _kw.dispose();
     super.dispose();
   }
@@ -79,22 +75,31 @@ class _HistoryFilterPageState extends ConsumerState<HistoryFilterPage> {
   Widget build(BuildContext context) {
     final t = context.tokens;
     final all = ref.watch(allPoopersProvider).value ?? const <Pooper>[];
-    final draft = _draft;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
 
     return SettingsScaffold(
       title: '搜索与筛选',
       actions: [
-        TextButton(
-          onPressed: draft.isEmpty ? null : _reset,
-          child: Text(
-            '重置',
-            style: TextStyle(
-              fontSize: 13.5,
-              fontWeight: FontWeight.w700,
-              color: draft.isEmpty ? t.ink4 : t.ink2,
-            ),
-          ),
+        // 仅局部监听输入文本变化驱动「重置」可用状态，避免打字触发整页重建
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _kw,
+          builder: (_, val, _) {
+            final isEmpty = val.text.trim().isEmpty &&
+                _pooperIds.isEmpty &&
+                _from == null &&
+                _to == null;
+            return TextButton(
+              onPressed: isEmpty ? null : _reset,
+              child: Text(
+                '重置',
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: isEmpty ? t.ink4 : t.ink2,
+                ),
+              ),
+            );
+          },
         ),
       ],
       bottomBar: PrimaryButton(
@@ -112,23 +117,28 @@ class _HistoryFilterPageState extends ConsumerState<HistoryFilterPage> {
             child: TextField(
               controller: _kw,
               textInputAction: TextInputAction.search,
+              onSubmitted: (_) => _apply(),
               style: TextStyle(fontSize: 15, color: t.ink),
               decoration: InputDecoration(
                 hintText: '搜便便感受（如很顺畅）、备注或成员',
                 hintStyle: TextStyle(fontSize: 13.5, color: t.ink3),
                 prefixIcon: Icon(LucideIcons.search, size: 17, color: t.ink3),
-                suffixIcon: _kw.text.isEmpty
-                    ? null
-                    : Tooltip(
-                        message: '清空关键词',
-                        preferBelow: false,
-                        verticalOffset: 20,
-                        triggerMode: TooltipTriggerMode.longPress,
-                        child: GestureDetector(
-                          onTap: _kw.clear,
-                          child: Icon(LucideIcons.x, size: 16, color: t.ink3),
-                        ),
+                suffixIcon: ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _kw,
+                  builder: (_, val, _) {
+                    if (val.text.isEmpty) return const SizedBox.shrink();
+                    return Tooltip(
+                      message: '清空关键词',
+                      preferBelow: false,
+                      verticalOffset: 20,
+                      triggerMode: TooltipTriggerMode.longPress,
+                      child: IconButton(
+                        onPressed: _kw.clear,
+                        icon: Icon(LucideIcons.x, size: 16, color: t.ink3),
                       ),
+                    );
+                  },
+                ),
                 filled: true,
                 fillColor: t.surface,
                 contentPadding: const EdgeInsets.symmetric(vertical: 14),
@@ -237,7 +247,8 @@ class _QuickRanges extends ConsumerWidget {
 
     final options = <(String, DateTime?, DateTime?)>[
       ('今天', today, today),
-      ('最近 7 天', today.subtract(const Duration(days: 6)), today),
+      // 使用 addDays 而非 Duration(days: 6)，免疫 DST 切换日偏移
+      ('最近 7 天', addDays(today, -6), today),
       ('本周', thisWeekFirstDay, today),
       ('本月', DateTime(today.year, today.month, 1), today),
       ('不限', null, null),
@@ -260,7 +271,7 @@ class _QuickRanges extends ConsumerWidget {
   }
 }
 
-class _QuickRangeChip extends StatefulWidget {
+class _QuickRangeChip extends StatelessWidget {
   const _QuickRangeChip({
     required this.label,
     required this.onTap,
@@ -270,37 +281,23 @@ class _QuickRangeChip extends StatefulWidget {
   final VoidCallback onTap;
 
   @override
-  State<_QuickRangeChip> createState() => _QuickRangeChipState();
-}
-
-class _QuickRangeChipState extends State<_QuickRangeChip> {
-  bool _pressed = false;
-
-  @override
   Widget build(BuildContext context) {
     final t = context.tokens;
-    return GestureDetector(
-      onTapDown: (_) => setState(() => _pressed = true),
-      onTapUp: (_) => setState(() => _pressed = false),
-      onTapCancel: () => setState(() => _pressed = false),
-      onTap: widget.onTap,
-      child: AnimatedScale(
-        scale: _pressed ? 0.94 : 1.0,
-        duration: PoopMotions.pressDuration,
-        curve: PoopMotions.pressCurve,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-          decoration: BoxDecoration(
-            color: t.paperDeep,
-            borderRadius: BorderRadius.circular(PoopRadii.pill),
-          ),
-          child: Text(
-            widget.label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              color: t.ink2,
-            ),
+    return PressScaleTap(
+      onTap: onTap,
+      scale: 0.94,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+        decoration: BoxDecoration(
+          color: t.paperDeep,
+          borderRadius: BorderRadius.circular(PoopRadii.pill),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            color: t.ink2,
           ),
         ),
       ),
@@ -344,22 +341,30 @@ class _DateRow extends StatelessWidget {
               ),
             ),
       onTap: () async {
+        final now = DateTime.now();
+        final first = DateTime(now.year - 10);
+        final last = now;
+        final rawInitial = value ?? now;
+        // 钳制 initialDate 防止历史超界日期触发 showDatePicker AssertionError
+        final clampedInitial = rawInitial.isBefore(first)
+            ? first
+            : (rawInitial.isAfter(last) ? last : rawInitial);
         final picked = await showDatePicker(
           context: context,
-          initialDate: value ?? DateTime.now(),
-          firstDate: DateTime(DateTime.now().year - 10),
-          lastDate: DateTime.now(),
+          initialDate: clampedInitial,
+          firstDate: first,
+          lastDate: last,
           helpText: label == '从' ? '从哪一天起' : '到哪一天止',
           cancelText: '取消',
           confirmText: '确定',
         );
-        if (picked != null) onPick(picked);
+        if (picked != null && context.mounted) onPick(picked);
       },
     );
   }
 }
 
-class _PooperChip extends StatefulWidget {
+class _PooperChip extends StatelessWidget {
   const _PooperChip({
     required this.pooper,
     required this.selected,
@@ -371,57 +376,43 @@ class _PooperChip extends StatefulWidget {
   final VoidCallback onTap;
 
   @override
-  State<_PooperChip> createState() => _PooperChipState();
-}
-
-class _PooperChipState extends State<_PooperChip> {
-  bool _pressed = false;
-
-  @override
   Widget build(BuildContext context) {
     final t = context.tokens;
-    return GestureDetector(
-      onTapDown: (_) => setState(() => _pressed = true),
-      onTapUp: (_) => setState(() => _pressed = false),
-      onTapCancel: () => setState(() => _pressed = false),
-      onTap: widget.onTap,
-      child: AnimatedScale(
-        scale: _pressed ? 0.94 : 1.0,
-        duration: PoopMotions.pressDuration,
-        curve: PoopMotions.pressCurve,
-        child: AnimatedContainer(
-          duration: PoopMotions.colorDuration,
-          curve: PoopMotions.colorCurve,
-          padding: const EdgeInsets.fromLTRB(6, 5, 12, 5),
-          decoration: BoxDecoration(
-            color: widget.selected ? t.brandSoft : t.surface,
-            borderRadius: BorderRadius.circular(PoopRadii.pill),
-            border: Border.all(
-              color: widget.selected ? t.brandInk : t.lineSoft,
-              width: widget.selected ? 1.5 : 1,
+    return PressScaleTap(
+      onTap: onTap,
+      scale: 0.94,
+      child: AnimatedContainer(
+        duration: PoopMotions.colorDuration,
+        curve: PoopMotions.colorCurve,
+        padding: const EdgeInsets.fromLTRB(6, 5, 12, 5),
+        decoration: BoxDecoration(
+          color: selected ? t.brandSoft : t.surface,
+          borderRadius: BorderRadius.circular(PoopRadii.pill),
+          border: Border.all(
+            color: selected ? t.brandInk : t.lineSoft,
+            width: selected ? 1.5 : 1,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            PooperAvatar(
+              pooper: pooper,
+              size: 24,
+              radius: 8,
+              iconSize: 13,
+              dimmed: pooper.archivedAt != null,
             ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              PooperAvatar(
-                pooper: widget.pooper,
-                size: 24,
-                radius: 8,
-                iconSize: 13,
-                dimmed: widget.pooper.archivedAt != null,
+            const SizedBox(width: 7),
+            Text(
+              pooper.name,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                color: selected ? t.brandInk : t.ink2,
               ),
-              const SizedBox(width: 7),
-              Text(
-                widget.pooper.name,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: widget.selected ? FontWeight.w800 : FontWeight.w600,
-                  color: widget.selected ? t.brandInk : t.ink2,
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

@@ -405,10 +405,12 @@ class WidgetSnapshotService {
       await _channel.invokeMethod('updateSnapshot', {
         'snapshotJson': jsonStr,
       });
-      debugPrint('[WIDGET-SYNC] 快照同步成功, updatedAt=${snapshot.updatedAt}');
+      if (kDebugMode) {
+        debugPrint('[WIDGET-SYNC] 快照同步成功, updatedAt=${snapshot.updatedAt}');
+      }
     } catch (e) {
       // 在不支持小组件的平台或模拟器不中断主流程
-      debugPrint('[WIDGET-SYNC] 同步异常 (可忽略): $e');
+      if (kDebugMode) debugPrint('[WIDGET-SYNC] 同步异常 (可忽略): $e');
     }
   }
 }
@@ -432,24 +434,36 @@ class WidgetSyncManager {
       _boundDb = db;
       _service = WidgetSnapshotService(db);
     }
-    if (_inFlight != null) {
-      _pendingAgain = true;
-      await _inFlight;
-      return;
-    }
 
-    Future<void> runLoop() async {
-      do {
-        _pendingAgain = false;
-        await _service?.sync();
-      } while (_pendingAgain && identical(_boundDb, db));
-    }
+    // 用 while 循环取代递归：并发等待者醒来后只要仍有在途同步或待补跑请求，就继续等待最新一轮完成，
+    // 既避免切库吞任务，也保证每个调用方 await 返回时新快照均已落地。
+    while (true) {
+      if (_inFlight != null) {
+        _pendingAgain = true;
+        await _inFlight;
+        if (_inFlight != null || (_pendingAgain && identical(_boundDb, db))) {
+          continue;
+        }
+        return;
+      }
 
-    _inFlight = runLoop();
-    try {
-      await _inFlight;
-    } finally {
-      _inFlight = null;
+      final activeDb = _boundDb ?? db;
+      Future<void> runLoop() async {
+        do {
+          _pendingAgain = false;
+          await _service?.sync();
+        } while (_pendingAgain && identical(_boundDb, activeDb));
+      }
+
+      _inFlight = runLoop();
+      try {
+        await _inFlight;
+      } finally {
+        _inFlight = null;
+      }
+      if (!(_pendingAgain && identical(_boundDb, db))) {
+        return;
+      }
     }
   }
 }

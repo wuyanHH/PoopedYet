@@ -31,7 +31,7 @@ void main() {
         useMaterial3: true,
         pageTransitionsTheme: const PageTransitionsTheme(
           builders: {
-            TargetPlatform.android: PredictiveBackPageTransitionsBuilder(),
+            TargetPlatform.android: PoopPageTransitionsBuilder(),
           },
         ),
       ),
@@ -71,17 +71,26 @@ void main() {
     expect(route.reverseTransitionDuration.inMilliseconds, lessThanOrEqualTo(250));
   });
 
-  testWidgets('常规返回在 220ms 退场时长内干脆完成并恢复首页交互', (tester) async {
+  testWidgets('常规返回按手账视差横滑退场（而非居中缩放）并在 220ms 内干脆完成', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     try {
       await tester.pumpWidget(buildTestApp());
       await tester.tap(find.text('OpenSecond'));
       await tester.pumpAndSettle();
+      final rectBefore = tester.getRect(find.byType(Scaffold).last);
       expect(find.text('SecondPage'), findsOneWidget);
 
       await tester.tap(find.text('SecondPage'));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 230));
+      await tester.pump(const Duration(milliseconds: 90));
+
+      final rectMid = tester.getRect(find.byType(Scaffold).last);
+      expect(rectMid.left, greaterThan(rectBefore.left),
+          reason: '横滑退场期间前景页应向右滑动');
+      expect(rectMid.width, closeTo(rectBefore.width, 0.5),
+          reason: '常规横滑退场不应缩小页面宽度');
+
+      await tester.pump(const Duration(milliseconds: 160));
       await tester.pump();
 
       expect(find.text('SecondPage'), findsNothing);
@@ -91,7 +100,7 @@ void main() {
     }
   });
 
-  testWidgets('官方 PredictiveBackPageTransitionsBuilder 正常响应预测性返回预览、取消与提交',
+  testWidgets('PoopPageTransitionsBuilder 正常响应预测性返回圆角浮卡预览、取消与提交',
       (tester) async {
     final binding = TestWidgetsFlutterBinding.ensureInitialized();
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
@@ -182,6 +191,52 @@ void main() {
       final rectAfter = tester.getRect(find.byType(Scaffold).last);
       expect(rectAfter, equals(rectBefore));
       expect(find.text('SecondPage'), findsOneWidget);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('应用内从左半屏向右滑动可实时预览上一页并支持回弹取消与提交返回', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    final navKey = GlobalKey<NavigatorState>();
+    try {
+      await tester.pumpWidget(buildTestApp(navKey: navKey));
+      await tester.tap(find.text('OpenSecond'));
+      await tester.pumpAndSettle();
+
+      final size = tester.getSize(find.byType(Scaffold).last);
+      final rectBefore = tester.getRect(find.byType(Scaffold).last);
+
+      // 1. 从左侧起手分步向右拖 22%，断言底页已真实唤醒且前景页向右跟随偏移；松手回弹取消
+      final cancelGesture = await tester.startGesture(Offset(40, size.height / 2));
+      await cancelGesture.moveBy(const Offset(24, 0));
+      await tester.pump();
+      await cancelGesture.moveBy(Offset(size.width * 0.20, 0));
+      await tester.pump();
+
+      expect(find.text('OpenSecond'), findsOneWidget,
+          reason: '拖动期间底页应从 Offstage 唤醒并可见');
+      final rectMid = tester.getRect(find.byType(Scaffold).last);
+      expect(rectMid.left, greaterThan(rectBefore.left));
+      expect(navKey.currentState!.userGestureInProgress, isTrue);
+
+      await cancelGesture.up();
+      await tester.pumpAndSettle();
+      expect(find.text('SecondPage'), findsOneWidget);
+      expect(navKey.currentState!.userGestureInProgress, isFalse);
+
+      // 2. 再次从左侧分步向右拖 52% 松手，断言成功返回首页
+      final commitGesture = await tester.startGesture(Offset(40, size.height / 2));
+      await commitGesture.moveBy(const Offset(24, 0));
+      await tester.pump();
+      await commitGesture.moveBy(Offset(size.width * 0.50, 0));
+      await tester.pump();
+      await commitGesture.up();
+      await tester.pumpAndSettle();
+
+      expect(find.text('SecondPage'), findsNothing);
+      expect(find.text('OpenSecond'), findsOneWidget);
+      expect(navKey.currentState!.userGestureInProgress, isFalse);
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }

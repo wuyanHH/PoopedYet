@@ -77,9 +77,19 @@ final todayProvider = Provider<DateTime>((ref) => startOfDay(DateTime.now()));
 class CalendarView extends Notifier<CalendarViewState> {
   @override
   CalendarViewState build() {
-    final today = ref.watch(todayProvider);
-    final defaultMode = ref.watch(
+    // 使用 read + listen 而非 watch：跨零点刷新 todayProvider 或用户在设置页切换默认视图模式时，
+    // 绝不把用户正在浏览的历史月份强制跳回今天，只在真正需要时更新模式或初值。
+    final today = ref.read(todayProvider);
+    final defaultMode = ref.read(
       settingsProvider.select((s) => s.defaultCalendarMode),
+    );
+    ref.listen<CalendarMode>(
+      settingsProvider.select((s) => s.defaultCalendarMode),
+      (_, nextMode) {
+        if (state.mode != nextMode) {
+          state = state.copyWith(mode: nextMode);
+        }
+      },
     );
 
     // 每次状态变化打一行日志。**只在 debug 构建里**。

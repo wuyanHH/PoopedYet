@@ -50,7 +50,7 @@ AVATARS = [
 
 FONT_CN = "C:/Windows/Fonts/msyh.ttc"
 FONT_CN_BOLD = "C:/Windows/Fonts/msyhbd.ttc"
-FONT_DISPLAY = os.path.join(ROOT, ".design", "fonts", "smiley", "SmileySans-Oblique.ttf")
+FONT_DISPLAY = os.path.join(ROOT, "assets", "fonts", "SmileySans-Oblique.ttf")
 
 _fonts: dict[tuple[str, int], ImageFont.FreeTypeFont] = {}
 

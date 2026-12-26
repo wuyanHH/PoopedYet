@@ -132,15 +132,4 @@ class WebDavConfig {
       await prefs.setString(_kSyncStatus, lastSyncStatus!);
     }
   }
-
-  Future<void> clear(SharedPreferences prefs) async {
-    await prefs.remove(_kUrl);
-    await prefs.remove(_kUser);
-    await prefs.remove(_kPass);
-    await prefs.remove(_kPath);
-    await prefs.remove(_kCert);
-    await prefs.remove(_kAutoSync);
-    await prefs.remove(_kSyncAt);
-    await prefs.remove(_kSyncStatus);
-  }
 }

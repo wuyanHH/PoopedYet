@@ -43,9 +43,8 @@ SwipeDirection resolveSwipe({
   return SwipeDirection.none;
 }
 
-/// 给内容区域加上自然直觉的双向/水平切换手势，并实时输出轻柔跟手位移：
+/// 给内容区域加上自然直觉的水平切换手势，并实时输出轻柔跟手位移：
 /// - **水平手势（左右滑）**：向左下一页，向右上一页；
-/// - **垂直手势**：开启 [allowVertical] 时支持上下滑，否则仅保留水平手势；
 /// - **实时跟手与弹簧回弹**：拖动过程中通过 [dragOffsetNotifier] 高性能透传位移
 ///   （不触发子树 rebuild）；未达到切换阈值松手时，平滑弹簧回弹到原点。
 class SwipeToNavigate extends StatefulWidget {
@@ -54,7 +53,6 @@ class SwipeToNavigate extends StatefulWidget {
     required this.child,
     required this.onPrev,
     required this.onNext,
-    this.allowVertical = false,
     this.dragOffsetNotifier,
     this.dragStartBehavior = DragStartBehavior.down,
     this.velocityThreshold = kSwipeVelocityThreshold,
@@ -64,19 +62,16 @@ class SwipeToNavigate extends StatefulWidget {
 
   final Widget child;
 
-  /// 上一个（向右滑或向下滑）。[isVertical] 指示是否为垂直方向手势。
+  /// 上一个（向右滑）。
   final void Function({required bool isVertical}) onPrev;
 
-  /// 下一个（向左滑或向上滑）。[isVertical] 指示是否为垂直方向手势。
+  /// 下一个（向左滑）。
   final void Function({required bool isVertical}) onNext;
-
-  /// 是否启用垂直上下滑手势（月模式下启用，周模式下仅保留纯水平手势，避免手势竞争）。
-  final bool allowVertical;
 
   /// 可选的实时拖动位移通知器，供外层实现零 rebuild 的跟手平移动效。
   final ValueNotifier<Offset>? dragOffsetNotifier;
 
-  /// 水平/双向拖拽起始点判定策略。
+  /// 水平拖拽起始点判定策略。
   final DragStartBehavior dragStartBehavior;
 
   /// 触发快速轻扫的最小速度阈值（px/s）。
@@ -95,17 +90,15 @@ class SwipeToNavigate extends StatefulWidget {
 class _SwipeToNavigateState extends State<SwipeToNavigate>
     with SingleTickerProviderStateMixin {
   double _dx = 0;
-  double _dy = 0;
-
-  /// 当前跟手锁定轴向（null 未锁定，false 水平，true 垂直），避免斜向拖动时抖动。
-  bool? _lockedVertical;
 
   late final AnimationController _snapBackController = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 220),
   );
   Animation<Offset>? _snapBackAnim;
+  CurvedAnimation? _snapBackCurved;
   VoidCallback? _snapBackListener;
+  int _snapBackGen = 0;
 
   @override
   void dispose() {
@@ -115,12 +108,15 @@ class _SwipeToNavigateState extends State<SwipeToNavigate>
   }
 
   void _stopSnapBack() {
+    _snapBackGen++;
     _snapBackController.stop();
     final anim = _snapBackAnim;
     final listener = _snapBackListener;
     if (anim != null && listener != null) {
       anim.removeListener(listener);
     }
+    _snapBackCurved?.dispose();
+    _snapBackCurved = null;
     _snapBackAnim = null;
     _snapBackListener = null;
   }
@@ -142,25 +138,27 @@ class _SwipeToNavigateState extends State<SwipeToNavigate>
     if (notifier == null || notifier.value == Offset.zero) return;
 
     _stopSnapBack();
+    final gen = _snapBackGen;
+    final curved = CurvedAnimation(
+      parent: _snapBackController,
+      curve: Curves.easeOutCubic,
+    );
     final anim = Tween<Offset>(
       begin: notifier.value,
       end: Offset.zero,
-    ).animate(
-      CurvedAnimation(
-        parent: _snapBackController,
-        curve: Curves.easeOutCubic,
-      ),
-    );
+    ).animate(curved);
     void listener() {
       if (!mounted) return;
       notifier.value = anim.value;
     }
 
+    _snapBackCurved = curved;
     _snapBackAnim = anim;
     _snapBackListener = listener;
     anim.addListener(listener);
     _snapBackController.forward(from: 0).whenComplete(() {
-      if (!mounted) return;
+      // 仅当本轮回弹未被新手势打断时才归零，防止连续快滑误清新一轮位移
+      if (!mounted || gen != _snapBackGen) return;
       _stopSnapBack();
       notifier.value = Offset.zero;
     });
@@ -175,128 +173,39 @@ class _SwipeToNavigateState extends State<SwipeToNavigate>
 
   @override
   Widget build(BuildContext context) {
-    // 关键性能优化：周模式下绝不注册垂直手势识别器，将垂直滚动完全释放给下方的 ListView
-    if (!widget.allowVertical) {
-      return GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        dragStartBehavior: widget.dragStartBehavior,
-        onHorizontalDragStart: (_) {
-          _stopSnapBack();
-          _dx = 0;
-        },
-        onHorizontalDragUpdate: (d) {
-          _dx += d.delta.dx;
-          _setDragOffset(Offset(_damped(_dx), 0));
-        },
-        onHorizontalDragEnd: (d) {
-          final dir = resolveSwipe(
-            totalDx: _dx,
-            velocity: d.velocity.pixelsPerSecond.dx,
-            distanceThreshold: widget.distanceThreshold,
-            velocityThreshold: widget.velocityThreshold,
-            minFlingDistance: widget.minFlingDistance,
-          );
-          if (dir == SwipeDirection.prev) {
-            widget.onPrev(isVertical: false);
-            _resetDragImmediate();
-          } else if (dir == SwipeDirection.next) {
-            widget.onNext(isVertical: false);
-            _resetDragImmediate();
-          } else {
-            _snapBack();
-          }
-          _dx = 0;
-        },
-        onHorizontalDragCancel: () {
-          _dx = 0;
-          _snapBack();
-        },
-        child: widget.child,
-      );
-    }
-
-    // 月模式下支持双向手势
+    // 仅注册水平手势识别器，将垂直滚动完全释放给下方的 ListView
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       dragStartBehavior: widget.dragStartBehavior,
-      onPanStart: (_) {
+      onHorizontalDragStart: (_) {
         _stopSnapBack();
         _dx = 0;
-        _dy = 0;
-        _lockedVertical = null;
       },
-      onPanUpdate: (d) {
+      onHorizontalDragUpdate: (d) {
         _dx += d.delta.dx;
-        _dy += d.delta.dy;
-
-        // 拖动超过 6px 时锁定视觉主轴，避免手指微小斜向抖动导致网格斜飘
-        if (_lockedVertical == null && (_dx.abs() > 6 || _dy.abs() > 6)) {
-          _lockedVertical = _dy.abs() > _dx.abs();
-        }
-        if (_lockedVertical == true) {
-          _setDragOffset(Offset(0, _damped(_dy)));
-        } else if (_lockedVertical == false) {
-          _setDragOffset(Offset(_damped(_dx), 0));
-        }
+        _setDragOffset(Offset(_damped(_dx), 0));
       },
-      onPanEnd: (d) {
-        final vx = d.velocity.pixelsPerSecond.dx;
-        final vy = d.velocity.pixelsPerSecond.dy;
-
-        // 优先依据主位移与速度分量综合判断手势主轴
-        final isVerticalDominant =
-            (_dy.abs() >= _dx.abs() || vy.abs() > vx.abs());
-
-        var triggered = false;
-        if (isVerticalDominant) {
-          // 垂直手势：向上推为下一月，向下拉为上一月
-          final hasMinSpan = widget.minFlingDistance <= 0 ||
-              (_dy.abs() >= widget.minFlingDistance && _dy * vy >= 0);
-          final isFast = vy.abs() >= widget.velocityThreshold && hasMinSpan;
-          final isFar = _dy.abs() >= widget.distanceThreshold;
-
-          if (isFast || isFar) {
-            // 速度优先，位移兜底
-            final isPrev = isFast ? vy > 0 : _dy > 0;
-            triggered = true;
-            if (isPrev) {
-              widget.onPrev(isVertical: true);
-            } else {
-              widget.onNext(isVertical: true);
-            }
-          }
-        } else {
-          // 水平手势：向左滑为下一月/周，向右滑为上一月/周
-          final dir = resolveSwipe(
-            totalDx: _dx,
-            velocity: vx,
-            distanceThreshold: widget.distanceThreshold,
-            velocityThreshold: widget.velocityThreshold,
-            minFlingDistance: widget.minFlingDistance,
-          );
-          if (dir == SwipeDirection.prev) {
-            triggered = true;
-            widget.onPrev(isVertical: false);
-          } else if (dir == SwipeDirection.next) {
-            triggered = true;
-            widget.onNext(isVertical: false);
-          }
-        }
-
-        if (triggered) {
+      onHorizontalDragEnd: (d) {
+        final dir = resolveSwipe(
+          totalDx: _dx,
+          velocity: d.velocity.pixelsPerSecond.dx,
+          distanceThreshold: widget.distanceThreshold,
+          velocityThreshold: widget.velocityThreshold,
+          minFlingDistance: widget.minFlingDistance,
+        );
+        if (dir == SwipeDirection.prev) {
+          widget.onPrev(isVertical: false);
+          _resetDragImmediate();
+        } else if (dir == SwipeDirection.next) {
+          widget.onNext(isVertical: false);
           _resetDragImmediate();
         } else {
           _snapBack();
         }
-
         _dx = 0;
-        _dy = 0;
-        _lockedVertical = null;
       },
-      onPanCancel: () {
+      onHorizontalDragCancel: () {
         _dx = 0;
-        _dy = 0;
-        _lockedVertical = null;
         _snapBack();
       },
       child: widget.child,

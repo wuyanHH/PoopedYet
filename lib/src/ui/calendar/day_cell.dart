@@ -178,58 +178,67 @@ class _DayCellState extends State<DayCell> {
                     ]
                   : null,
             ),
-            padding: const EdgeInsets.fromLTRB(4, 3, 4, 2),
-            child: Opacity(
-              opacity: dim ? 0.38 : 1.0,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisAlignment: MainAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.only(left: 1, top: 1),
-                        child: Text(
-                          '${widget.date.day}',
-                          style: TextStyle(
-                            color: numColor,
-                            fontSize: 14.5,
-                            fontWeight: isSelected || isToday
-                                ? FontWeight.w800
-                                : FontWeight.w700,
-                            height: 1,
-                            letterSpacing: -0.3,
-                            fontFeatures: const [FontFeature.tabularFigures()],
+            padding: const EdgeInsets.fromLTRB(3.5, 3, 3, 2),
+            // 直接对前景文字/角标乘 alpha，消除非本月格使用 Opacity(0.38) 产生的 7~14 次离屏 saveLayer 开销
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisAlignment: MainAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    // 日期数字使用 Flexible + FittedBox(scaleDown)：在窄屏与大字号下优先轻度缩放数字，
+                    // 绝不把右侧「休/班」角标推出日期卡片边界
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: 1),
+                          child: Text(
+                            '${widget.date.day}',
+                            style: TextStyle(
+                              color: dim
+                                  ? numColor.withValues(alpha: 0.38)
+                                  : numColor,
+                              fontSize: 13.5,
+                              fontWeight: isSelected || isToday
+                                  ? FontWeight.w800
+                                  : FontWeight.w700,
+                              height: 1,
+                              letterSpacing: -0.3,
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
                           ),
                         ),
-                      ),
-                      if (widget.showHolidayTags && widget.holiday != null)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 1, top: 1),
-                          child: _HolidayTag(
-                            kind: widget.holiday!,
-                            onSelected: isSelected,
-                            t: t,
-                          ),
-                        ),
-                    ],
-                  ),
-                  if (widget.showBadges && widget.badges.isNotEmpty) ...[
-                    // ⚠ 必须与 `layout.dart` 的 `_dateToBadgeGap` 保持一致：
-                    //   它是格子高度预算的一部分，两边差 1px 就会在 1.3× 字号下
-                    //   把内容挤出格子（底部一条黄黑警戒条）。
-                    const SizedBox(height: 1),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: _badgeRows(t, isSelected),
                       ),
                     ),
+                    if (widget.showHolidayTags && widget.holiday != null) ...[
+                      const SizedBox(width: 1.5),
+                      _HolidayTag(
+                        kind: widget.holiday!,
+                        onSelected: isSelected,
+                        dim: dim,
+                        t: t,
+                      ),
+                    ],
                   ],
+                ),
+                if (widget.showBadges && widget.badges.isNotEmpty) ...[
+                  // ⚠ 必须与 `layout.dart` 的 `_dateToBadgeGap` 保持一致：
+                  //   它是格子高度预算的一部分，两边差 1px 就会在 1.3× 字号下
+                  //   把内容挤出格子（底部一条黄黑警戒条）。
+                  const SizedBox(height: 1),
+                  Expanded(
+                    child: Column(
+                      // 通栏撑满整格宽度，与上方日期行左右严格齐边
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: _badgeRows(t, isSelected, dim: dim),
+                    ),
+                  ),
                 ],
-              ),
+              ],
             ),
           ),
         ),
@@ -237,9 +246,21 @@ class _DayCellState extends State<DayCell> {
     );
   }
 
-  List<Widget> _badgeRows(PoopTokens t, bool isSelected) {
+  List<Widget> _badgeRows(
+    PoopTokens t,
+    bool isSelected, {
+    required bool dim,
+  }) {
     final shown = widget.badges.take(widget.maxBadgeRows).toList();
     final extra = widget.badges.length - shown.length;
+    final rowAlpha = dim ? 0.42 : 1.0;
+
+    // 关闭字体上下默认不对称留白，保证胶囊内计数与 +N 垂直居中
+    const evenBehavior = TextHeightBehavior(
+      applyHeightToFirstAscent: false,
+      applyHeightToLastDescent: false,
+      leadingDistribution: TextLeadingDistribution.even,
+    );
 
     return [
       for (var i = 0; i < shown.length; i++)
@@ -247,62 +268,87 @@ class _DayCellState extends State<DayCell> {
           padding: EdgeInsets.only(top: i == 0 ? 0 : 2),
           child: SizedBox(
             height: 15,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Container(
-                padding: EdgeInsets.symmetric(
-                  horizontal: isSelected ? 3.5 : 2.5,
-                  vertical: 1.2,
-                ),
-                decoration: BoxDecoration(
+            child: Container(
+              // 边框 0.5 + 上下左内距 1.0 = 1.5px 均匀留白；
+              // 外圆角 5.5 = 内头像圆角 4.0 + 留白 1.5，严格数学同心圆角且 1:1 零缩放失真。
+              padding: const EdgeInsets.fromLTRB(1.0, 1.0, 3.0, 1.0),
+              decoration: BoxDecoration(
+                color: isSelected
+                    ? Colors.white.withValues(alpha: 0.22 * rowAlpha)
+                    : (t.isDark
+                        ? t.surface.withValues(alpha: 0.8 * rowAlpha)
+                        : t.paperDeep.withValues(alpha: 0.75 * rowAlpha)),
+                borderRadius: BorderRadius.circular(5.5),
+                border: Border.all(
                   color: isSelected
-                      ? Colors.white.withValues(alpha: 0.22)
-                      : (t.isDark
-                          ? t.surface.withValues(alpha: 0.8)
-                          : t.paperDeep.withValues(alpha: 0.75)),
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(
-                    color: isSelected
-                        ? Colors.white.withValues(alpha: 0.28)
-                        : t.lineSoft.withValues(alpha: 0.7),
-                    width: 0.8,
-                  ),
+                      ? Colors.white.withValues(alpha: 0.28 * rowAlpha)
+                      : t.lineSoft.withValues(alpha: 0.7 * rowAlpha),
+                  width: 0.5,
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    PooperAvatar.xs(
-                      shown[i].pooper,
-                      dimmed: shown[i].pooper.archivedAt != null,
-                    ),
-                    const SizedBox(width: 3),
-                    Text(
-                      '${shown[i].count}',
-                      style: TextStyle(
-                        color: isSelected ? Colors.white : t.ink,
-                        fontSize: 10,
-                        fontWeight: FontWeight.w800,
-                        height: 1,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                    if (i == shown.length - 1 && extra > 0) ...[
-                      const SizedBox(width: 2.5),
-                      Text(
-                        '+$extra',
-                        style: TextStyle(
-                          color: isSelected
-                              ? Colors.white.withValues(alpha: 0.9)
-                              : t.brandInk,
-                          fontSize: 9,
-                          fontWeight: FontWeight.w800,
-                          height: 1,
+              ),
+              child: Row(
+                children: [
+                  PooperAvatar.xs(
+                    shown[i].pooper,
+                    dimmed: dim || shown[i].pooper.archivedAt != null,
+                  ),
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 2),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.center,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '${shown[i].count}',
+                              strutStyle: const StrutStyle(
+                                fontSize: 10,
+                                height: 1.0,
+                                leading: 0,
+                                forceStrutHeight: true,
+                              ),
+                              textHeightBehavior: evenBehavior,
+                              style: TextStyle(
+                                color: (isSelected ? Colors.white : t.ink)
+                                    .withValues(alpha: rowAlpha),
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                                height: 1,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                            if (i == shown.length - 1 && extra > 0) ...[
+                              const SizedBox(width: 2.0),
+                              Text(
+                                '+$extra',
+                                strutStyle: const StrutStyle(
+                                  fontSize: 9,
+                                  height: 1.0,
+                                  leading: 0,
+                                  forceStrutHeight: true,
+                                ),
+                                textHeightBehavior: evenBehavior,
+                                style: TextStyle(
+                                  color: isSelected
+                                      ? Colors.white
+                                          .withValues(alpha: 0.9 * rowAlpha)
+                                      : t.brandInk.withValues(alpha: rowAlpha),
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w800,
+                                  height: 1,
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
-                    ],
-                  ],
-                ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -335,45 +381,51 @@ class _HolidayTag extends StatelessWidget {
   const _HolidayTag({
     required this.kind,
     required this.onSelected,
+    this.dim = false,
     required this.t,
   });
 
   final HolidayKind kind;
   final bool onSelected;
+  final bool dim;
   final PoopTokens t;
 
   @override
   Widget build(BuildContext context) {
     final isOff = kind == HolidayKind.off;
+    final alphaFactor = dim ? 0.42 : 1.0;
 
     // 选中态：在焦糖渐变上使用半透明白底与高对比度文字
-    // 普通态：使用精巧的柔和轻彩底与清晰主题色文字，去除粗硬边框，杜绝尺寸溢出
+    // 普通态：使用精巧的柔和轻彩底与清晰主题色文字，弹性尺寸避免 1.5x 字号下贴边裁切
     final bg = onSelected
-        ? Colors.white.withValues(alpha: 0.22)
+        ? Colors.white.withValues(alpha: 0.22 * alphaFactor)
         : (isOff
-            ? t.offSoft.withValues(alpha: 0.75)
-            : t.workSoft.withValues(alpha: 0.75));
+            ? t.offSoft.withValues(alpha: 0.75 * alphaFactor)
+            : t.workSoft.withValues(alpha: 0.75 * alphaFactor));
 
-    final fg = onSelected
-        ? Colors.white
-        : (isOff ? t.off : t.work);
+    final fg = (onSelected
+            ? Colors.white
+            : (isOff ? t.off : t.work))
+        .withValues(alpha: alphaFactor);
 
-    return Container(
-      width: 14,
-      height: 14,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(3.5),
-      ),
-      child: Text(
-        isOff ? '休' : '班',
-        style: TextStyle(
-          color: fg,
-          fontSize: 9.0,
-          fontWeight: FontWeight.w800,
-          height: 1,
-          letterSpacing: 0,
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minWidth: 13, minHeight: 13),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1.5),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(3.5),
+        ),
+        child: Text(
+          isOff ? '休' : '班',
+          style: TextStyle(
+            color: fg,
+            fontSize: 8.5,
+            fontWeight: FontWeight.w800,
+            height: 1,
+            letterSpacing: 0,
+          ),
         ),
       ),
     );

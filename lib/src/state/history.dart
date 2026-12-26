@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../calendar/calendar_math.dart';
 import '../data/queries.dart';
 import '../domain/history_filter.dart';
 import '../providers.dart';
@@ -107,7 +108,4 @@ List<(String day, List<RecordDetail> items)> groupByDay(
 String _dayLabel(DateTime d) => '${d.year}-${d.month}-${d.day}';
 
 /// 分组标题上显示的那一行（「10月12日 周一」）。
-String dayLabelCn(DateTime d) {
-  const wd = ['一', '二', '三', '四', '五', '六', '日'];
-  return '${d.month}月${d.day}日 周${wd[d.weekday - 1]}';
-}
+String dayLabelCn(DateTime d) => '${d.month}月${d.day}日 周${weekdayCn(d)}';

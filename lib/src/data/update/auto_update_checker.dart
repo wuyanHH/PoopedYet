@@ -100,16 +100,18 @@ abstract final class AutoUpdateChecker {
 
       // 优先复用 UpdateService 已获取的本机 ABI，避免重复调用原生通道
       final abi = info.deviceAbi ?? await UpdateService.getDeviceAbi();
-      debugPrint(
-        '[UPDATE-CHECK] manual=$manual latest=v${info.versionName} abi=$abi',
-      );
+      if (kDebugMode) {
+        debugPrint(
+          '[UPDATE-CHECK] manual=$manual latest=v${info.versionName} abi=$abi',
+        );
+      }
       return AutoUpdateResult(
         status: AutoUpdateStatus.available,
         release: info,
         deviceAbi: abi,
       );
     } catch (e) {
-      debugPrint('[UPDATE-CHECK] 检查失败: $e');
+      if (kDebugMode) debugPrint('[UPDATE-CHECK] 检查失败: $e');
       return const AutoUpdateResult(status: AutoUpdateStatus.failed);
     }
   }

@@ -33,11 +33,8 @@ class _NoteComposerState extends State<NoteComposer> {
   @override
   void initState() {
     super.initState();
-    _controller.addListener(_onChanged);
     _focusNode.addListener(_onFocusChanged);
   }
-
-  void _onChanged() => setState(() {});
 
   void _onFocusChanged() {
     if (_focusNode.hasFocus) {
@@ -61,7 +58,6 @@ class _NoteComposerState extends State<NoteComposer> {
 
   @override
   void dispose() {
-    _controller.removeListener(_onChanged);
     _focusNode.removeListener(_onFocusChanged);
     _controller.dispose();
     _focusNode.dispose();
@@ -75,7 +71,10 @@ class _NoteComposerState extends State<NoteComposer> {
     setState(() => _busy = true);
     try {
       await widget.onSubmit(text);
-      _controller.clear();
+      // 弹层可能在异步提交期间已关闭并 dispose 了 _controller，必须先校验 mounted
+      if (mounted) {
+        _controller.clear();
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -84,8 +83,6 @@ class _NoteComposerState extends State<NoteComposer> {
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
-    final text = _controller.text;
-    final canSubmit = text.trim().isNotEmpty && !_busy;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -123,79 +120,88 @@ class _NoteComposerState extends State<NoteComposer> {
           ),
         ),
         const SizedBox(height: 8),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Text(
-              '${text.characters.length}/${widget.maxLength}',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: text.characters.length >= widget.maxLength
-                    ? t.danger
-                    : t.ink3,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-            const Spacer(),
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: canSubmit ? _submit : null,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 150),
-                constraints: const BoxConstraints(minHeight: 34),
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
-                decoration: BoxDecoration(
-                  gradient: canSubmit ? t.brandGradient : null,
-                  color: canSubmit ? null : t.brandSoft,
-                  borderRadius: BorderRadius.circular(PoopRadii.pill),
-                  border: canSubmit
-                      ? null
-                      : Border.all(
-                          color: t.brand.withValues(alpha: 0.22),
-                          width: 0.9,
-                        ),
-                  boxShadow: canSubmit ? t.brandShadow : null,
+        // 仅局部监听输入文本变化，避免每敲一个字符都重建整个 TextField 与父表单子树
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _controller,
+          builder: (context, value, _) {
+            final text = value.text;
+            final canSubmit = text.trim().isNotEmpty && !_busy;
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Text(
+                  '${text.characters.length}/${widget.maxLength}',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: text.characters.length >= widget.maxLength
+                        ? t.danger
+                        : t.ink3,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    if (_busy)
-                      const SizedBox(
-                        width: 13,
-                        height: 13,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
-                    else ...[
-                      Icon(
-                        LucideIcons.plus,
-                        size: 13,
-                        color: canSubmit
-                            ? Colors.white
-                            : t.brandInk.withValues(alpha: 0.7),
-                      ),
-                      const SizedBox(width: 5),
-                    ],
-                    Text(
-                      '添加备注',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0.4,
-                        color: canSubmit
-                            ? Colors.white
-                            : t.brandInk.withValues(alpha: 0.7),
-                      ),
+                const Spacer(),
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: canSubmit ? _submit : null,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 150),
+                    constraints: const BoxConstraints(minHeight: 34),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+                    decoration: BoxDecoration(
+                      gradient: canSubmit ? t.brandGradient : null,
+                      color: canSubmit ? null : t.brandSoft,
+                      borderRadius: BorderRadius.circular(PoopRadii.pill),
+                      border: canSubmit
+                          ? null
+                          : Border.all(
+                              color: t.brand.withValues(alpha: 0.22),
+                              width: 0.9,
+                            ),
+                      boxShadow: canSubmit ? t.brandShadow : null,
                     ),
-                  ],
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        if (_busy)
+                          const SizedBox(
+                            width: 13,
+                            height: 13,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        else ...[
+                          Icon(
+                            LucideIcons.plus,
+                            size: 13,
+                            color: canSubmit
+                                ? Colors.white
+                                : t.brandInk.withValues(alpha: 0.7),
+                          ),
+                          const SizedBox(width: 5),
+                        ],
+                        Text(
+                          '添加备注',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.4,
+                            color: canSubmit
+                                ? Colors.white
+                                : t.brandInk.withValues(alpha: 0.7),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-              ),
-            ),
-          ],
+              ],
+            );
+          },
         ),
       ],
     );

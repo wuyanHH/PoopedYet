@@ -43,6 +43,9 @@ extension PooperActions on AppDatabase {
     if (trimmed.isEmpty) {
       throw ArgumentError('屙屎人名字不能为空');
     }
+    if (trimmed.length > 40) {
+      throw ArgumentError('屙屎人名字不能超过 40 个字符');
+    }
 
     final res = await transaction(() async {
       final alive = await activePoopers();
@@ -94,6 +97,16 @@ extension PooperActions on AppDatabase {
       final existing = await (select(poopers)..where((t) => t.id.equals(id)))
           .getSingleOrNull();
       if (existing == null) return;
+
+      if (name != null) {
+        final trimmedName = name.trim();
+        if (trimmedName.isEmpty) {
+          throw ArgumentError('成员名字不能为空');
+        }
+        if (trimmedName.length > 40) {
+          throw ArgumentError('成员名字不能超过 40 个字符');
+        }
+      }
 
       final ts = nextUpdatedAtMs(existing.updatedAtMs);
       final companion = PoopersCompanion(
@@ -186,16 +199,12 @@ extension PooperActions on AppDatabase {
     final recordIds = [for (final r in records) r.id];
     final notes = <PoopNote>[];
     if (recordIds.isNotEmpty) {
-      const chunkSize = 500;
-      for (var i = 0; i < recordIds.length; i += chunkSize) {
-        final end =
-            (i + chunkSize < recordIds.length) ? i + chunkSize : recordIds.length;
-        final chunk = recordIds.sublist(i, end);
+      await forEachChunk(recordIds, (chunk) async {
         final rows = await (select(poopNotes)
               ..where((t) => t.recordId.isIn(chunk)))
             .get();
         notes.addAll(rows);
-      }
+      });
     }
 
     return PooperBackupSnapshot(
@@ -209,32 +218,43 @@ extension PooperActions on AppDatabase {
   Future<void> restorePooper(PooperBackupSnapshot snapshot) async {
     final p = snapshot.pooper;
     await transaction(() async {
-      // 若原成员为默认成员，先清理现有默认标记（避免撞 ux_default_pooper 唯一索引）
-      if (p.isDefault) {
+      // 查询本机当前墓碑时间戳，确保恢复后的 updatedAtMs / archiveUpdatedAtMs 严格大于墓碑 deletedAtMs，
+      // 防止推送云端时被旧墓碑拦截并在下次同步时再度消失。
+      final restoreDefault = p.isDefault && p.archivedAt == null;
+      // 若恢复为活跃默认成员，先清理现有默认标记（避免撞 ux_default_pooper 唯一索引）
+      if (restoreDefault) {
         await update(poopers).write(const PoopersCompanion(isDefault: Value(false)));
       }
 
-      final pooperTs = nextUpdatedAtMs(p.updatedAtMs);
-      final archiveTs = p.archiveUpdatedAtMs > 0
-          ? nextUpdatedAtMs(p.archiveUpdatedAtMs)
-          : 0;
-      await into(poopers).insert(
+      final pTombMs = await maxTombstoneMs(SyncEntityTypes.pooper, p.id);
+      final pooperTs = nextUpdatedAtMs(
+        p.updatedAtMs > pTombMs ? p.updatedAtMs : pTombMs,
+      );
+      final archiveBase = p.archiveUpdatedAtMs > 0
+          ? (p.archiveUpdatedAtMs > pTombMs ? p.archiveUpdatedAtMs : pTombMs)
+          : (p.archivedAt != null ? pTombMs : 0);
+      final archiveTs =
+          (archiveBase > 0 || p.archivedAt != null) ? nextUpdatedAtMs(archiveBase) : 0;
+      await into(poopers).insertOnConflictUpdate(
         PoopersCompanion(
           id: Value(p.id),
           name: Value(p.name),
           iconKey: Value(p.iconKey),
           avatarBlob: Value(p.avatarBlob),
           remark: Value(p.remark),
-          isDefault: Value(p.isDefault),
+          isDefault: Value(restoreDefault),
           archivedAt: Value(p.archivedAt),
           sortOrder: Value(p.sortOrder),
           createdAt: Value(p.createdAt),
           updatedAtMs: Value(pooperTs),
           archiveUpdatedAtMs: Value(archiveTs),
         ),
-        mode: InsertMode.insertOrReplace,
       );
-      await markSyncOutbox(SyncEntityTypes.pooper, p.id, atMs: pooperTs);
+      await markSyncOutbox(
+        SyncEntityTypes.pooper,
+        p.id,
+        atMs: pooperTs > archiveTs ? pooperTs : archiveTs,
+      );
 
       // 恢复关联记录，防御 ux_active_record 唯一索引冲突
       var liveAssigned = false;
@@ -255,16 +275,19 @@ extension PooperActions on AppDatabase {
                   ))
                 .getSingleOrNull() !=
                 null;
-          if (hasOtherActive) {
-            effectiveEndUnknown = true;
-          } else {
-            liveAssigned = true;
-          }
+            if (hasOtherActive) {
+              effectiveEndUnknown = true;
+            } else {
+              liveAssigned = true;
+            }
           }
         }
 
-        final recTs = nextUpdatedAtMs(r.updatedAtMs);
-        await into(poopRecords).insert(
+        final rTombMs = await maxTombstoneMs(SyncEntityTypes.record, r.id);
+        final recTs = nextUpdatedAtMs(
+          r.updatedAtMs > rTombMs ? r.updatedAtMs : rTombMs,
+        );
+        await into(poopRecords).insertOnConflictUpdate(
           PoopRecordsCompanion(
             id: Value(r.id),
             pooperId: Value(r.pooperId),
@@ -274,14 +297,16 @@ extension PooperActions on AppDatabase {
             createdAt: Value(r.createdAt),
             updatedAtMs: Value(recTs),
           ),
-          mode: InsertMode.insertOrReplace,
         );
         await markSyncOutbox(SyncEntityTypes.record, r.id, atMs: recTs);
       }
 
       // 恢复关联备注
       for (final n in snapshot.notes) {
-        final noteTs = nextUpdatedAtMs(n.updatedAtMs);
+        final nTombMs = await maxTombstoneMs(SyncEntityTypes.note, n.id);
+        final noteTs = nextUpdatedAtMs(
+          n.updatedAtMs > nTombMs ? n.updatedAtMs : nTombMs,
+        );
         await into(poopNotes).insert(
           PoopNotesCompanion(
             id: Value(n.id),

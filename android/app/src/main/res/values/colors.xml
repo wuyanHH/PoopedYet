@@ -2,9 +2,8 @@
 <resources>
     <!-- 浅色模式下的系统底色：严格对齐 Flutter 端 t.paper (0xFFFAF5EC) 暖纸色 -->
     <color name="splash_background">#FAF5EC</color>
-    <color name="primary_caramel">#5C4033</color>
-    <color name="accent_yellow">#E4B34F</color>
-    <color name="accent_sage">#76A08A</color>
+    <!-- 浅色系统模式下的桌面图标背景色（独立于启动页底色，便于后续单独定制） -->
+    <color name="ic_launcher_background">#FAF5EC</color>
 
     <!-- ============================================================
          桌面小组件 (AppWidget) · 现代卡片风色彩体系
@@ -21,7 +20,6 @@
     <color name="widget_paper">#FFFFFF</color>
     <color name="widget_surface">#FFFFFF</color>
     <color name="widget_surface_2">#F5F2EF</color>
-    <color name="widget_surface_3">#FAF8F6</color>
 
     <!-- 描边与分隔线（纯装饰） -->
     <color name="widget_line">#ECE6E0</color>
@@ -36,17 +34,15 @@
     <color name="widget_brand_fill">#A85F29</color>
     <color name="widget_brand_ink">#8F4A15</color>
     <color name="widget_brand_soft">#FDF0E4</color>
+    <!-- 品牌主按钮前景色（日夜间恒白，避免误绑 widget_surface 导致暗色模式变成黑棕字） -->
+    <color name="widget_on_brand">#FFFFFF</color>
 
     <!-- 状态色 -->
     <color name="widget_live">#2F7A4F</color>
-    <color name="widget_off">#B03A2E</color>
-    <color name="widget_work">#3F6F80</color>
 
     <!-- 换人抽屉的半透明遮罩色，挂在布局内部 scrim View 上由属性动画控制平滑淡入淡出。 -->
     <color name="widget_scrim">#6614100D</color>
 
     <!-- 实时通知专用配色（日间） -->
     <color name="notif_btn_finish_bg">#2F7A4F</color>
-    <color name="notif_live_pill_bg">#1A2F7A4F</color>
-    <color name="notif_divider">#1A8A817A</color>
 </resources>

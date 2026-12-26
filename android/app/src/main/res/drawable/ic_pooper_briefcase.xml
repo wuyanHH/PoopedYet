@@ -14,4 +14,11 @@
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
         android:strokeWidth="2" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M2.0,6.0h20.0v14.0h-20.0z"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2" />
 </vector>

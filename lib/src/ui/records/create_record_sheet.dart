@@ -124,7 +124,7 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
     return SheetShell(
       title: '新建屙屎记录',
       subtitle: _isLiveNow
-          ? '开启实时计时，打卡完成后右滑卡片即可一键结束'
+          ? '开启实时计时，打卡完成后左滑卡片即可一键结束'
           : '已指定时间，保存后直接归档',
       scrollable: true,
       // 底部大按钮固定吸底显示，不随内容滚动，兼容小白条
@@ -191,7 +191,7 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            '${selectedPooper?.name ?? '该成员'} 有一条从 ${_hhmm(activeRecordOfPooper.record.startedAt)} 开始的未结束记录',
+                            '${selectedPooper?.name ?? '该成员'} 有一条从 ${hhmm(activeRecordOfPooper.record.startedAt)} 开始的未结束记录',
                             style: TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w700,
@@ -288,7 +288,7 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
                         borderRadius: BorderRadius.circular(5),
                       ),
                       child: Text(
-                        isToday ? '今天 · 周${_wd(_day)}' : '周${_wd(_day)}',
+                        isToday ? '今天 · 周${weekdayCn(_day)}' : '周${weekdayCn(_day)}',
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w700,
@@ -340,7 +340,7 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
                   flex: 10,
                   child: TimeCard(
                     label: '开始时间',
-                    value: _hhmm(_start),
+                    value: hhmm(_start),
                     action: '修改',
                     icon: LucideIcons.clock,
                     onTap: () => _pickTime(isStart: true),
@@ -411,7 +411,9 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
                   flex: 10,
                   child: TimeCard(
                     label: '结束时间',
-                    value: _end == null ? '未填写' : _hhmm(_end!),
+                    value: _end == null
+                        ? '未填写'
+                        : endLabelWithDayOffset(_start, _end!),
                     action: '修改',
                     icon: LucideIcons.flag,
                     empty: _end == null,
@@ -463,29 +465,22 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
             const SizedBox(height: 18),
 
             // ---------------- 便便感受 ----------------
-            SheetFieldLabel(
-              text: '便便感受',
-              trailing: '可多选',
-              action: RecordAddTopicButton(
-                onTap: () => _promptNewTopic(context, ref),
-              ),
+            RecordTopicSection(
+              title: '便便感受',
+              subtitle: '可多选',
+              templates: templates,
+              selectedContents: _selectedTags,
+              maxCollapsedRows: 2,
+              smoothTransition: false,
+              onAddTopic: () => _promptNewTopic(context, ref),
+              onToggleTag: (item) async {
+                setState(() {
+                  if (!_selectedTags.remove(item.content)) {
+                    _selectedTags.add(item.content);
+                  }
+                });
+              },
             ),
-            if (templates.isNotEmpty) ...[
-              RecordTopicGrid(
-                templates: templates,
-                selectedContents: _selectedTags,
-                pinSelectedToTop: true,
-                collapseThreshold: 7,
-                smoothTransition: false,
-                onToggleTag: (item) async {
-                  setState(() {
-                    if (!_selectedTags.remove(item.content)) {
-                      _selectedTags.add(item.content);
-                    }
-                  });
-                },
-              ),
-            ],
             const SizedBox(height: 18),
 
             // ---------------- 自定义备注说明 ----------------
@@ -500,9 +495,11 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
               child: TextField(
                 controller: _noteCtrl,
                 maxLines: 2,
+                maxLength: 200,
                 decoration: InputDecoration(
                   hintText: '写点想记录的（比如：今天吃了什么、顺畅度等）...',
                   hintStyle: TextStyle(fontSize: 13, color: t.ink4),
+                  counterStyle: TextStyle(fontSize: 10.5, color: t.ink4),
                   border: InputBorder.none,
                   isDense: true,
                 ),
@@ -517,17 +514,26 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
   }
 
   Future<void> _pickDay() async {
+    final now = DateTime.now();
+    final first = DateTime(now.year - 5);
+    // 使用 addDays 而非 Duration(days: 1)，避免 DST 切换日产生小时偏移
+    final last = addDays(now, 1);
+    // 钳制 initialDate：若用户从日历选中下月/过去超界日期进入，避免 showDatePicker 抛出 AssertionError 崩溃
+    final clampedInitial = _day.isBefore(first)
+        ? first
+        : (_day.isAfter(last) ? last : _day);
     final picked = await showDatePicker(
       context: context,
-      initialDate: _day,
-      firstDate: DateTime(DateTime.now().year - 5),
-      lastDate: DateTime.now().add(const Duration(days: 1)),
+      initialDate: clampedInitial,
+      firstDate: first,
+      lastDate: last,
       helpText: '选择记录日期',
       cancelText: '取消',
       confirmText: '确定',
     );
     if (picked == null || !mounted) return;
     setState(() {
+      final duration = _end?.difference(_start);
       _day = picked;
       _start = DateTime(
         picked.year,
@@ -536,14 +542,9 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
         _start.hour,
         _start.minute,
       );
-      if (_end != null) {
-        _end = DateTime(
-          picked.year,
-          picked.month,
-          picked.day,
-          _end!.hour,
-          _end!.minute,
-        );
+      if (duration != null && !duration.isNegative) {
+        // 保留原始持续时长偏移，避免跨天记录（如 23:55 -> 次日 00:05）改日期后被拍平到同一天
+        _end = _start.add(duration);
       }
     });
   }
@@ -569,7 +570,7 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
           showAppNotice(
             context,
             tone: AppNoticeTone.error,
-            title: '结束时间不能早于开始（${_hhmm(_start)}）',
+            title: '结束时间不能早于开始（${hhmm(_start)}）',
           );
           return;
         }
@@ -600,7 +601,7 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
       showAppNotice(
         context,
         tone: AppNoticeTone.error,
-        title: '结束时间不能早于开始时间（${_hhmm(_start)}）',
+        title: '结束时间不能早于开始时间（${hhmm(_start)}）',
       );
       return;
     }
@@ -696,15 +697,10 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
     final text = await promptNewNoteTopicDialog(context);
     if (text == null || !mounted) return;
     await ref.read(databaseProvider).createNoteTemplate(text);
+    if (!mounted) return;
     ref.invalidate(noteTemplatesProvider);
     setState(() {
       _selectedTags.add(text);
     });
   }
-
-  static String _hhmm(DateTime d) =>
-      '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
-
-  static String _wd(DateTime d) =>
-      const ['一', '二', '三', '四', '五', '六', '日'][d.weekday - 1];
 }

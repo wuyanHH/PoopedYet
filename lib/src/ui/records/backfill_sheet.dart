@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../calendar/calendar_math.dart';
 import '../../data/database.dart';
 import '../../data/note_template_actions.dart';
 import '../../data/record_actions.dart';
@@ -142,7 +143,7 @@ class _BackfillSheetState extends ConsumerState<BackfillSheet> {
                     const SizedBox(width: 10),
                     Text(
                       '${_day.year}年${_day.month}月${_day.day}日 · '
-                      '周${_wd(_day)}',
+                      '周${weekdayCn(_day)}',
                       style: TextStyle(
                         fontSize: 14.5,
                         fontWeight: FontWeight.w700,
@@ -167,7 +168,7 @@ class _BackfillSheetState extends ConsumerState<BackfillSheet> {
                   flex: 10,
                   child: TimeCard(
                     label: '开始时间',
-                    value: _hhmm(_start),
+                    value: hhmm(_start),
                     action: '修改',
                     icon: LucideIcons.clock,
                     onTap: () => _pickTime(isStart: true),
@@ -194,11 +195,11 @@ class _BackfillSheetState extends ConsumerState<BackfillSheet> {
                           ),
                         ),
                         child: Text(
-                          _end == null ? '正在屙' : _durLabel(),
+                          _end == null ? '未记结束' : _durLabel(),
                           style: TextStyle(
                             fontSize: 10.5,
                             fontWeight: FontWeight.w800,
-                            color: _end == null ? t.live : t.brandInk,
+                            color: _end == null ? t.ink3 : t.brandInk,
                           ),
                         ),
                       ),
@@ -215,7 +216,9 @@ class _BackfillSheetState extends ConsumerState<BackfillSheet> {
                   flex: 10,
                   child: TimeCard(
                     label: '结束时间',
-                    value: _end == null ? '未填写' : _hhmm(_end!),
+                    value: _end == null
+                        ? '未填写'
+                        : endLabelWithDayOffset(_start, _end!),
                     action: '修改',
                     icon: LucideIcons.flag,
                     empty: _end == null,
@@ -274,29 +277,22 @@ class _BackfillSheetState extends ConsumerState<BackfillSheet> {
             const SizedBox(height: 18),
 
             // ---------------- 便便感受 ----------------
-            SheetFieldLabel(
-              text: '便便感受',
-              trailing: '可多选',
-              action: RecordAddTopicButton(
-                onTap: () => _promptNewTopic(context, ref),
-              ),
+            RecordTopicSection(
+              title: '便便感受',
+              subtitle: '可多选',
+              templates: templates,
+              selectedContents: _selectedTopics,
+              maxCollapsedRows: 2,
+              smoothTransition: false,
+              onAddTopic: () => _promptNewTopic(context, ref),
+              onToggleTag: (item) async {
+                setState(() {
+                  if (!_selectedTopics.remove(item.content)) {
+                    _selectedTopics.add(item.content);
+                  }
+                });
+              },
             ),
-            if (templates.isNotEmpty) ...[
-              RecordTopicGrid(
-                templates: templates,
-                selectedContents: _selectedTopics,
-                pinSelectedToTop: true,
-                collapseThreshold: 7,
-                smoothTransition: false,
-                onToggleTag: (item) async {
-                  setState(() {
-                    if (!_selectedTopics.remove(item.content)) {
-                      _selectedTopics.add(item.content);
-                    }
-                  });
-                },
-              ),
-            ],
             const SizedBox(height: 18),
 
             const SheetFieldLabel(text: '详细备注说明', trailing: '可选填'),
@@ -348,17 +344,25 @@ class _BackfillSheetState extends ConsumerState<BackfillSheet> {
   bool get _canSave => _pooperId != null && !_saving;
 
   Future<void> _pickDay() async {
+    final now = DateTime.now();
+    final first = DateTime(now.year - 5);
+    final last = now;
+    // 钳制 initialDate：长按日历未来日期进入补录时避免 showDatePicker 抛出 AssertionError 崩溃
+    final clampedInitial = _day.isBefore(first)
+        ? first
+        : (_day.isAfter(last) ? last : _day);
     final picked = await showDatePicker(
       context: context,
-      initialDate: _day,
-      firstDate: DateTime(DateTime.now().year - 5),
-      lastDate: DateTime.now(),
+      initialDate: clampedInitial,
+      firstDate: first,
+      lastDate: last,
       helpText: '补到哪一天',
       cancelText: '取消',
       confirmText: '确定',
     );
     if (picked == null || !mounted) return;
     setState(() {
+      final duration = _end?.difference(_start);
       _day = picked;
       _start = DateTime(
         picked.year,
@@ -367,14 +371,9 @@ class _BackfillSheetState extends ConsumerState<BackfillSheet> {
         _start.hour,
         _start.minute,
       );
-      if (_end != null) {
-        _end = DateTime(
-          picked.year,
-          picked.month,
-          picked.day,
-          _end!.hour,
-          _end!.minute,
-        );
+      if (duration != null && !duration.isNegative) {
+        // 保留跨天记录的持续时长偏移，避免修改日期后把结束时间拍平到同一天
+        _end = _start.add(duration);
       }
     });
   }
@@ -389,6 +388,8 @@ class _BackfillSheetState extends ConsumerState<BackfillSheet> {
     setState(() {
       if (isStart) {
         _start = at;
+        // 同步更新归属日期 _day，避免在时间选择器里跨天后日期卡片与提示语仍展示旧日期
+        _day = DateTime(at.year, at.month, at.day);
         // 开始时间挪到结束之后的话，把结束一并推后，别留一个"结束早于开始"
         if (_end != null && _end!.isBefore(at)) {
           _end = at.add(const Duration(minutes: 10));
@@ -400,7 +401,7 @@ class _BackfillSheetState extends ConsumerState<BackfillSheet> {
           showAppNotice(
             context,
             tone: AppNoticeTone.error,
-            title: '结束时间不能早于开始（${_hhmm(_start)}）',
+            title: '结束时间不能早于开始（${hhmm(_start)}）',
           );
           return;
         }
@@ -424,7 +425,7 @@ class _BackfillSheetState extends ConsumerState<BackfillSheet> {
       showAppNotice(
         context,
         tone: AppNoticeTone.error,
-        title: '结束时间不能早于开始（${_hhmm(_start)}）',
+        title: '结束时间不能早于开始（${hhmm(_start)}）',
       );
       return;
     }
@@ -461,6 +462,13 @@ class _BackfillSheetState extends ConsumerState<BackfillSheet> {
         title: '已补录到 ${_day.month}月${_day.day}日',
       );
       Navigator.of(context).pop();
+    } catch (e) {
+      if (!mounted) return;
+      showAppNotice(
+        context,
+        tone: AppNoticeTone.error,
+        title: '补录保存失败：$e',
+      );
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -470,15 +478,10 @@ class _BackfillSheetState extends ConsumerState<BackfillSheet> {
     final text = await promptNewNoteTopicDialog(context);
     if (text == null || !mounted) return;
     await ref.read(databaseProvider).createNoteTemplate(text);
+    if (!mounted) return;
     ref.invalidate(noteTemplatesProvider);
     setState(() {
       _selectedTopics.add(text);
     });
   }
-
-  static String _hhmm(DateTime d) =>
-      '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
-
-  static String _wd(DateTime d) =>
-      const ['一', '二', '三', '四', '五', '六', '日'][d.weekday - 1];
 }

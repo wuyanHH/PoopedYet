@@ -17,7 +17,6 @@ import '../widgets/pooper_avatar.dart';
 import '../widgets/settings_widgets.dart';
 import '../widgets/sheet_shell.dart';
 import '../widgets/smooth_page_route.dart';
-import '../widgets/undo_snack_bar.dart';
 import 'pooper_edit_page.dart';
 
 /// 屙屎人管理（视觉稿 ⑪）。
@@ -148,8 +147,7 @@ class PooperListPage extends ConsumerWidget {
       title: '彻底删除「${pooper.name}」？',
       content: recordCount > 0
           ? 'TA 名下的 $recordCount 条记录会一并删掉，删除后可短时间内撤销恢复。\n\n'
-              '如果只是不想再在打卡列表里看到他，请改用「恢复」旁边的归档 —— '
-              '历史记录会完整保留。'
+              '${pooper.archivedAt != null ? '如需继续保留历史记录且不在打卡列表展示，直接保持当前归档状态即可。' : '如果只是不想再在打卡列表里看到 TA，请改用「归档」—— 历史记录会完整保留。'}'
           : '「${pooper.name}」名下还没有任何记录，删除后可短时间内撤销恢复。',
       confirmLabel: recordCount > 0 ? '永久删除 $recordCount 条' : '永久删除',
       destructive: true,

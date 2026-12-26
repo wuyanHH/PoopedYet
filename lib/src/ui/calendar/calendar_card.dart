@@ -34,6 +34,48 @@ class _CalendarCardState extends ConsumerState<CalendarCard> {
   DateTime? _lastAnchor;
   CalendarMode? _lastMode;
   int _direction = 1; // 1: next, -1: prev, 0: 模式切换
+  bool _modeChanged = false;
+
+  DateTime _anchorOf(CalendarViewState view, WeekStart weekStart) {
+    return view.mode == CalendarMode.month
+        ? DateTime(view.visibleMonth.year, view.visibleMonth.month)
+        : weekDaysOf(view.selectedDate, weekStart).first;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final initView = ref.read(calendarViewProvider);
+    final initWeekStart = ref.read(settingsProvider).weekStart;
+    _lastMode = initView.mode;
+    _lastAnchor = _anchorOf(initView, initWeekStart);
+
+    // 通过 listenManual 在状态变化阶段更新翻页方向与模式切换标志，消除 build() 副作用
+    ref.listenManual<CalendarViewState>(calendarViewProvider, (_, next) {
+      final weekStart = ref.read(settingsProvider).weekStart;
+      final nextAnchor = _anchorOf(next, weekStart);
+      final modeChanged = _lastMode != null && _lastMode != next.mode;
+      if (_lastAnchor != null) {
+        if (modeChanged) {
+          _direction = 0;
+        } else if (nextAnchor.isAfter(_lastAnchor!)) {
+          _direction = 1;
+        } else if (nextAnchor.isBefore(_lastAnchor!)) {
+          _direction = -1;
+        }
+      }
+      _modeChanged = modeChanged;
+      _lastAnchor = nextAnchor;
+      _lastMode = next.mode;
+    });
+    ref.listenManual<Settings>(
+      settingsProvider,
+      (_, next) {
+        _lastAnchor = _anchorOf(ref.read(calendarViewProvider), next.weekStart);
+        _modeChanged = false;
+      },
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -44,25 +86,7 @@ class _CalendarCardState extends ConsumerState<CalendarCard> {
 
     final isMonth = view.mode == CalendarMode.month;
     final weekDays = weekDaysOf(view.selectedDate, settings.weekStart);
-
-    // 当前网格日期的锚点，用于唯一标识和比较翻页方向
-    final currentAnchor = isMonth
-        ? DateTime(view.visibleMonth.year, view.visibleMonth.month)
-        : weekDays.first;
-
-    final modeChanged = _lastMode != null && _lastMode != view.mode;
-
-    if (_lastAnchor != null) {
-      if (modeChanged) {
-        _direction = 0; // 周/月模式切换
-      } else if (currentAnchor.isAfter(_lastAnchor!)) {
-        _direction = 1; // 下一月 / 下一周
-      } else if (currentAnchor.isBefore(_lastAnchor!)) {
-        _direction = -1; // 上一月 / 上一周
-      }
-    }
-    _lastAnchor = currentAnchor;
-    _lastMode = view.mode;
+    final modeChanged = _modeChanged;
 
     // 精确计算当前视图网格高度，供外层平滑展开/收起（5行↔6行 / 月↔周）
     final mq = MediaQuery.of(context);
@@ -71,8 +95,8 @@ class _CalendarCardState extends ConsumerState<CalendarCard> {
       settings.calendarTextSize.scale,
     );
     const badgeRows = 2;
-    final baseHeight = cellHeightFor(scale, badgeRows: badgeRows);
-    final cellHeight = !isMonth ? baseHeight + 4.0 : baseHeight;
+    // 月视图与周视图统一采用紧凑基准高度（默认字号下恰好容纳 2 个屙屎人胶囊），消除周视图额外虚高
+    final cellHeight = cellHeightFor(scale, badgeRows: badgeRows);
     final rows = isMonth
         ? monthGridRows(
             view.visibleMonth.year,
@@ -107,8 +131,9 @@ class _CalendarCardState extends ConsumerState<CalendarCard> {
         ],
       ),
       // 用 hardEdge 而不是 antiAlias：网格四周有内边距，矩形裁剪无多余离屏消耗
+      // 收窄左右内边距（10 -> 6），为窄屏日期格释放水平空间防止两位数日期与角标溢出
       clipBehavior: Clip.hardEdge,
-      padding: const EdgeInsets.fromLTRB(10, 12, 10, 4),
+      padding: const EdgeInsets.fromLTRB(6, 12, 6, 4),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -295,6 +320,20 @@ class _CalendarPagerState extends ConsumerState<_CalendarPager> {
           .whenComplete(() {
         if (mounted && _programmaticTargetPage == target) {
           _programmaticTargetPage = null;
+          // 若程序化翻页中途被用户手势打断拉回旧页，以真实页码校准 _currentPage 并同步状态，杜绝头/页脱节
+          if (_controller.hasClients) {
+            final actual = _controller.page?.round();
+            if (actual != null && actual != _currentPage) {
+              _currentPage = actual;
+              final nav = ref.read(calendarViewProvider.notifier);
+              if (widget.isMonth) {
+                nav.goToMonth(_monthFromPage(actual));
+              } else {
+                final first = _weekFirstFromPage(actual, widget.weekStart);
+                nav.goToWeek(WeekRange(first, addDays(first, 6)));
+              }
+            }
+          }
         }
       });
     });
@@ -596,7 +635,7 @@ class _Header extends StatelessWidget {
           child: Align(
             alignment: Alignment.centerLeft,
             child: Tooltip(
-              message: '点击切换年份与月份',
+              message: isMonth ? '点击切换年份与月份' : '点击切换周次',
               preferBelow: true,
               verticalOffset: 20,
               waitDuration: const Duration(milliseconds: 200),
@@ -824,9 +863,10 @@ class _RollingNumberText extends StatelessWidget {
   Widget build(BuildContext context) {
     final text = '$value';
     final dir = direction == 0 ? 1 : direction;
-    // 基于字体字号估算单数字等宽槽位宽度，确保同位数切换时左右零像素漂移
+    // 基于字体字号与当前系统文字缩放倍率动态估算单数字等宽槽位宽度，防止大字号下 ClipRect 裁切数字两侧
     final fontSize = style.fontSize ?? 16.0;
-    final digitWidth = fontSize * 0.58;
+    final scaledSize = MediaQuery.textScalerOf(context).scale(fontSize);
+    final digitWidth = scaledSize * 0.62;
 
     return Row(
       mainAxisSize: MainAxisSize.min,

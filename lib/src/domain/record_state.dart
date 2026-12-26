@@ -152,3 +152,16 @@ String endLabel(PoopRecord r, {required DateTime now}) {
 /// `HH:mm`
 String hhmm(DateTime d) =>
     '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+
+/// 为跨天结束时间添加真实日期偏移前缀（同天无前缀、差 1 天「次日 」、差 N 天「+N天 」）。
+String endLabelWithDayOffset(
+  DateTime start,
+  DateTime end, {
+  String? timeText,
+}) {
+  final diff = DateTime.utc(end.year, end.month, end.day)
+      .difference(DateTime.utc(start.year, start.month, start.day))
+      .inDays;
+  final prefix = diff <= 0 ? '' : (diff == 1 ? '次日 ' : '+$diff天 ');
+  return '$prefix${timeText ?? hhmm(end)}';
+}

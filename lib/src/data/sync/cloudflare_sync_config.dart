@@ -154,15 +154,4 @@ class CloudflareSyncConfig {
       await prefs.setString(_kSyncStatus, lastSyncStatus!);
     }
   }
-
-  Future<void> clear(SharedPreferences prefs) async {
-    await prefs.remove(_kUrl);
-    await prefs.remove(_kToken);
-    await prefs.remove(_kAutoSync);
-    await prefs.remove(_kSeq);
-    await prefs.remove(_kGen);
-    await prefs.remove(_kTombstoneMs);
-    await prefs.remove(_kSyncAt);
-    await prefs.remove(_kSyncStatus);
-  }
 }

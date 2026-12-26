@@ -107,28 +107,33 @@ class HolidaySyncResult {
   final String? errorMessage;
 }
 
-/// 查询数据库中已包含的节假日年份列表与总条数。
+/// 查询数据库中已包含的节假日年份列表与总条数（SQL 聚合，避免整表拉入内存）。
 Future<({List<int> years, int totalCount})> getHolidayDatabaseStats(
   AppDatabase db,
 ) async {
-  final all = await db.select(db.holidays).get();
-  if (all.isEmpty) return (years: const <int>[], totalCount: 0);
+  final countRow = await db
+      .customSelect('SELECT COUNT(*) AS cnt FROM holidays')
+      .getSingle();
+  final totalCount = countRow.read<int>('cnt');
+  if (totalCount == 0) return (years: const <int>[], totalCount: 0);
 
-  final yearSet = <int>{};
-  for (final h in all) {
-    if (h.date.length >= 4) {
-      final y = int.tryParse(h.date.substring(0, 4));
-      if (y != null) yearSet.add(y);
-    }
-  }
-
-  final sorted = yearSet.toList()..sort();
-  return (years: sorted, totalCount: all.length);
+  final yearRows = await db
+      .customSelect(
+        'SELECT DISTINCT substr(date, 1, 4) AS y FROM holidays ORDER BY y ASC',
+      )
+      .get();
+  final years = <int>[
+    for (final row in yearRows)
+      if (int.tryParse(row.read<String?>('y') ?? '') != null)
+        int.parse(row.read<String>('y')),
+  ];
+  return (years: years, totalCount: totalCount);
 }
 
 /// 从开源 API 在线拉取并更新法定节假日与调休数据。
 ///
-/// 默认拉取前后各 1 年（如当前 2025，则拉取 2024、2025、2026、2027）。
+/// 默认拉取前后各 1 年（如当前 2025，则拉取 2024、2025、2026、2027），
+/// 复用单个 [HttpClient] 并通过 `Future.wait` 并发拉取，将最坏耗时缩减至 1/4。
 Future<HolidaySyncResult> syncHolidaysFromApi(
   AppDatabase db, {
   List<int>? targetYears,
@@ -137,30 +142,46 @@ Future<HolidaySyncResult> syncHolidaysFromApi(
   final nowYear = DateTime.now().year;
   final years = targetYears ?? [nowYear - 1, nowYear, nowYear + 1, nowYear + 2];
 
+  final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
   final rows = <HolidaysCompanion>[];
   final successfulYears = <int>[];
 
-  for (final y in years) {
-    // 优先尝试 CDN 加速源，若失败则回退至 GitHub 原生 Raw 源
-    final cdnUrl = (customCdnPattern ?? kHolidayCdnUrlPattern).replaceAll('{year}', '$y');
-    final rawUrl = kHolidayRawUrlPattern.replaceAll('{year}', '$y');
+  try {
+    final results = await Future.wait(
+      years.map((y) async {
+        // 优先尝试 CDN 加速源，若失败则回退至 GitHub 原生 Raw 源
+        final cdnUrl = (customCdnPattern ?? kHolidayCdnUrlPattern)
+            .replaceAll('{year}', '$y');
+        final rawUrl = kHolidayRawUrlPattern.replaceAll('{year}', '$y');
 
-    var content = await _httpGet(cdnUrl);
-    if (content == null || content.isEmpty) {
-      content = await _httpGet(rawUrl);
-    }
-
-    if (content != null && content.isNotEmpty) {
-      try {
-        final parsed = parseHolidayJson(content);
-        if (parsed.isNotEmpty) {
-          rows.addAll(parsed);
-          successfulYears.add(y);
+        var content = await _httpGet(client, cdnUrl);
+        if (content == null || content.isEmpty) {
+          content = await _httpGet(client, rawUrl);
         }
-      } catch (_) {
-        // 容错单个年份 JSON 异常
+
+        if (content != null && content.isNotEmpty) {
+          try {
+            final parsed = parseHolidayJson(content);
+            if (parsed.isNotEmpty) {
+              return (year: y, parsed: parsed);
+            }
+          } catch (_) {
+            // 容错单个年份 JSON 异常
+          }
+        }
+        return null;
+      }),
+    );
+
+    for (final res in results) {
+      if (res != null) {
+        rows.addAll(res.parsed);
+        successfulYears.add(res.year);
       }
     }
+    successfulYears.sort();
+  } finally {
+    client.close(force: true);
   }
 
   if (rows.isEmpty) {
@@ -183,15 +204,13 @@ Future<HolidaySyncResult> syncHolidaysFromApi(
   );
 }
 
-Future<String?> _httpGet(String url) async {
-  HttpClient? client;
+Future<String?> _httpGet(HttpClient client, String url) async {
   try {
-    client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
     final request =
         await client.getUrl(Uri.parse(url)).timeout(const Duration(seconds: 8));
     final response = await request.close().timeout(const Duration(seconds: 8));
     if (response.statusCode != 200) {
-      await response.drain<void>();
+      await response.drain<void>().timeout(const Duration(seconds: 8));
       return null;
     }
     return await response
@@ -200,7 +219,5 @@ Future<String?> _httpGet(String url) async {
         .timeout(const Duration(seconds: 8));
   } catch (_) {
     return null;
-  } finally {
-    client?.close(force: true);
   }
 }

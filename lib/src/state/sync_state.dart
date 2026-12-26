@@ -1,10 +1,13 @@
 import 'dart:async';
 
 import 'package:drift/drift.dart' show TableUpdate, TableUpdateQuery;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../data/database.dart';
 import '../data/queries.dart';
 import '../data/sync/cloudflare_sync_config.dart';
 import '../data/sync/sync_merger.dart';
@@ -73,15 +76,50 @@ class SyncStatus {
 class SyncStatusNotifier extends Notifier<SyncStatus> {
   @override
   SyncStatus build() {
+    // 仅监听同步通道模式切换（mode）；禁止 watch 整个配置对象，
+    // 否则每次同步收尾 updateSyncCursor / updateSyncResult 或跨进程 reloadFromPrefs
+    // 都会触发 build() 重建，瞬间把 running / lastSuccess / lastStats 冲毁清零！
     final mode = ref.watch(syncBackendModeProvider);
     if (mode == SyncBackendMode.cloudflare) {
-      final cfg = ref.watch(cloudflareSyncConfigProvider);
+      final cfg = ref.read(cloudflareSyncConfigProvider);
+      ref.listen(cloudflareSyncConfigProvider, (_, next) {
+        final newerCrossProcessSync = next.lastSyncAt != null &&
+            (state.lastSyncAt == null ||
+                next.lastSyncAt!.isAfter(state.lastSyncAt!));
+        // 仅当原状态处于失败（false）且接收到更新的同步时间戳时才清掉红框标记，
+        // 避免同进程刚置为 true 后紧接写盘 updateSyncCursor 时把 true 洗回 null
+        final nextSuccess = (state.lastSuccess == false && newerCrossProcessSync)
+            ? null
+            : state.lastSuccess;
+        state = SyncStatus(
+          running: state.running,
+          lastSyncAt: next.lastSyncAt ?? state.lastSyncAt,
+          lastMessage: next.lastSyncStatus ?? state.lastMessage,
+          lastSuccess: nextSuccess,
+          lastStats: state.lastStats,
+        );
+      });
       return SyncStatus(
         lastSyncAt: cfg.lastSyncAt,
         lastMessage: cfg.lastSyncStatus,
       );
     }
-    final cfg = ref.watch(webDavConfigProvider);
+    final cfg = ref.read(webDavConfigProvider);
+    ref.listen(webDavConfigProvider, (_, next) {
+      final newerCrossProcessSync = next.lastSyncAt != null &&
+          (state.lastSyncAt == null ||
+              next.lastSyncAt!.isAfter(state.lastSyncAt!));
+      final nextSuccess = (state.lastSuccess == false && newerCrossProcessSync)
+          ? null
+          : state.lastSuccess;
+      state = SyncStatus(
+        running: state.running,
+        lastSyncAt: next.lastSyncAt ?? state.lastSyncAt,
+        lastMessage: next.lastSyncStatus ?? state.lastMessage,
+        lastSuccess: nextSuccess,
+        lastStats: state.lastStats,
+      );
+    });
     return SyncStatus(
       lastSyncAt: cfg.lastSyncAt,
       lastMessage: cfg.lastSyncStatus,
@@ -132,7 +170,12 @@ class AutoSyncCoordinator with WidgetsBindingObserver {
   static const Duration webdavResumeMinInterval = Duration(seconds: 30);
   static const Duration webdavActiveResumeMinInterval = Duration(seconds: 10);
   static const Duration cloudflareActivePollInterval = Duration(seconds: 6);
-  static const Duration cloudflareIdlePollInterval = Duration(seconds: 20);
+  // 前台空闲心跳指数退避阶梯：有活动/变更时立刻回落至 20s，持续静默时逐步放宽减少耗电与请求量
+  static const List<Duration> cloudflareIdlePollBackoff = [
+    Duration(seconds: 20),
+    Duration(seconds: 60),
+    Duration(seconds: 120),
+  ];
   static const Duration webdavActivePollInterval = Duration(seconds: 30);
   static const Duration detailInspectMinInterval = Duration(seconds: 3);
   static const Duration startupDelay = Duration(milliseconds: 400);
@@ -143,6 +186,11 @@ class AutoSyncCoordinator with WidgetsBindingObserver {
   Timer? _activePollTimer;
   SyncBackendMode? _activePollMode;
   Duration? _activePollInterval;
+  int _idlePollBackoffStep = 0;
+  // 心跳世代计数器：每次取消定时器、复位退避或切后台时自增，防止旧异步心跳误推进退避步长
+  int _pollGeneration = 0;
+  // 标记当前是否正在执行由心跳 Timer 发起的 run()，期间禁止 _executeRun 收尾抢先重排定时器并自增 _pollGeneration
+  bool _pollRunInFlight = false;
   StreamSubscription<Set<TableUpdate>>? _tableSub;
   int _activeLocalWrites = 0;
   bool _pendingDirty = false;
@@ -264,10 +312,17 @@ class AutoSyncCoordinator with WidgetsBindingObserver {
   bool _canAutoSync() => isAutoSyncReady(_ref.read);
 
   void _cancelActivePollTimer() {
+    _pollGeneration++;
     _activePollTimer?.cancel();
     _activePollTimer = null;
     _activePollMode = null;
     _activePollInterval = null;
+  }
+
+  /// 复位前台空闲心跳退避档位（发生本地变更、拉到远端变更、切回前台或出现进行中记录时调用）。
+  void _resetIdleBackoff() {
+    _pollGeneration++;
+    _idlePollBackoffStep = 0;
   }
 
   Future<void> _refreshActivePollingSchedule() async {
@@ -289,7 +344,9 @@ class AutoSyncCoordinator with WidgetsBindingObserver {
         }
         if (!_started) return;
         _hasOngoingRecords = hasOngoing;
-        _syncActivePollTimer();
+        if (!_pollRunInFlight) {
+          _syncActivePollTimer();
+        }
       } while (_reevaluateOngoingPending && _started);
     } finally {
       _evaluatingOngoing = false;
@@ -303,10 +360,14 @@ class AutoSyncCoordinator with WidgetsBindingObserver {
     }
 
     final mode = _ref.read(syncBackendModeProvider);
+    if (mode == SyncBackendMode.cloudflare && _hasOngoingRecords) {
+      _resetIdleBackoff();
+    }
     final Duration? interval = switch (mode) {
       SyncBackendMode.cloudflare => _hasOngoingRecords
           ? cloudflareActivePollInterval
-          : cloudflareIdlePollInterval,
+          : cloudflareIdlePollBackoff[_idlePollBackoffStep
+              .clamp(0, cloudflareIdlePollBackoff.length - 1)],
       SyncBackendMode.webdav =>
         _hasOngoingRecords ? webdavActivePollInterval : null,
       SyncBackendMode.none => null,
@@ -324,26 +385,65 @@ class AutoSyncCoordinator with WidgetsBindingObserver {
     }
 
     _cancelActivePollTimer();
+    final gen = _pollGeneration;
     _activePollMode = mode;
     _activePollInterval = interval;
-    _activePollTimer = Timer.periodic(interval, (_) {
-      if (!_started || !_isForeground || !_canAutoSync()) {
-        _cancelActivePollTimer();
+    // 使用单次 Timer 链式调度，便于 Cloudflare 空闲心跳平滑执行指数退避（20s -> 60s -> 120s）
+    _activePollTimer = Timer(interval, () {
+      _activePollTimer = null;
+      _activePollMode = null;
+      _activePollInterval = null;
+      if (!_started ||
+          !_isForeground ||
+          !_canAutoSync() ||
+          gen != _pollGeneration) {
         return;
       }
-      if (mode == SyncBackendMode.webdav && !_hasOngoingRecords) {
-        _cancelActivePollTimer();
+      final currentMode = _ref.read(syncBackendModeProvider);
+      if (currentMode == SyncBackendMode.webdav && !_hasOngoingRecords) {
         return;
       }
-      unawaited(
-        run(reason: _hasOngoingRecords ? '进行中轮询' : '前台增量心跳'),
-      );
+      unawaited(() async {
+        _pollRunInFlight = true;
+        try {
+          final outcome = await run(
+            reason: _hasOngoingRecords ? '进行中轮询' : '前台增量心跳',
+          );
+          // 若异步等待期间已切后台、被复位退避或重新调度，绝不让旧心跳回调污染退避档位
+          if (!_started ||
+              !_isForeground ||
+              !_canAutoSync() ||
+              gen != _pollGeneration) {
+            return;
+          }
+          final latestMode = _ref.read(syncBackendModeProvider);
+          if (latestMode == SyncBackendMode.cloudflare && !_hasOngoingRecords) {
+            final isIdleSuccess = outcome != null &&
+                outcome.success &&
+                !outcome.skipped &&
+                !outcome.localChanged &&
+                !outcome.uploaded;
+            if (outcome != null && (outcome.localChanged || outcome.uploaded)) {
+              _idlePollBackoffStep = 0;
+            } else if (isIdleSuccess &&
+                _idlePollBackoffStep < cloudflareIdlePollBackoff.length - 1) {
+              _idlePollBackoffStep++;
+            }
+          }
+        } finally {
+          _pollRunInFlight = false;
+          if (_started && _isForeground && _canAutoSync()) {
+            _syncActivePollTimer();
+          }
+        }
+      }());
     });
   }
 
   /// 关键状态变更（开屙 / 完成打卡）后立即发起一次推送，跳过防抖等待以防止切后台丢同步。
   void requestImmediatePush(String reason) {
     if (!_started || !_canAutoSync()) return;
+    _resetIdleBackoff();
     _debounce?.cancel();
     _debounce = null;
     // 短暂抑制紧随其后的 Drift 异步表变更通知，避免同一批写入误设 _pendingDirty 导致二次重复推送
@@ -362,12 +462,13 @@ class AutoSyncCoordinator with WidgetsBindingObserver {
       _ref.read(cloudflareSyncConfigProvider.notifier).reloadFromPrefs();
       _ref.read(webDavConfigProvider.notifier).reloadFromPrefs();
     } catch (e) {
-      debugPrint('[SYNC-AUTO] 重载跨进程配置失败: $e');
+      if (kDebugMode) debugPrint('[SYNC-AUTO] 重载跨进程配置失败: $e');
     }
   }
 
   /// 回到前台时的统一对齐与拉取入口（先对齐后台引擎可能写盘的新游标，再按节流拉取或补推）。
   Future<void> _syncOnResume() async {
+    _resetIdleBackoff();
     await _reloadCrossProcessPrefs();
     if (!_started) return;
     await _refreshActivePollingSchedule();
@@ -477,8 +578,8 @@ class AutoSyncCoordinator with WidgetsBindingObserver {
   Future<SyncOutcome?> _executeRun({
     required Future<SyncOutcome> Function(
       SyncService service,
-      dynamic db,
-      dynamic prefs,
+      AppDatabase db,
+      SharedPreferences prefs,
     ) runTask,
     required SyncBackendMode mode,
   }) async {
@@ -506,6 +607,7 @@ class AutoSyncCoordinator with WidgetsBindingObserver {
 
           if (outcome != null && !outcome.skipped) {
             if (outcome.localChanged && _started) {
+              _resetIdleBackoff();
               _refreshDataProviders();
             }
             if (outcome.success) {
@@ -532,7 +634,7 @@ class AutoSyncCoordinator with WidgetsBindingObserver {
             }
           }
         } catch (e) {
-          debugPrint('[SYNC-AUTO] 同步收尾状态落盘异常: $e');
+          if (kDebugMode) debugPrint('[SYNC-AUTO] 同步收尾状态落盘异常: $e');
         }
 
         unawaited(_refreshActivePollingSchedule());
@@ -578,6 +680,7 @@ class AutoSyncCoordinator with WidgetsBindingObserver {
   void scheduleDebouncedPush() {
     final mode = _ref.read(syncBackendModeProvider);
     if (mode == SyncBackendMode.none) return;
+    _resetIdleBackoff();
 
     final service = _ref.read(syncServiceProvider);
     if (service.isRunning || _isSelfWrite()) {

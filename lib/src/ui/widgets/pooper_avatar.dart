@@ -83,23 +83,18 @@ class PooperAvatar extends StatelessWidget {
     this.dimmed = false,
   });
 
-  /// 日历格里的迷你徽标。
+  /// 日历格里的迷你徽标：与列表页/桌面小组件同款温润圆角方（radius / size = 4 / 12 ≈ 0.333），
+  /// 配合 DayCell 胶囊 1.5px 边距与 5.5px 外圆角实现严格数学同心圆角（5.5 = 4.0 + 1.5）。
   const PooperAvatar.xs(this.pooper, {super.key, this.dimmed = false})
-      : size = 14,
-        radius = 5,
-        iconSize = 9;
+      : size = 12,
+        radius = 4,
+        iconSize = 8;
 
   /// 列表、选择器里的常规尺寸。
   const PooperAvatar.md(this.pooper, {super.key, this.dimmed = false})
       : size = 38,
         radius = 13,
         iconSize = 18;
-
-  /// 编辑页顶部的大头像。
-  const PooperAvatar.xl(this.pooper, {super.key, this.dimmed = false})
-      : size = 84,
-        radius = 28,
-        iconSize = 40;
 
   final Pooper pooper;
   final double size;
@@ -167,6 +162,19 @@ class PooperAvatar extends StatelessWidget {
       child: useInitial
           ? Text(
               initialOf(pooper.name),
+              // 迷你头像内首字锁定不随系统字号无限放大，避免在 12px 小方框内偏位或被裁切
+              textScaler: size < 20 ? TextScaler.noScaling : null,
+              strutStyle: StrutStyle(
+                fontSize: iconSize ?? size * 0.48,
+                height: 1.0,
+                leading: 0,
+                forceStrutHeight: true,
+              ),
+              textHeightBehavior: const TextHeightBehavior(
+                applyHeightToFirstAscent: false,
+                applyHeightToLastDescent: false,
+                leadingDistribution: TextLeadingDistribution.even,
+              ),
               style: TextStyle(
                 color: scheme.fg,
                 fontSize: iconSize ?? size * 0.48,

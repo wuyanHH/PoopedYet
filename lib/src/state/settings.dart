@@ -30,12 +30,6 @@ enum CalendarTextSize {
   final double scale;
 }
 
-/// 系统字号在日历格内的允许上限。
-///
-/// 安卓字体档位是 1.0 / 1.15 / 1.3 / 1.5 / 2.0，**1.3 正好是「大」这一档**，
-/// 常用需求全覆盖，只有「特大 / 最大」会被截住。
-const double kCalendarMaxSystemScale = 1.3;
-
 /// 记录列表排序方式。
 enum RecordSortOrder {
   /// 倒序：时间晚（最新）的排在最前（默认）。
@@ -50,8 +44,17 @@ enum LiveNotificationStyle {
   /// 原生头像样式（MessagingStyle）：最左侧直接展示成员头像，单层结构无套娃（默认）。
   messaging,
 
-  /// 自定义快捷卡片：系统顶栏展示状态与计时，右侧直接外露绿色「完成打卡」按钮。
+  /// 自定义快捷卡片：标题行内嵌实时跳秒，右侧直接外露绿色「完成打卡」按钮。
   custom;
+}
+
+/// 便便感受标签列表的排序方式（同步生效于管理页及新建/补录/详情弹层）。
+enum NoteTemplateSortMode {
+  /// 手动排序：严格遵循用户拖拽保存的 sortOrder。
+  manual,
+
+  /// 按使用量倒序：按真实记录使用次数从高到低排列，不覆盖原有手动 sortOrder。
+  usageDesc,
 }
 
 /// 用户设置。
@@ -69,6 +72,7 @@ class Settings {
     this.recordSortOrder = RecordSortOrder.desc,
     this.liveIslandEnabled = true,
     this.liveNotificationStyle = LiveNotificationStyle.messaging,
+    this.noteTemplateSortMode = NoteTemplateSortMode.manual,
   });
 
   /// 每周起始日。日历网格的偏移量直接依赖它。
@@ -110,6 +114,9 @@ class Settings {
   /// 实时如厕通知卡片样式（默认原生头像气泡样式）。
   final LiveNotificationStyle liveNotificationStyle;
 
+  /// 便便感受标签列表的排序方式（默认手动拖拽顺序，切至按使用量倒序不覆盖原 sortOrder）。
+  final NoteTemplateSortMode noteTemplateSortMode;
+
   Settings copyWith({
     WeekStart? weekStart,
     bool? showBadges,
@@ -123,6 +130,7 @@ class Settings {
     RecordSortOrder? recordSortOrder,
     bool? liveIslandEnabled,
     LiveNotificationStyle? liveNotificationStyle,
+    NoteTemplateSortMode? noteTemplateSortMode,
   }) {
     return Settings(
       weekStart: weekStart ?? this.weekStart,
@@ -138,6 +146,7 @@ class Settings {
       liveIslandEnabled: liveIslandEnabled ?? this.liveIslandEnabled,
       liveNotificationStyle:
           liveNotificationStyle ?? this.liveNotificationStyle,
+      noteTemplateSortMode: noteTemplateSortMode ?? this.noteTemplateSortMode,
     );
   }
 }
@@ -154,6 +163,7 @@ const _kDefaultCalMode = 'settings.defaultCalendarMode';
 const _kRecordSortOrder = 'settings.recordSortOrder';
 const _kLiveIslandEnabled = 'settings.liveIslandEnabled';
 const _kLiveNotificationStyle = 'settings.liveNotificationStyle';
+const _kNoteTemplateSortMode = 'settings.noteTemplateSortMode';
 
 /// 首启的「已自动创建『我』」提示条是否已被关掉。
 /// 关过就永不再出现。
@@ -174,6 +184,7 @@ class SettingsNotifier extends Notifier<Settings> {
     final dcm = p.getString(_kDefaultCalMode);
     final rso = p.getString(_kRecordSortOrder);
     final lns = p.getString(_kLiveNotificationStyle);
+    final ntsm = p.getString(_kNoteTemplateSortMode);
 
     return Settings(
       weekStart: WeekStart.values.firstWhere(
@@ -208,6 +219,10 @@ class SettingsNotifier extends Notifier<Settings> {
       liveNotificationStyle: LiveNotificationStyle.values.firstWhere(
         (e) => e.name == lns,
         orElse: () => LiveNotificationStyle.messaging,
+      ),
+      noteTemplateSortMode: NoteTemplateSortMode.values.firstWhere(
+        (e) => e.name == ntsm,
+        orElse: () => NoteTemplateSortMode.manual,
       ),
     );
   }
@@ -272,6 +287,11 @@ class SettingsNotifier extends Notifier<Settings> {
   void setLiveNotificationStyle(LiveNotificationStyle v) {
     state = state.copyWith(liveNotificationStyle: v);
     _p.setString(_kLiveNotificationStyle, v.name);
+  }
+
+  void setNoteTemplateSortMode(NoteTemplateSortMode v) {
+    state = state.copyWith(noteTemplateSortMode: v);
+    _p.setString(_kNoteTemplateSortMode, v.name);
   }
 }
 

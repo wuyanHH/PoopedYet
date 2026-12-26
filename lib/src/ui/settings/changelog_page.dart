@@ -24,6 +24,18 @@ class ChangelogItem {
 /// 离线版本历史更新日志
 const List<ChangelogItem> kAppChangelogs = [
   ChangelogItem(
+    version: '1.2.2',
+    date: '2026年12月',
+    title: '正式签名与 R8 包体瘦身 · 同步内核加固与界面交互精修',
+    highlights: [
+      '【正式签名与 R8 极速瘦身】启用 Android 正式 Release 签名密钥与 R8 代码混淆及资源裁剪，配套完备的 ProGuard/Keep 保护规则与 WebP 启动图替换，主流 arm64-v8a 安装包体积由 14.66 MB 精简至约 13 MB；首次从旧版 debug 签名包升级需先通过云同步或本地备份保存数据，卸载旧版后再安装新版，后续版本可永久平滑覆盖升级。',
+      '【云同步内核与 D1 服务端加固】同步写库升级为 ON CONFLICT DO UPDATE 消除外键级联误删备注风险，拆分为独立 Cloudflare/WebDAV 同步引擎与批量 DAO，修复游标代次与补拉漏点；Cloudflare D1 补充 archive_updated_at 字段、原子序号分配与僵尸并发锁自动回收。',
+      '【启动页、预测性返回与视觉打磨】消除冷启动首帧白屏与模糊图标遮罩，修复深浅色自适应图标与 Android 预测性返回手势；优化日历格信息胶囊全圆通栏对齐与头像弧角匹配，日期栏休/班角标升级为 1:1 印章并像素级垂直居中，修复设置页切换默认视图时预览高度跳动。',
+      '【标签排序与弹层体验升级】标签管理页新增「手动 | 常用」切换排序（常用按真实历史使用次数降序，含导入记录统计），锁定前导槽宽消除切换抖动并修复标签名称过早截断；新建/补录/详情页的「便便感受」标签区重构为精确两行折叠 + 最右端极简小圆箭头展开/收起，且会话内锁定顺序防勾选跳动。',
+      '【工程瘦身与全面回归测试】Android 原生代码模块化拆分并补齐 20 个桌面小组件与启动图标入库，移除未使用的 Windows 桌面端目录与冗余设计草稿，补充同步、备份、更新、图标与小组件全套回归测试。',
+    ],
+  ),
+  ChangelogItem(
     version: '1.2.1',
     date: '2026年12月',
     title: '多人并发灵动胶囊 · 跨端实时同步与全链路稳定性加固',
@@ -201,12 +213,10 @@ class ChangelogPage extends StatelessWidget {
         itemCount: kAppChangelogs.length,
         itemBuilder: (context, index) {
           final item = kAppChangelogs[index];
-          final isFirst = index == 0;
           final isLast = index == kAppChangelogs.length - 1;
 
           return _TimelineNode(
             item: item,
-            isFirst: isFirst,
             isLast: isLast,
           );
         },
@@ -218,12 +228,10 @@ class ChangelogPage extends StatelessWidget {
 class _TimelineNode extends StatelessWidget {
   const _TimelineNode({
     required this.item,
-    required this.isFirst,
     required this.isLast,
   });
 
   final ChangelogItem item;
-  final bool isFirst;
   final bool isLast;
 
   @override

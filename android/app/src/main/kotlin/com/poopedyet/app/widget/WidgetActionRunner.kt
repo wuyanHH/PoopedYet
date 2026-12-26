@@ -65,8 +65,8 @@ object WidgetActionRunner {
      * 而 receiver 那边还攥着 `goAsync()` 的 PendingResult 等我们 ——
      * 拖过系统给的广播时限就是一次 ANR。这里主动收尾，宁可丢一次动作也不卡用户。
      */
-    // 为后台无界面引擎执行本地写库 + 云同步预留充足网络窗口（同时仍在系统广播安全时限内）
-    private const val WATCHDOG_MS = 12_000L
+    // 收紧看门狗至 9s（低于 Android 10s 前台广播 ANR 红线），防止弱网同步拖垮广播接收器
+    private const val WATCHDOG_MS = 9_000L
 
     private val lock = Any()
     private val queue = ArrayDeque<QueuedAction>()
@@ -213,7 +213,8 @@ object WidgetActionRunner {
         // 而系统的广播时限不会等我们把桌面刷完。
         runCatching { onDone?.invoke() }
 
-        WidgetDataProvider.triggerUpdateAll(context)
+        // Dart 侧 WidgetSyncManager.sync -> WidgetDataProvider.saveSnapshot 已异步触发过一次 triggerUpdateAll，
+        // 此处不再在主线程重复同步刷新所有小组件，消除每次点击双闪与主线程阻塞。
         // 通知存活的主界面（例如用户在前台下拉通知栏点击完成打卡）立即刷新数据流
         runCatching {
             context.sendBroadcast(

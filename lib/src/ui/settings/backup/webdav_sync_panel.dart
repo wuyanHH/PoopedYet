@@ -39,6 +39,7 @@ class _WebDavSyncPanelState extends ConsumerState<WebDavSyncPanel> {
   bool _testing = false;
   bool _syncing = false;
   bool _loadingRemoteFiles = false;
+  String? _remoteLoadError;
   List<WebDavRemoteFile> _remoteFiles = [];
 
   bool get _isConfigExpanded {
@@ -58,6 +59,8 @@ class _WebDavSyncPanelState extends ConsumerState<WebDavSyncPanel> {
           ? kDefaultRemoteFolder
           : cfg.remotePath.trim(),
     );
+    // 监听目录输入变化，让「恢复默认文件夹」后缀按钮实时显隐
+    _folderCtrl.addListener(_onFolderChanged);
     _allowSelfSigned = cfg.allowSelfSignedCert;
 
     if (cfg.isConfigured) {
@@ -65,11 +68,16 @@ class _WebDavSyncPanelState extends ConsumerState<WebDavSyncPanel> {
     }
   }
 
+  void _onFolderChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
     _urlCtrl.dispose();
     _userCtrl.dispose();
     _passCtrl.dispose();
+    _folderCtrl.removeListener(_onFolderChanged);
     _folderCtrl.dispose();
     super.dispose();
   }
@@ -89,6 +97,20 @@ class _WebDavSyncPanelState extends ConsumerState<WebDavSyncPanel> {
 
   Future<void> _saveConfig({bool activate = true}) async {
     final cfg = _buildCurrentConfig();
+    if (cfg.serverUrl.isNotEmpty) {
+      final parsed = Uri.tryParse(cfg.serverUrl);
+      if (parsed == null ||
+          !parsed.hasScheme ||
+          (parsed.scheme != 'http' && parsed.scheme != 'https') ||
+          parsed.host.isEmpty) {
+        showSyncSnack(context, '请填写有效的服务器地址（以 http:// 或 https:// 开头）', isError: true);
+        return;
+      }
+    }
+    if (activate && !cfg.isConfigured) {
+      showSyncSnack(context, '请先完整填写 WebDAV 地址、账号与密码', isError: true);
+      return;
+    }
     await ref.read(webDavConfigProvider.notifier).updateConfig(cfg);
     if (activate && cfg.isConfigured) {
       await ref
@@ -120,25 +142,28 @@ class _WebDavSyncPanelState extends ConsumerState<WebDavSyncPanel> {
   }
 
   Future<void> _loadRemoteFiles() async {
+    if (_loadingRemoteFiles) return;
     final cfg = ref.read(webDavConfigProvider);
     if (!cfg.isConfigured) return;
 
-    setState(() => _loadingRemoteFiles = true);
+    setState(() {
+      _loadingRemoteFiles = true;
+      _remoteLoadError = null;
+    });
     try {
       final client = ref.read(webDavClientProvider);
       final list = await client.listRemoteBackups();
       list.removeWhere((f) => f.name == kSyncFileName);
-      list.sort((a, b) {
-        if (a.modifiedAt != null && b.modifiedAt != null) {
-          return b.modifiedAt!.compareTo(a.modifiedAt!);
-        }
-        return b.name.compareTo(a.name);
-      });
       if (mounted) {
-        setState(() => _remoteFiles = list);
+        setState(() {
+          _remoteFiles = list;
+          _remoteLoadError = null;
+        });
       }
-    } catch (_) {
-      // 容错处理
+    } catch (e) {
+      if (mounted) {
+        setState(() => _remoteLoadError = '加载失败：$e');
+      }
     } finally {
       if (mounted) setState(() => _loadingRemoteFiles = false);
     }
@@ -214,6 +239,8 @@ class _WebDavSyncPanelState extends ConsumerState<WebDavSyncPanel> {
         db: db,
         settings: settings,
         webDavConfig: ref.read(webDavConfigProvider),
+        incognitoMode:
+            ref.read(sharedPrefsProvider).getBool('pref_incognito_mode'),
       );
       final jsonStr = backup.toPrettyJson();
       final timestamp =
@@ -475,7 +502,7 @@ class _WebDavSyncPanelState extends ConsumerState<WebDavSyncPanel> {
                         ],
                       ),
                     ),
-                    Switch(
+                    SettingsSwitch(
                       value: widget.isActiveBackend && cfg.autoSync,
                       onChanged: widget.isActiveBackend ? _setAutoSync : null,
                     ),
@@ -487,162 +514,103 @@ class _WebDavSyncPanelState extends ConsumerState<WebDavSyncPanel> {
         ),
 
         // ---------------- 服务器配置 ----------------
-        Padding(
-          padding:
-              const EdgeInsets.only(top: 18, left: 16, right: 16, bottom: 6),
-          child: Row(
-            children: [
-              Text(
-                '服务器配置',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: t.ink2,
-                ),
-              ),
-              const Spacer(),
-              GestureDetector(
-                onTap: () => setState(
-                  () => _manuallyExpandedConfig = !_isConfigExpanded,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      _isConfigExpanded ? '收起配置' : '展开修改',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: t.brandInk,
-                      ),
-                    ),
-                    const SizedBox(width: 2),
-                    Icon(
-                      _isConfigExpanded
-                          ? LucideIcons.chevronUp
-                          : LucideIcons.chevronDown,
-                      size: 14,
-                      color: t.brandInk,
-                    ),
-                  ],
-                ),
-              ),
-            ],
+        CollapsibleSyncConfigCard(
+          title: '服务器配置',
+          expanded: _isConfigExpanded,
+          onToggle: () => setState(
+            () => _manuallyExpandedConfig = !_isConfigExpanded,
           ),
-        ),
-        AnimatedSize(
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeInOutCubic,
-          child: _isConfigExpanded
-              ? Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: t.surface,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: t.lineSoft),
-                    ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SyncFormField(
+                label: '服务器地址 (URL)',
+                hint: '例如 https://dav.jianguoyun.com/dav/',
+                controller: _urlCtrl,
+                keyboardType: TextInputType.url,
+              ),
+              const SizedBox(height: 12),
+              SyncFormField(
+                label: '账号 / 用户名',
+                hint: 'WebDAV 登录用户名或邮箱',
+                controller: _userCtrl,
+              ),
+              const SizedBox(height: 12),
+              SyncFormField(
+                label: '密码 / 应用授权码',
+                hint: '坚果云等推荐使用应用授权密码',
+                controller: _passCtrl,
+                obscureText: _obscurePass,
+                suffixIcon: IconButton(
+                  icon: Icon(
+                    _obscurePass ? LucideIcons.eyeOff : LucideIcons.eye,
+                    size: 17,
+                    color: t.ink3,
+                  ),
+                  onPressed: () =>
+                      setState(() => _obscurePass = !_obscurePass),
+                ),
+              ),
+              const SizedBox(height: 12),
+              SyncFormField(
+                label: '云端保存文件夹',
+                hint: '默认 $kDefaultRemoteFolder（留空自动使用默认）',
+                controller: _folderCtrl,
+                suffixIcon: _folderCtrl.text.trim() != kDefaultRemoteFolder
+                    ? IconButton(
+                        tooltip: '恢复默认文件夹',
+                        icon: Icon(
+                          LucideIcons.rotateCcw,
+                          size: 16,
+                          color: t.ink3,
+                        ),
+                        onPressed: () => setState(
+                          () => _folderCtrl.text = kDefaultRemoteFolder,
+                        ),
+                      )
+                    : null,
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
                     child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        SyncFormField(
-                          label: '服务器地址 (URL)',
-                          hint: '例如 https://dav.jianguoyun.com/dav/',
-                          controller: _urlCtrl,
-                          keyboardType: TextInputType.url,
-                        ),
-                        const SizedBox(height: 12),
-                        SyncFormField(
-                          label: '账号 / 用户名',
-                          hint: 'WebDAV 登录用户名或邮箱',
-                          controller: _userCtrl,
-                        ),
-                        const SizedBox(height: 12),
-                        SyncFormField(
-                          label: '密码 / 应用授权码',
-                          hint: '坚果云等推荐使用应用授权密码',
-                          controller: _passCtrl,
-                          obscureText: _obscurePass,
-                          suffixIcon: IconButton(
-                            icon: Icon(
-                              _obscurePass
-                                  ? LucideIcons.eyeOff
-                                  : LucideIcons.eye,
-                              size: 17,
-                              color: t.ink3,
-                            ),
-                            onPressed: () =>
-                                setState(() => _obscurePass = !_obscurePass),
+                        Text(
+                          '允许自签名证书',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            color: t.ink,
                           ),
                         ),
-                        const SizedBox(height: 12),
-                        SyncFormField(
-                          label: '云端保存文件夹',
-                          hint: '默认 $kDefaultRemoteFolder（留空自动使用默认）',
-                          controller: _folderCtrl,
-                          suffixIcon:
-                              _folderCtrl.text.trim() != kDefaultRemoteFolder
-                                  ? IconButton(
-                                      tooltip: '恢复默认文件夹',
-                                      icon: Icon(
-                                        LucideIcons.rotateCcw,
-                                        size: 16,
-                                        color: t.ink3,
-                                      ),
-                                      onPressed: () => setState(
-                                        () => _folderCtrl.text =
-                                            kDefaultRemoteFolder,
-                                      ),
-                                    )
-                                  : null,
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    '允许自签名证书',
-                                    style: TextStyle(
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: t.ink,
-                                    ),
-                                  ),
-                                  Text(
-                                    '自建 NAS 或无公网证书时开启',
-                                    style:
-                                        TextStyle(fontSize: 11.5, color: t.ink3),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Switch(
-                              value: _allowSelfSigned,
-                              onChanged: (v) =>
-                                  setState(() => _allowSelfSigned = v),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 14),
-                        FilledButton.tonal(
-                          onPressed: () => _saveConfig(activate: true),
-                          style: FilledButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                          ),
-                          child: const Text('保存并设为当前同步通道'),
+                        Text(
+                          '自建 NAS 或无公网证书时开启',
+                          style: TextStyle(fontSize: 11.5, color: t.ink3),
                         ),
                       ],
                     ),
                   ),
-                )
-              : const SizedBox.shrink(),
+                  SettingsSwitch(
+                    value: _allowSelfSigned,
+                    onChanged: (v) => setState(() => _allowSelfSigned = v),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              FilledButton.tonal(
+                onPressed: () => _saveConfig(activate: true),
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                child: const Text('保存并设为当前同步通道'),
+              ),
+            ],
+          ),
         ),
 
         // ---------------- 云端备份历史 ----------------
@@ -709,7 +677,35 @@ class _WebDavSyncPanelState extends ConsumerState<WebDavSyncPanel> {
             ],
           ),
         ),
-        if (_remoteFiles.isEmpty)
+        if (_remoteLoadError != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
+              decoration: BoxDecoration(
+                color: t.surface,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: t.off.withValues(alpha: 0.3)),
+              ),
+              alignment: Alignment.center,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    _remoteLoadError!,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12, color: t.off),
+                  ),
+                  const SizedBox(height: 8),
+                  TextButton(
+                    onPressed: _loadRemoteFiles,
+                    child: const Text('点击重试'),
+                  ),
+                ],
+              ),
+            ),
+          )
+        else if (_remoteFiles.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: Container(

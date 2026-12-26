@@ -3,10 +3,11 @@
      实时如厕通知 · 高密度自定义快捷视图 (Custom View)
      ───────────────────────────────────────────────────────────────────
      设计要点：
-       1. 顶部系统栏不再重复展示计时；计时放到卡片次行最左侧（绿点 + 绿字
-          Chronometer + 开始时间 · 次数），左对齐不靠右，彻底解决排版割裂；
-       2. 首行专供「成员名 · 状态」完整展示，不与计时抢宽度；
-       3. 右侧完成按钮图标统一采用全工程同源的 ic_widget_action_finish。
+       1. 顶部系统栏不再重复展示状态或计时；
+       2. 首行左侧展示「成员名 · 状态」（自动省略防挤占），右侧紧跟「绿点 + 实时秒表」，
+          使多人并发卡片的跳秒视觉上下对齐；
+       3. 次行完整展示「HH:mm 开始 · 今日第 X 次」元信息；
+       4. 右侧完成按钮图标统一采用全工程同源的 ic_widget_action_finish。
      ═══════════════════════════════════════════════════════════════════ -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
@@ -19,12 +20,12 @@
     <!-- 成员真实正圆头像 -->
     <ImageView
         android:id="@+id/iv_notif_avatar"
-        android:layout_width="36dp"
-        android:layout_height="36dp"
+        android:layout_width="38dp"
+        android:layout_height="38dp"
         android:scaleType="centerCrop"
         android:src="@drawable/ic_widget_avatar_placeholder" />
 
-    <!-- 中间信息区：首行（成员名 · 状态）+ 次行（绿点 + 实时秒表 · 开始时间 · 今日次数，左对齐） -->
+    <!-- 中间信息区：首行（成员名 · 状态 + 绿点 + 实时秒表）+ 次行（完整开始时间 · 今日次数） -->
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
@@ -33,25 +34,26 @@
         android:layout_weight="1"
         android:orientation="vertical">
 
-        <TextView
-            android:id="@+id/tv_notif_name"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:fontFamily="sans-serif-medium"
-            android:includeFontPadding="false"
-            android:maxLines="1"
-            android:text="小明 · 正在如厕"
-            android:textAppearance="@style/TextAppearance.Compat.Notification.Title"
-            android:textSize="14sp"
-            android:textStyle="bold" />
-
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="3dp"
             android:gravity="center_vertical"
             android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/tv_notif_name"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:text="小明 · 正在如厕"
+                android:textAppearance="@style/TextAppearance.Compat.Notification.Title"
+                android:textSize="14sp"
+                android:textStyle="bold" />
 
             <ImageView
                 android:layout_width="5.5dp"
@@ -67,23 +69,22 @@
                 android:includeFontPadding="false"
                 android:maxLines="1"
                 android:textColor="@color/widget_live"
-                android:textSize="12sp"
+                android:textSize="12.5sp"
                 android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/tv_notif_subtitle"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="4dp"
-                android:layout_weight="1"
-                android:ellipsize="end"
-                android:fontFeatureSettings="tnum"
-                android:includeFontPadding="false"
-                android:maxLines="1"
-                android:text="· 20:15 起 · 第1次"
-                android:textAppearance="@style/TextAppearance.Compat.Notification.Info"
-                android:textSize="11.5sp" />
         </LinearLayout>
+
+        <TextView
+            android:id="@+id/tv_notif_subtitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:ellipsize="end"
+            android:fontFeatureSettings="tnum"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:text="14:41 开始 · 今日第 2 次"
+            android:textAppearance="@style/TextAppearance.Compat.Notification.Info"
+            android:textSize="11.5sp" />
     </LinearLayout>
 
     <!-- 右侧紧凑一键完成胶囊按钮（全工程统一使用卷纸绿勾图标） -->

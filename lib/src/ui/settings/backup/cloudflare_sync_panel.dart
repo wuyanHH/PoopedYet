@@ -61,6 +61,21 @@ class _CloudflareSyncPanelState extends ConsumerState<CloudflareSyncPanel> {
 
   Future<void> _saveConfig({bool activate = true}) async {
     final cfg = _buildCurrentConfig();
+    // 基础校验：若用户填了地址则必须为有效的 http(s):// URL；激活同步通道前要求必填字段完整
+    if (cfg.endpointUrl.isNotEmpty) {
+      final parsed = Uri.tryParse(cfg.endpointUrl);
+      if (parsed == null ||
+          !parsed.hasScheme ||
+          (parsed.scheme != 'http' && parsed.scheme != 'https') ||
+          parsed.host.isEmpty) {
+        showSyncSnack(context, '请填写有效的服务器地址（以 http:// 或 https:// 开头）', isError: true);
+        return;
+      }
+    }
+    if (activate && !cfg.isConfigured) {
+      showSyncSnack(context, '请先完整填写 Worker 地址与 SYNC_TOKEN', isError: true);
+      return;
+    }
     await ref.read(cloudflareSyncConfigProvider.notifier).updateConfig(cfg);
     if (activate && cfg.isConfigured) {
       await ref
@@ -290,7 +305,7 @@ class _CloudflareSyncPanelState extends ConsumerState<CloudflareSyncPanel> {
                         ],
                       ),
                     ),
-                    Switch(
+                    SettingsSwitch(
                       value: widget.isActiveBackend && cfg.autoSync,
                       onChanged: widget.isActiveBackend ? _setAutoSync : null,
                     ),
@@ -302,105 +317,50 @@ class _CloudflareSyncPanelState extends ConsumerState<CloudflareSyncPanel> {
         ),
 
         // 2. 配置表单
-        Padding(
-          padding:
-              const EdgeInsets.only(top: 18, left: 16, right: 16, bottom: 6),
-          child: Row(
+        CollapsibleSyncConfigCard(
+          title: '服务连接配置',
+          expanded: _isConfigExpanded,
+          onToggle: () => setState(
+            () => _manuallyExpandedConfig = !_isConfigExpanded,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                '服务连接配置',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: t.ink2,
+              SyncFormField(
+                label: '域名 / Worker 地址',
+                hint: '例如 https://sync.yourdomain.com',
+                controller: _urlCtrl,
+                keyboardType: TextInputType.url,
+              ),
+              const SizedBox(height: 12),
+              SyncFormField(
+                label: '共享同步密钥 (SYNC_TOKEN)',
+                hint: '与 Cloudflare Secret 设置的密钥保持一致',
+                controller: _tokenCtrl,
+                obscureText: _obscureToken,
+                suffixIcon: IconButton(
+                  icon: Icon(
+                    _obscureToken ? LucideIcons.eyeOff : LucideIcons.eye,
+                    size: 17,
+                    color: t.ink3,
+                  ),
+                  onPressed: () =>
+                      setState(() => _obscureToken = !_obscureToken),
                 ),
               ),
-              const Spacer(),
-              GestureDetector(
-                onTap: () => setState(
-                  () => _manuallyExpandedConfig = !_isConfigExpanded,
+              const SizedBox(height: 14),
+              FilledButton.tonal(
+                onPressed: () => _saveConfig(activate: true),
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      _isConfigExpanded ? '收起配置' : '展开修改',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: t.brandInk,
-                      ),
-                    ),
-                    const SizedBox(width: 2),
-                    Icon(
-                      _isConfigExpanded
-                          ? LucideIcons.chevronUp
-                          : LucideIcons.chevronDown,
-                      size: 14,
-                      color: t.brandInk,
-                    ),
-                  ],
-                ),
+                child: const Text('保存并设为当前同步通道'),
               ),
             ],
           ),
-        ),
-        AnimatedSize(
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeInOutCubic,
-          child: _isConfigExpanded
-              ? Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: t.surface,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: t.lineSoft),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        SyncFormField(
-                          label: '域名 / Worker 地址',
-                          hint: '例如 https://sync.yourdomain.com',
-                          controller: _urlCtrl,
-                          keyboardType: TextInputType.url,
-                        ),
-                        const SizedBox(height: 12),
-                        SyncFormField(
-                          label: '共享同步密钥 (SYNC_TOKEN)',
-                          hint: '与 Cloudflare Secret 设置的密钥保持一致',
-                          controller: _tokenCtrl,
-                          obscureText: _obscureToken,
-                          suffixIcon: IconButton(
-                            icon: Icon(
-                              _obscureToken
-                                  ? LucideIcons.eyeOff
-                                  : LucideIcons.eye,
-                              size: 17,
-                              color: t.ink3,
-                            ),
-                            onPressed: () =>
-                                setState(() => _obscureToken = !_obscureToken),
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        FilledButton.tonal(
-                          onPressed: () => _saveConfig(activate: true),
-                          style: FilledButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                          ),
-                          child: const Text('保存并设为当前同步通道'),
-                        ),
-                      ],
-                    ),
-                  ),
-                )
-              : const SizedBox.shrink(),
         ),
 
         // 3. 折叠部署说明

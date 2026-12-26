@@ -178,7 +178,15 @@ class UpdateDownloadController extends Notifier<UpdateDownloadState> {
   int _taskSeq = 0;
 
   @override
-  UpdateDownloadState build() => const UpdateDownloadState();
+  UpdateDownloadState build() {
+    // 控制器销毁时主动断开底层 HttpClient，避免后台下载句柄泄漏
+    ref.onDispose(() {
+      _taskSeq++;
+      _client?.close(force: true);
+      _client = null;
+    });
+    return const UpdateDownloadState();
+  }
 
   /// 当前平台是否支持「下载完由本应用直接拉起安装器」。
   ///
@@ -350,34 +358,104 @@ class UpdateDownloadController extends Notifier<UpdateDownloadState> {
 
       if (taskId != _taskSeq) return; // 在异步文件准备阶段已被取消或覆盖
 
+      final parsedUri = Uri.tryParse(asset.downloadUrl);
+      if (parsedUri == null ||
+          parsedUri.scheme.toLowerCase() != 'https' ||
+          parsedUri.host.isEmpty) {
+        throw const HttpException('出于安全考虑，仅支持从有效的 HTTPS 地址下载安装包');
+      }
+
       final client = HttpClient()
         ..connectionTimeout = const Duration(seconds: 15)
         ..idleTimeout = const Duration(seconds: 30);
       _client = client;
 
       try {
-        final request = await client
-            .getUrl(Uri.parse(asset.downloadUrl))
-            .timeout(const Duration(seconds: 15));
-        request.headers.set('User-Agent', 'PoopedYet-App');
-        // 让服务端别做内容压缩：Range 续传和压缩叠在一起会让字节数对不上。
-        request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
-        if (append) {
-          request.headers.set(HttpHeaders.rangeHeader, 'bytes=$received-');
+        // 手动跟随 HTTPS 重定向，严禁 HTTPS -> HTTP 明文降级
+        var currentUri = parsedUri;
+        late HttpClientResponse response;
+        for (var hop = 0; hop <= 6; hop++) {
+          final request = await client
+              .getUrl(currentUri)
+              .timeout(const Duration(seconds: 15));
+          request.followRedirects = false;
+          request.headers.set('User-Agent', 'PoopedYet-App');
+          // 让服务端别做内容压缩：Range 续传和压缩叠在一起会让字节数对不上。
+          request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+          if (append) {
+            request.headers.set(HttpHeaders.rangeHeader, 'bytes=$received-');
+          }
+
+          response = await request.close().timeout(const Duration(seconds: 20));
+          if (taskId != _taskSeq) return;
+
+          final code = response.statusCode;
+          if (code == HttpStatus.movedPermanently ||
+              code == HttpStatus.found ||
+              code == HttpStatus.seeOther ||
+              code == HttpStatus.temporaryRedirect ||
+              code == HttpStatus.permanentRedirect) {
+            final loc = response.headers.value(HttpHeaders.locationHeader);
+            try {
+              await response.drain<void>().timeout(const Duration(seconds: 10));
+            } catch (_) {}
+            if (taskId != _taskSeq) return;
+            if (loc == null || loc.isEmpty || hop == 6) {
+              throw const HttpException('下载链接重定向无效或次数过多');
+            }
+            final nextUri = currentUri.resolve(loc);
+            if (nextUri.scheme.toLowerCase() != 'https' || nextUri.host.isEmpty) {
+              throw const HttpException('下载重定向目标不安全（非 HTTPS）');
+            }
+            currentUri = nextUri;
+            continue;
+          }
+          break;
         }
 
-        final response =
-            await request.close().timeout(const Duration(seconds: 20));
-        if (taskId != _taskSeq) return;
+        // 416 Range Not Satisfiable（例如远端安装包已更新变小）：立即清理旧 .part 文件，避免重试永久死循环
+        if (response.statusCode == HttpStatus.requestedRangeNotSatisfiable) {
+          try {
+            await response.drain<void>().timeout(const Duration(seconds: 10));
+          } catch (_) {}
+          if (taskId != _taskSeq) return;
+          if (await part.exists()) await part.delete();
+          throw const HttpException('续传进度已失效，已自动清理缓存，请重新点击重试下载');
+        }
 
         // 服务端不支持 Range 时会老老实实回 200 + 全量内容，这时必须从头写。
         if (append && response.statusCode == HttpStatus.ok) {
           append = false;
           received = 0;
         }
+        if (append && response.statusCode == HttpStatus.partialContent) {
+          // 校验 Content-Range 起始字节与总大小是否严格匹配当前 .part 长度，防止拼接错位损坏 APK
+          final cr = response.headers.value(HttpHeaders.contentRangeHeader) ?? '';
+          final match = RegExp(
+            r'^bytes\s+(\d+)-(\d+)/(\d+|\*)',
+            caseSensitive: false,
+          ).firstMatch(cr.trim());
+          final rangeStart = match != null ? int.tryParse(match.group(1)!) : null;
+          final rangeTotal = match != null ? int.tryParse(match.group(3)!) : null;
+          final mismatch = rangeStart == null ||
+              rangeStart != received ||
+              (rangeTotal != null &&
+                  asset.sizeBytes > 0 &&
+                  rangeTotal != asset.sizeBytes);
+          if (mismatch) {
+            try {
+              await response.drain<void>().timeout(const Duration(seconds: 10));
+            } catch (_) {}
+            if (taskId != _taskSeq) return;
+            if (await part.exists()) await part.delete();
+            throw const HttpException('服务端断点续传偏移不匹配，已清理旧缓存，请重试');
+          }
+        }
         if (response.statusCode != HttpStatus.ok &&
             response.statusCode != HttpStatus.partialContent) {
-          await response.drain<void>();
+          try {
+            await response.drain<void>().timeout(const Duration(seconds: 10));
+          } catch (_) {}
           throw HttpException('HTTP ${response.statusCode}');
         }
 
@@ -462,9 +540,11 @@ class UpdateDownloadController extends Notifier<UpdateDownloadState> {
           clearError: true,
         ),
       );
-      debugPrint(
-        '[UPDATE-DOWNLOAD] 完成 ${asset.name} (${formatBytes(received)}) → ${target.path}',
-      );
+      if (kDebugMode) {
+        debugPrint(
+          '[UPDATE-DOWNLOAD] 完成 ${asset.name} (${formatBytes(received)}) → ${target.path}',
+        );
+      }
     } catch (e) {
       if (taskId != _taskSeq) return;
       _client = null;
@@ -477,7 +557,7 @@ class UpdateDownloadController extends Notifier<UpdateDownloadState> {
           errorMessage: _humanizeError(e),
         ),
       );
-      debugPrint('[UPDATE-DOWNLOAD] 失败: $e');
+      if (kDebugMode) debugPrint('[UPDATE-DOWNLOAD] 失败: $e');
     }
   }
 

@@ -26,6 +26,7 @@ export interface SyncPooperPayload {
   remark?: string | null;
   isDefault: boolean;
   archivedAtMs?: number | null;
+  archiveUpdatedAtMs?: number | null;
   sortOrder: number;
   createdAtMs: number;
   updatedAtMs: number;
@@ -187,40 +188,39 @@ const INFLIGHT_TTL_MS = 5 * 60 * 1000;
 
 /** 原子预分配下一个同步批次序号并登记为 in-flight，避免并发乱序提交导致 pull 跳过较小 seq。 */
 export async function allocateNextSeq(db: D1Database, nowMs = Date.now()): Promise<number> {
-  await db
-    .prepare(
+  // 在单个 D1 原子事务（db.batch）内同时完成：初始化 next_seq、递增 next_seq、
+  // 清理超时僵尸占位以及登记本批次 in-flight，彻底消除并发空窗。
+  const results = await db.batch([
+    db.prepare(
       "INSERT OR IGNORE INTO sync_meta (key, value) SELECT 'next_seq', COALESCE((SELECT value FROM sync_meta WHERE key = 'seq'), '0')",
-    )
-    .run();
-
-  const row = await db
-    .prepare(
+    ),
+    db.prepare(
       "UPDATE sync_meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) WHERE key = 'next_seq' RETURNING CAST(value AS INTEGER) AS seq",
-    )
-    .first<{ seq: number }>();
+    ),
+    db.prepare('DELETE FROM sync_inflight WHERE created_at < ?').bind(nowMs - INFLIGHT_TTL_MS),
+    db
+      .prepare(
+        "INSERT OR REPLACE INTO sync_inflight (seq, created_at) VALUES (CAST((SELECT value FROM sync_meta WHERE key = 'next_seq') AS INTEGER), ?)",
+      )
+      .bind(nowMs),
+  ]);
 
-  if (!row || typeof row.seq !== 'number') {
+  const incRows = (results[1]?.results ?? []) as Array<{ seq?: unknown }>;
+  const allocated = incRows[0]?.seq;
+  if (typeof allocated !== 'number' || !Number.isFinite(allocated)) {
     throw new Error('无法分配服务端递增同步序号 seq');
   }
 
-  // 清理超时僵尸 inflight 占位（防止极端 Worker 崩溃导致水位线永久阻塞），并登记本批次
-  await db.batch([
-    db.prepare('DELETE FROM sync_inflight WHERE created_at < ?').bind(nowMs - INFLIGHT_TTL_MS),
-    db
-      .prepare('INSERT OR REPLACE INTO sync_inflight (seq, created_at) VALUES (?, ?)')
-      .bind(row.seq, nowMs),
-  ]);
-
-  return row.seq;
+  return Math.trunc(allocated);
 }
 
-/**
- * 在批次收尾阶段注销 in-flight 占位，并仅按安全高水位线单调推进对外可见的全局游标 seq：
- * 若仍有更小编号批次正在进行中，visible seq 停在 `MIN(inflight.seq) - 1`，待其完成后再跃升。
- */
-export async function commitVisibleSeq(db: D1Database, committedSeq: number): Promise<void> {
+/** 清理超时的僵尸 in-flight 占位并按安全高水位线推进 visible seq（用于 pull 与 push 收尾）。 */
+async function reapExpiredInflightAndAdvanceSeq(
+  db: D1Database,
+  nowMs = Date.now(),
+): Promise<void> {
   await db.batch([
-    db.prepare('DELETE FROM sync_inflight WHERE seq = ?').bind(committedSeq),
+    db.prepare('DELETE FROM sync_inflight WHERE created_at < ?').bind(nowMs - INFLIGHT_TTL_MS),
     db.prepare("INSERT OR IGNORE INTO sync_meta (key, value) VALUES ('seq', '0')"),
     db.prepare(
       `UPDATE sync_meta
@@ -230,7 +230,39 @@ export async function commitVisibleSeq(db: D1Database, committedSeq: number): Pr
            COALESCE(
              (SELECT MIN(seq) - 1 FROM sync_inflight),
              (SELECT CAST(value AS INTEGER) FROM sync_meta WHERE key = 'next_seq'),
-             0
+             CAST(value AS INTEGER)
+           )
+         ) AS TEXT
+       )
+       WHERE key = 'seq'`,
+    ),
+  ]);
+}
+
+/**
+ * 在批次收尾阶段注销 in-flight 占位，并仅按安全高水位线单调推进对外可见的全局游标 seq：
+ * 若仍有更小编号批次正在进行中，visible seq 停在 `MIN(inflight.seq) - 1`，待其完成后再跃升。
+ */
+export async function commitVisibleSeq(
+  db: D1Database,
+  committedSeq: number,
+  nowMs = Date.now(),
+): Promise<void> {
+  await db.batch([
+    db.prepare('DELETE FROM sync_inflight WHERE seq = ? OR created_at < ?').bind(
+      committedSeq,
+      nowMs - INFLIGHT_TTL_MS,
+    ),
+    db.prepare("INSERT OR IGNORE INTO sync_meta (key, value) VALUES ('seq', '0')"),
+    db.prepare(
+      `UPDATE sync_meta
+       SET value = CAST(
+         MAX(
+           CAST(value AS INTEGER),
+           COALESCE(
+             (SELECT MIN(seq) - 1 FROM sync_inflight),
+             (SELECT CAST(value AS INTEGER) FROM sync_meta WHERE key = 'next_seq'),
+             CAST(value AS INTEGER)
            )
          ) AS TEXT
        )
@@ -285,6 +317,8 @@ async function ensureSchemaUpgraded(db: D1Database): Promise<void> {
 /** 处理增量拉取：返回 seq > since 的实体和墓碑。 */
 async function handlePull(db: D1Database, url: URL): Promise<Response> {
   await ensureSchemaUpgraded(db);
+  // 拉取时也顺手清理超时僵尸占位，防止无人再 push 导致可见水位线永久卡死
+  await reapExpiredInflightAndAdvanceSeq(db);
   const sinceRaw = url.searchParams.get('since') ?? '0';
   const clientGenRaw = url.searchParams.get('generation');
   const since = Math.max(0, Number.parseInt(sinceRaw, 10) || 0);
@@ -299,34 +333,82 @@ async function handlePull(db: D1Database, url: URL): Promise<Response> {
     (clientGen !== null && clientGen !== generation) || since > serverSeq;
   const effectiveSince = resetRequired ? 0 : since;
 
-  // 上限锁定在已提交的 serverSeq，避免并发 push 分片写入期间提前暴露未完成的更高 seq 数据
+  // 支持可选分页（?limit=<1..1000>）：按去重后的 batch seq 原子切分，确保同一批次绝不跨页撕裂；
+  // 未传 limit 时保持全量返回，100% 兼容旧版客户端。
+  const limitRaw = url.searchParams.get('limit');
+  const parsedLimit =
+    limitRaw !== null ? Number.parseInt(limitRaw, 10) : Number.NaN;
+  const batchLimit =
+    Number.isFinite(parsedLimit) && parsedLimit > 0
+      ? Math.min(1000, parsedLimit)
+      : null;
+
+  let pageMaxSeq = serverSeq;
+  let hasMore = false;
+  if (batchLimit !== null && serverSeq > effectiveSince) {
+    const seqRowsRes = await db
+      .prepare(
+        `SELECT seq FROM (
+           SELECT seq FROM poopers WHERE seq > ? AND seq <= ?
+           UNION
+           SELECT seq FROM poop_records WHERE seq > ? AND seq <= ?
+           UNION
+           SELECT seq FROM poop_notes WHERE seq > ? AND seq <= ?
+           UNION
+           SELECT seq FROM note_templates WHERE seq > ? AND seq <= ?
+           UNION
+           SELECT seq FROM sync_tombstones WHERE seq > ? AND seq <= ?
+         ) ORDER BY seq ASC LIMIT ?`,
+      )
+      .bind(
+        effectiveSince,
+        serverSeq,
+        effectiveSince,
+        serverSeq,
+        effectiveSince,
+        serverSeq,
+        effectiveSince,
+        serverSeq,
+        effectiveSince,
+        serverSeq,
+        batchLimit + 1,
+      )
+      .all<{ seq: number }>();
+    const seqRows = seqRowsRes.results ?? [];
+    if (seqRows.length > batchLimit) {
+      hasMore = true;
+      pageMaxSeq = Number(seqRows[batchLimit - 1].seq);
+    }
+  }
+
+  // 上限锁定在 pageMaxSeq（未分页时等于已提交的 serverSeq），避免并发 push 分片写入提前暴露未完成数据
   const [poopersRes, recordsRes, notesRes, templatesRes, tombstonesRes] =
     await db.batch([
       db
         .prepare(
           'SELECT id, name, icon_key, avatar_blob_base64, remark, is_default, archived_at, sort_order, created_at, updated_at, archive_updated_at FROM poopers WHERE seq > ? AND seq <= ? ORDER BY seq ASC, id ASC',
         )
-        .bind(effectiveSince, serverSeq),
+        .bind(effectiveSince, pageMaxSeq),
       db
         .prepare(
           'SELECT id, pooper_id, started_at, ended_at, end_unknown, created_at, updated_at FROM poop_records WHERE seq > ? AND seq <= ? ORDER BY seq ASC, id ASC',
         )
-        .bind(effectiveSince, serverSeq),
+        .bind(effectiveSince, pageMaxSeq),
       db
         .prepare(
           'SELECT id, record_id, content, noted_at, created_at, updated_at FROM poop_notes WHERE seq > ? AND seq <= ? ORDER BY seq ASC, id ASC',
         )
-        .bind(effectiveSince, serverSeq),
+        .bind(effectiveSince, pageMaxSeq),
       db
         .prepare(
           'SELECT id, content, use_count, sort_order, created_at, updated_at FROM note_templates WHERE seq > ? AND seq <= ? ORDER BY seq ASC, id ASC',
         )
-        .bind(effectiveSince, serverSeq),
+        .bind(effectiveSince, pageMaxSeq),
       db
         .prepare(
           'SELECT entity_type, entity_id, deleted_at FROM sync_tombstones WHERE seq > ? AND seq <= ? ORDER BY seq ASC',
         )
-        .bind(effectiveSince, serverSeq),
+        .bind(effectiveSince, pageMaxSeq),
     ]);
 
   const changes: SyncChangesPayload = {
@@ -378,7 +460,10 @@ async function handlePull(db: D1Database, url: URL): Promise<Response> {
   return jsonResponse({
     ok: true,
     protocol: PROTOCOL_VERSION,
-    serverSeq,
+    serverSeq: pageMaxSeq,
+    latestServerSeq: serverSeq,
+    hasMore,
+    nextSince: pageMaxSeq,
     generation,
     resetRequired,
     changes,
@@ -453,7 +538,9 @@ async function handlePush(db: D1Database, request: Request): Promise<Response> {
     );
 
     if (entityType === 'pooper') {
-      // 删除成员时同步清理其名下早于 deletedAtMs 的记录和备注并写入级联墓碑
+      // 删除成员时同步清理其名下早于 deletedAtMs 的记录和备注并写入级联墓碑；
+      // 必须校验成员本身双时钟（updated_at 与 archive_updated_at）均 <= deletedAtMs，
+      // 防止另一端刚改名或归档/取消归档时成员虽保留但名下历史记录被级联清空。
       statements.push(
         db
           .prepare(
@@ -462,40 +549,58 @@ async function handlePush(db: D1Database, request: Request): Promise<Response> {
              FROM poop_notes n
              INNER JOIN poop_records r ON r.id = n.record_id
              WHERE r.pooper_id = ? AND n.updated_at <= ?
+               AND NOT EXISTS (
+                 SELECT 1 FROM poopers p
+                 WHERE p.id = ? AND (p.updated_at > ? OR p.archive_updated_at > ?)
+               )
              ON CONFLICT(entity_type, entity_id) DO UPDATE SET
                deleted_at = excluded.deleted_at,
                seq = excluded.seq
              WHERE excluded.deleted_at > sync_tombstones.deleted_at`,
           )
-          .bind(deletedAtMs, batchSeq, entityId, deletedAtMs),
+          .bind(deletedAtMs, batchSeq, entityId, deletedAtMs, entityId, deletedAtMs, deletedAtMs),
         db
           .prepare(
             `INSERT INTO sync_tombstones (entity_type, entity_id, deleted_at, seq)
              SELECT 'record', r.id, ?, ?
              FROM poop_records r
              WHERE r.pooper_id = ? AND r.updated_at <= ?
+               AND NOT EXISTS (
+                 SELECT 1 FROM poopers p
+                 WHERE p.id = ? AND (p.updated_at > ? OR p.archive_updated_at > ?)
+               )
              ON CONFLICT(entity_type, entity_id) DO UPDATE SET
                deleted_at = excluded.deleted_at,
                seq = excluded.seq
              WHERE excluded.deleted_at > sync_tombstones.deleted_at`,
           )
-          .bind(deletedAtMs, batchSeq, entityId, deletedAtMs),
+          .bind(deletedAtMs, batchSeq, entityId, deletedAtMs, entityId, deletedAtMs, deletedAtMs),
         db
           .prepare(
             `DELETE FROM poop_notes WHERE record_id IN (
                SELECT id FROM poop_records WHERE pooper_id = ?
-             ) AND updated_at <= ?`,
+             ) AND updated_at <= ?
+               AND NOT EXISTS (
+                 SELECT 1 FROM poopers p
+                 WHERE p.id = ? AND (p.updated_at > ? OR p.archive_updated_at > ?)
+               )`,
           )
-          .bind(entityId, deletedAtMs),
-        db
-          .prepare('DELETE FROM poop_records WHERE pooper_id = ? AND updated_at <= ?')
-          .bind(entityId, deletedAtMs),
+          .bind(entityId, deletedAtMs, entityId, deletedAtMs, deletedAtMs),
         db
           .prepare(
-            `DELETE FROM poopers WHERE id = ? AND updated_at <= ?
+            `DELETE FROM poop_records WHERE pooper_id = ? AND updated_at <= ?
+             AND NOT EXISTS (
+               SELECT 1 FROM poopers p
+               WHERE p.id = ? AND (p.updated_at > ? OR p.archive_updated_at > ?)
+             )`,
+          )
+          .bind(entityId, deletedAtMs, entityId, deletedAtMs, deletedAtMs),
+        db
+          .prepare(
+            `DELETE FROM poopers WHERE id = ? AND updated_at <= ? AND archive_updated_at <= ?
              AND NOT EXISTS (SELECT 1 FROM poop_records WHERE pooper_id = ?)`,
           )
-          .bind(entityId, deletedAtMs, entityId),
+          .bind(entityId, deletedAtMs, deletedAtMs, entityId),
       );
     } else if (entityType === 'record') {
       statements.push(
@@ -708,17 +813,18 @@ async function handlePush(db: D1Database, request: Request): Promise<Response> {
           updatedAtMs,
           recordId,
         ),
-      // 若备注复活且所属记录未被墓碑删除，清除该备注的过期墓碑
+      // 若备注复活且所属记录确实存在、未被墓碑删除，才清除该备注的过期墓碑
       db
         .prepare(
           `DELETE FROM sync_tombstones
            WHERE entity_type = 'note' AND entity_id = ? AND deleted_at < ?
+             AND EXISTS (SELECT 1 FROM poop_records pr WHERE pr.id = ?)
              AND NOT EXISTS (
                SELECT 1 FROM sync_tombstones r
                WHERE r.entity_type = 'record' AND r.entity_id = ? AND r.deleted_at >= ?
              )`,
         )
-        .bind(id, updatedAtMs, recordId, updatedAtMs),
+        .bind(id, updatedAtMs, recordId, recordId, updatedAtMs),
     );
   }
 
@@ -817,11 +923,12 @@ async function handlePush(db: D1Database, request: Request): Promise<Response> {
     await commitVisibleSeq(db, batchSeq);
   }
 
-  const { generation } = await readMeta(db);
+  const { serverSeq, generation } = await readMeta(db);
   return jsonResponse({
     ok: true,
     protocol: PROTOCOL_VERSION,
-    serverSeq: batchSeq,
+    // 返回安全可见高水位线 serverSeq（若仍有更小批次 in-flight，绝不提前暴露未安全游标）
+    serverSeq,
     generation,
     pushedCount: totalItems,
   });

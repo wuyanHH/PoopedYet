@@ -102,6 +102,21 @@ void main() {
       // 不能凭空多建人
       expect((await db.select(db.poopers).get()).length, 2);
     });
+
+    test('空库并发调用 ensureDefaultPooper 不触发唯一索引崩溃', () async {
+      final results = await Future.wait([
+        db.ensureDefaultPooper(),
+        db.ensureDefaultPooper(),
+        db.ensureDefaultPooper(),
+      ]);
+
+      final firstId = results.first.id;
+      for (final p in results) {
+        expect(p.id, firstId);
+        expect(p.isDefault, isTrue);
+      }
+      expect((await db.select(db.poopers).get()).length, 1);
+    });
   });
 
   group('归档而不是删除', () {

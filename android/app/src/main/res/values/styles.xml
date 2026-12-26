@@ -1,15 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Android 原生冷启动主题 (第 0 毫秒直接居中展现启动页，无缝衔接 Flutter 启动页) -->
+    <!-- Android 原生冷启动主题 (暖纸底色 + 规范超清居中图标，无缝衔接 Flutter 启动页) -->
     <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">
         <item name="android:windowBackground">@drawable/launch_background</item>
         <item name="android:statusBarColor">@color/splash_background</item>
         <item name="android:navigationBarColor">@color/splash_background</item>
         <item name="android:windowLightStatusBar">true</item>
-        <!-- Android 12+ SplashScreen API 属性：与暗色主题统一使用透明占位图标，消除先闪占位图再进启动页 -->
-        <item name="android:windowSplashScreenBackground">@color/splash_background</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_transparent_icon</item>
-        <item name="android:windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
     </style>
 
     <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">

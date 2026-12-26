@@ -16,9 +16,10 @@ import '../../theme/tokens.dart';
 import '../widgets/settings_widgets.dart';
 import '../widgets/smooth_page_route.dart';
 import '../widgets/update_download_banner.dart';
+import '../widgets/update_install_action.dart';
 import 'about_app_page.dart';
+import 'backup/cloud_sync_page.dart';
 import 'backup/data_backup_page.dart';
-import 'backup/webdav_sync_page.dart';
 import 'calendar_settings_page.dart';
 import 'note_template_page.dart';
 import 'pooper_list_page.dart';
@@ -194,7 +195,9 @@ class SettingsPage extends ConsumerWidget {
                         ? 'v${download.release?.versionName ?? ''} 安装包已就绪，点击安装'
                         : '当前版本 $kAppVersionLabel',
                 trailing: const SettingsChevron(),
-                onTap: () => AboutAppPage.handleCheckUpdate(context, ref),
+                onTap: () => download.isCompleted
+                    ? installDownloadedApk(context, ref)
+                    : AboutAppPage.handleCheckUpdate(context, ref),
               ),
               SettingsRow(
                 leading: LucideIcons.info,

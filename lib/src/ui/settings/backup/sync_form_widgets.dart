@@ -8,6 +8,7 @@ import '../../../state/data_refresh.dart';
 import '../../../state/settings.dart';
 import '../../../theme/tokens.dart';
 import '../../widgets/app_notice.dart';
+import '../../widgets/sheet_shell.dart';
 
 /// 备份/同步恢复时的分类勾选结果。
 class BackupCategorySelection {
@@ -181,6 +182,240 @@ class BackupCategoryCheckboxRow extends StatelessWidget {
   }
 }
 
+/// 可折叠的同步配置表单卡片，供 Cloudflare 与 WebDAV 配置面板共同复用。
+class CollapsibleSyncConfigCard extends StatelessWidget {
+  const CollapsibleSyncConfigCard({
+    super.key,
+    required this.title,
+    required this.expanded,
+    required this.onToggle,
+    required this.child,
+  });
+
+  final String title;
+  final bool expanded;
+  final VoidCallback onToggle;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.tokens;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding:
+              const EdgeInsets.only(top: 18, left: 16, right: 16, bottom: 6),
+          child: Row(
+            children: [
+              Text(
+                title,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: t.ink2,
+                ),
+              ),
+              const Spacer(),
+              GestureDetector(
+                onTap: onToggle,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      expanded ? '收起配置' : '展开修改',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: t.brandInk,
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    Icon(
+                      expanded
+                          ? LucideIcons.chevronUp
+                          : LucideIcons.chevronDown,
+                      size: 14,
+                      color: t.brandInk,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeInOutCubic,
+          child: expanded
+              ? Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: t.surface,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: t.lineSoft),
+                    ),
+                    child: child,
+                  ),
+                )
+              : const SizedBox.shrink(),
+        ),
+      ],
+    );
+  }
+}
+
+/// 统一备份导出分类选择弹窗，直接返回 [BackupCategorySelection]。
+Future<BackupCategorySelection?> showBackupExportCategoryDialog(
+  BuildContext context,
+) {
+  final t = context.tokens;
+  var poopers = true;
+  var records = true;
+  var templates = true;
+  var settings = true;
+
+  return showDialog<BackupCategorySelection>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setDialogState) {
+        final hasAny = poopers || records || templates || settings;
+
+        return Dialog(
+          backgroundColor: t.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: BorderSide(color: t.lineSoft),
+          ),
+          insetPadding:
+              const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+          child: SingleChildScrollView(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: t.brandSoft,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Icon(
+                          LucideIcons.download,
+                          size: 18,
+                          color: t.brandInk,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        '选择备份导出分类',
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                          color: t.ink,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    '请勾选本次需要打包导出的数据分类：',
+                    style: TextStyle(fontSize: 12.5, color: t.ink3),
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: t.paperDeep,
+                      borderRadius: BorderRadius.circular(12),
+                      border:
+                          Border.all(color: t.lineSoft.withValues(alpha: 0.6)),
+                    ),
+                    child: Column(
+                      children: [
+                        BackupCategoryCheckboxRow(
+                          icon: LucideIcons.users,
+                          title: '屙屎人员名单',
+                          subtitle: '包含所有成员头像、昵称与默认人',
+                          checked: poopers,
+                          onChanged: (v) =>
+                              setDialogState(() => poopers = v ?? true),
+                        ),
+                        Divider(height: 1, thickness: 0.8, color: t.lineSoft),
+                        BackupCategoryCheckboxRow(
+                          icon: LucideIcons.clock,
+                          title: '打卡记录与备注',
+                          subtitle: '包含如厕起止时间、时长与记录备注',
+                          checked: records,
+                          onChanged: (v) =>
+                              setDialogState(() => records = v ?? true),
+                        ),
+                        Divider(height: 1, thickness: 0.8, color: t.lineSoft),
+                        BackupCategoryCheckboxRow(
+                          icon: LucideIcons.tags,
+                          title: '便便感受标签',
+                          subtitle: '包含常用打卡模板标签与排序',
+                          checked: templates,
+                          onChanged: (v) =>
+                              setDialogState(() => templates = v ?? true),
+                        ),
+                        Divider(height: 1, thickness: 0.8, color: t.lineSoft),
+                        BackupCategoryCheckboxRow(
+                          icon: LucideIcons.slidersHorizontal,
+                          title: '应用偏好设置',
+                          subtitle: '包含周起始日、日历字号与主题外观',
+                          checked: settings,
+                          onChanged: (v) =>
+                              setDialogState(() => settings = v ?? true),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      TextButton(
+                        onPressed: () => Navigator.of(ctx).pop(null),
+                        child: Text('取消', style: TextStyle(color: t.ink3)),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: t.brandInk,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(PoopRadii.pill),
+                          ),
+                        ),
+                        onPressed: hasAny
+                            ? () => Navigator.of(ctx).pop(
+                                  BackupCategorySelection(
+                                    poopers: poopers,
+                                    records: records,
+                                    templates: templates,
+                                    settings: settings,
+                                  ),
+                                )
+                            : null,
+                        child: const Text('开始导出'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    ),
+  );
+}
+
 /// 统一恢复分类选择对话框，返回用户勾选的分类与覆盖模式。
 Future<({BackupCategorySelection selection, bool overrideAll})?>
     showBackupRestoreDialog(
@@ -198,6 +433,7 @@ Future<({BackupCategorySelection selection, bool overrideAll})?>
   var restoreRecords = data.records.isNotEmpty || data.notes.isNotEmpty;
   var restoreTemplates = data.templates.isNotEmpty;
   var restoreSettings = data.settings != null;
+  var confirmingOverride = false;
 
   return showDialog<({BackupCategorySelection selection, bool overrideAll})>(
     context: context,
@@ -389,15 +625,34 @@ Future<({BackupCategorySelection selection, bool overrideAll})?>
                         ),
                       ),
                       onPressed: hasAnySelected
-                          ? () => Navigator.of(ctx).pop((
-                                selection: BackupCategorySelection(
-                                  poopers: restorePoopers,
-                                  records: restoreRecords,
-                                  templates: restoreTemplates,
-                                  settings: restoreSettings,
-                                ),
-                                overrideAll: true,
-                              ))
+                          ? () async {
+                              if (confirmingOverride) return;
+                              confirmingOverride = true;
+                              try {
+                                // 彻底覆盖属于破坏性操作，必须二次确认后再清空所选分类
+                                final confirmed = await showPoopConfirmDialog(
+                                  ctx,
+                                  title: '确认彻底覆盖所选数据？',
+                                  content:
+                                      '所选分类中的当前本地数据将被清空并完全替换为备份内容，此操作无法撤销。建议先导出本地备份。',
+                                  cancelLabel: '返回',
+                                  confirmLabel: '确认覆盖',
+                                  destructive: true,
+                                );
+                                if (confirmed != true || !ctx.mounted) return;
+                                Navigator.of(ctx).pop((
+                                  selection: BackupCategorySelection(
+                                    poopers: restorePoopers,
+                                    records: restoreRecords,
+                                    templates: restoreTemplates,
+                                    settings: restoreSettings,
+                                  ),
+                                  overrideAll: true,
+                                ));
+                              } finally {
+                                confirmingOverride = false;
+                              }
+                            }
                           : null,
                       child: const Text('彻底覆盖'),
                     ),

@@ -4,7 +4,7 @@ publish_to: 'none'
 
 # versionName+versionCode。上架后 versionCode 只能增不能减。
 # 采用工业标准万位语义映射规范：MAJOR * 100000 + MINOR * 10000 + PATCH * 100
-version: 1.2.1+120100
+version: 1.2.2+120200
 
 environment:
   # 本机 Flutter 3.47.7 / Dart 3.13.5。
@@ -89,7 +89,7 @@ flutter:
   # 为它多背 5~10 MB 不值得。
   #
   # 许可：SIL OFL 1.1，允许商用与再分发，但保留字体名（不得改名后分发）。
-  # 许可证文本随包附上，见 assets/fonts/SmileySans-OFL.txt。
+  # 许可证文本随包附上，见 assets/licenses/SmileySans-OFL.txt。
   fonts:
     - family: SmileySans
       fonts:

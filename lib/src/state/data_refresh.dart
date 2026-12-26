@@ -14,12 +14,14 @@ void invalidateAllRecordProviders(dynamic ref, {String? recordId}) {
   ref.invalidate(todayProvider);
   ref.invalidate(monthBadgesProvider);
   ref.invalidate(weekBadgesProvider);
+  ref.invalidate(monthsWithRecordsProvider);
   ref.invalidate(dayRecordsProvider);
   ref.invalidate(staleRecordsProvider);
   ref.invalidate(historyRecordsProvider);
   ref.invalidate(historyCountProvider);
   ref.invalidate(activePoopersProvider);
   ref.invalidate(allPoopersProvider);
+  ref.invalidate(noteTemplateUsageCountsProvider);
   ref.invalidate(noteTemplatesProvider);
   if (recordId != null) {
     ref.invalidate(recordDetailProvider(recordId));

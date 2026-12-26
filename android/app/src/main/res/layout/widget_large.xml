@@ -151,6 +151,19 @@
                 android:text="今日 2 次 · 上次 14:15"
                 android:textColor="@color/widget_ink_3"
                 android:textSize="11sp" />
+
+            <Chronometer
+                android:id="@+id/tv_f_chrono_0"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:fontFeatureSettings="tnum"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:textColor="@color/widget_live"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
         </LinearLayout>
 
         <TextView
@@ -218,6 +231,19 @@
                 android:text="今日 1 次 · 上次 07:20"
                 android:textColor="@color/widget_ink_3"
                 android:textSize="11sp" />
+
+            <Chronometer
+                android:id="@+id/tv_f_chrono_1"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:fontFeatureSettings="tnum"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:textColor="@color/widget_live"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
         </LinearLayout>
 
         <TextView
@@ -285,6 +311,19 @@
                 android:text="昨天 · 19:40"
                 android:textColor="@color/widget_ink_3"
                 android:textSize="11sp" />
+
+            <Chronometer
+                android:id="@+id/tv_f_chrono_2"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:fontFeatureSettings="tnum"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:textColor="@color/widget_live"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
         </LinearLayout>
 
         <TextView
@@ -447,7 +486,7 @@
                 android:layout_height="wrap_content"
                 android:fontFamily="sans-serif-medium"
                 android:text="极速开屙"
-                android:textColor="@color/widget_surface"
+                android:textColor="@color/widget_on_brand"
                 android:textSize="12sp"
                 android:textStyle="bold" />
         </LinearLayout>

@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/backup/backup_service.dart';
 import '../data/backup/webdav_client.dart';
 import '../data/backup/webdav_config.dart';
-import '../data/sync/cloudflare_sync_client.dart';
 import '../data/sync/cloudflare_sync_config.dart';
 import '../data/sync/sync_service.dart';
 import 'settings.dart';
@@ -83,12 +82,6 @@ class CloudflareSyncConfigNotifier extends Notifier<CloudflareSyncConfig> {
     await updateConfig(updated);
   }
 }
-
-/// Cloudflare 客户端提供者。
-final cloudflareSyncClientProvider = Provider<CloudflareSyncClient>((ref) {
-  final config = ref.watch(cloudflareSyncConfigProvider);
-  return CloudflareSyncClient(config: config);
-});
 
 /// WebDAV 配置状态提供者。
 final webDavConfigProvider =

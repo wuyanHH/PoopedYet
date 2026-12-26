@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
@@ -10,23 +8,17 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../calendar/calendar_math.dart';
 import '../../calendar/lunar_calendar.dart';
 import '../../data/database.dart';
-import '../../data/record_actions.dart';
-import '../../domain/record_state.dart';
 import '../../providers.dart';
 import '../../state/calendar_data.dart';
 import '../../state/calendar_view.dart';
-import '../../state/data_refresh.dart';
-import '../../state/sync_state.dart';
 import '../../theme/tokens.dart';
 import '../calendar/swipe_to_navigate.dart';
-import '../widgets/app_notice.dart';
 import '../widgets/brand_widgets.dart';
 import '../widgets/manual_sync_helper.dart';
-import '../widgets/undo_snack_bar.dart';
-import 'active_minute_ticker.dart';
 import 'backfill_sheet.dart';
 import 'create_record_sheet.dart';
 import 'record_card.dart';
+import 'record_card_actions.dart';
 
 /// 日期栏 + 选中日期的记录列表。
 ///
@@ -57,6 +49,14 @@ class _DaySectionState extends ConsumerState<DaySection> {
   void initState() {
     super.initState();
     _lastDay = _normalizeDay(ref.read(calendarViewProvider).selectedDate);
+    // 通过 listenManual 在状态变化时同步记录翻页方向，彻底消除 build() 内的字段写入副作用
+    ref.listenManual<CalendarViewState>(calendarViewProvider, (_, next) {
+      final nextDay = _normalizeDay(next.selectedDate);
+      if (!isSameDay(nextDay, _lastDay)) {
+        _pageDirection = nextDay.isAfter(_lastDay) ? 1 : -1;
+        _lastDay = nextDay;
+      }
+    });
   }
 
   @override
@@ -84,19 +84,10 @@ class _DaySectionState extends ConsumerState<DaySection> {
     final day = _normalizeDay(view.selectedDate);
     final isToday = isSameDay(day, today);
 
-    // 仅在自然天发生变化时更新翻页方向；同一天内新增/完成/删除记录不改 Key，零额外重绘
-    if (!isSameDay(day, _lastDay)) {
-      _pageDirection = day.isAfter(_lastDay) ? 1 : -1;
-      _lastDay = day;
-    }
-
     final recordsAsync = ref.watch(dayRecordsProvider(day));
     final records = recordsAsync.value ?? const [];
     final db = ref.read(databaseProvider);
-    final checkNow = DateTime.now();
-    final hasActiveRecord = records.any(
-      (d) => recordStateOf(d.record, now: checkNow) == RecordState.active,
-    );
+    final renderNow = DateTime.now();
 
     // 农历计算与法定节假日读取
     final lunar = solarToLunar(day);
@@ -141,7 +132,7 @@ class _DaySectionState extends ConsumerState<DaySection> {
 
                       // 2. 星期
                       Text(
-                        '周${_weekdayCn(day)}',
+                        '周${weekdayCn(day)}',
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
@@ -194,61 +185,10 @@ class _DaySectionState extends ConsumerState<DaySection> {
                         ),
                       ),
 
-                      // 5. 法定节假日标签与休/班胶囊
+                      // 5. 法定节假日标签与休/班胶囊（无缝一体式分色徽章，圆角与高度完全贴合）
                       if (holiday != null) ...[
                         const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 4.5,
-                            vertical: 1.5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: holiday.isOffDay ? t.offSoft : t.workSoft,
-                            borderRadius: BorderRadius.circular(4),
-                            border: Border.all(
-                              color: (holiday.isOffDay ? t.off : t.work)
-                                  .withValues(alpha: 0.35),
-                              width: 0.8,
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 3,
-                                  vertical: 0.5,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: holiday.isOffDay ? t.off : t.work,
-                                  borderRadius: BorderRadius.circular(2.5),
-                                ),
-                                child: Text(
-                                  holiday.isOffDay ? '休' : '班',
-                                  style: const TextStyle(
-                                    fontSize: 8.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: Colors.white,
-                                    height: 1.1,
-                                  ),
-                                ),
-                              ),
-                              if (holiday.name != null &&
-                                  holiday.name!.isNotEmpty) ...[
-                                const SizedBox(width: 3),
-                                Text(
-                                  holiday.name!,
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w700,
-                                    color: holiday.isOffDay ? t.off : t.work,
-                                    height: 1.1,
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
+                        _HolidayPill(holiday: holiday),
                       ],
                     ],
                   ),
@@ -266,7 +206,6 @@ class _DaySectionState extends ConsumerState<DaySection> {
           // 仅对下方的记录列表 / 空状态区域启用左右滑动切日，避免顶部日期栏一并漂移；
           // 使用 DragStartBehavior.down 并提高切换门槛，防止垂直滚动列表时误触切天。
           child: SwipeToNavigate(
-            allowVertical: false,
             dragStartBehavior: DragStartBehavior.down,
             dragOffsetNotifier: _swipeOffset,
             distanceThreshold: 112,
@@ -341,12 +280,10 @@ class _DaySectionState extends ConsumerState<DaySection> {
                                 backgroundColor: t.surface,
                                 onRefresh: () =>
                                     triggerManualRefreshAndSync(context, ref),
-                                child: ActiveMinuteTicker(
-                                  hasActive: hasActiveRecord,
-                                  builder: (context, now) => ListView.separated(
-                                    key: ValueKey(
-                                      'list_${day.year}_${day.month}_${day.day}',
-                                    ),
+                                child: ListView.separated(
+                                  key: ValueKey(
+                                    'list_${day.year}_${day.month}_${day.day}',
+                                  ),
                                 scrollCacheExtent:
                                     const ScrollCacheExtent.pixels(400.0),
                                 physics: const AlwaysScrollableScrollPhysics(
@@ -370,88 +307,31 @@ class _DaySectionState extends ConsumerState<DaySection> {
                                     child: RecordCard(
                                       key: ValueKey('record_card_${r.id}'),
                                       detail: item,
-                                      now: now,
+                                      now: renderNow,
+                                      liveTick: true,
                                       onTap: () => widget.onTapRecord(r.id),
                                       onAddNote: () => widget.onTapRecord(r.id),
                                       onQuickEnd: (r.endedAt == null &&
                                               !r.endUnknown)
-                                          ? () async {
-                                              unawaited(
-                                                  HapticFeedback.mediumImpact());
-                                              final endedAt = DateTime.now();
-                                              final backupItem = item;
-                                              final container = ProviderScope.containerOf(
-                                                context,
-                                                listen: false,
-                                              );
-                                              await db.endPoop(r.id,
-                                                  at: endedAt);
-                                              container
-                                                  .read(autoSyncCoordinatorProvider)
-                                                  .requestImmediatePush('完成打卡');
-                                              if (context.mounted) _refresh(ref);
-                                              if (context.mounted) {
-                                                final mins = minutesBetween(
-                                                    r.startedAt, endedAt);
-                                                final durStr = formatDuration(
-                                                    Duration(minutes: mins));
-                                                showUndoSnackBar(
-                                                  context,
-                                                  tone: AppNoticeTone.success,
-                                                  icon: LucideIcons.check,
-                                                  title:
-                                                      '${item.pooper.name} 已结束打卡（结束时间 ${hhmm(endedAt)}）',
-                                                  subtitle:
-                                                      '本次打卡历时约 $durStr · 如需恢复可点击撤销',
-                                                  onUndo: () async {
-                                                    unawaited(HapticFeedback
-                                                        .lightImpact());
-                                                    await db.restoreRecord(
-                                                        backupItem);
-                                                    invalidateAllRecordProviders(
-                                                      container,
-                                                      recordId: r.id,
-                                                    );
-                                                  },
-                                                );
-                                              }
-                                            }
+                                          ? () => quickEndRecordWithUndo(
+                                                context: context,
+                                                ref: ref,
+                                                db: db,
+                                                detail: item,
+                                                haptic: true,
+                                              )
                                           : null,
-                                      onDelete: () async {
-                                        unawaited(HapticFeedback.heavyImpact());
-                                        final backupItem = item;
-                                        final container = ProviderScope.containerOf(
-                                          context,
-                                          listen: false,
-                                        );
-                                        await db.deleteRecord(r.id);
-                                        if (context.mounted) _refresh(ref);
-                                        if (context.mounted) {
-                                          showUndoSnackBar(
-                                            context,
-                                            title:
-                                                '已删除 ${item.pooper.name} 的打卡记录',
-                                            subtitle: item.notes.isNotEmpty
-                                                ? '含 ${item.notes.length} 条备注 · 点击右侧可撤销'
-                                                : '若为误触，可立即恢复此记录',
-                                            onUndo: () async {
-                                              unawaited(
-                                                  HapticFeedback.lightImpact());
-                                              await db
-                                                  .restoreRecord(backupItem);
-                                              invalidateAllRecordProviders(
-                                                container,
-                                                recordId: r.id,
-                                              );
-                                            },
-                                          );
-                                        }
-                                      },
+                                      onDelete: () => deleteRecordWithUndo(
+                                        context: context,
+                                        ref: ref,
+                                        db: db,
+                                        detail: item,
+                                        haptic: true,
+                                      ),
                                     ),
                                   );
                                 },
                               ),
-                                ),
                             ),
                   ),
                 ),
@@ -462,13 +342,110 @@ class _DaySectionState extends ConsumerState<DaySection> {
       ],
     );
   }
+}
 
-  void _refresh(WidgetRef ref) {
-    invalidateAllRecordProviders(ref);
+/// 日期栏法定节假日无缝一体式分色标签。
+class _HolidayPill extends StatelessWidget {
+  const _HolidayPill({required this.holiday});
+
+  final Holiday holiday;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.tokens;
+    final accent = holiday.isOffDay ? t.off : t.work;
+    final soft = holiday.isOffDay ? t.offSoft : t.workSoft;
+    final hasName = holiday.name != null && holiday.name!.isNotEmpty;
+    const radius = 5.0;
+
+    // 统一关闭字体上下默认额外留白，确保 Android Noto Sans CJK 中文小字号像素级垂直居中
+    const evenBehavior = TextHeightBehavior(
+      applyHeightToFirstAscent: false,
+      applyHeightToLastDescent: false,
+      leadingDistribution: TextLeadingDistribution.even,
+    );
+
+    // 使用 ClipRRect + Stack 底层均匀描边 + 上层左侧实心块全高覆盖：
+    // 1) 左侧「休/班」实心块采用 minWidth: 18 + 等距 padding，呈 1:1 近似正方形小方印；
+    // 2) 左右两侧文字统一通过 StrutStyle(forceStrutHeight: true) 实现严格垂直居中；
+    // 3) 底层使用四边均匀 Border 配合 BorderRadius，避免 Flutter 非均匀边框断言。
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: IntrinsicHeight(
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: soft,
+                  borderRadius: BorderRadius.circular(radius),
+                  border: Border.all(
+                    color: accent.withValues(alpha: t.isDark ? 0.48 : 0.36),
+                    width: 0.9,
+                  ),
+                ),
+              ),
+            ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minWidth: 18),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 3.5,
+                      vertical: 3.5,
+                    ),
+                    color: accent,
+                    alignment: Alignment.center,
+                    child: Text(
+                      holiday.isOffDay ? '休' : '班',
+                      strutStyle: const StrutStyle(
+                        fontSize: 10.0,
+                        height: 1.0,
+                        leading: 0,
+                        forceStrutHeight: true,
+                      ),
+                      textHeightBehavior: evenBehavior,
+                      style: const TextStyle(
+                        fontSize: 10.0,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                        height: 1.0,
+                      ),
+                    ),
+                  ),
+                ),
+                if (hasName)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(5.5, 3.5, 6.5, 3.5),
+                    child: Center(
+                      child: Text(
+                        holiday.name!,
+                        strutStyle: const StrutStyle(
+                          fontSize: 10.5,
+                          height: 1.0,
+                          leading: 0,
+                          forceStrutHeight: true,
+                        ),
+                        textHeightBehavior: evenBehavior,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: accent,
+                          height: 1.0,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
   }
-
-  static String _weekdayCn(DateTime d) =>
-      const ['一', '二', '三', '四', '五', '六', '日'][d.weekday - 1];
 }
 
 class _CountPill extends StatelessWidget {

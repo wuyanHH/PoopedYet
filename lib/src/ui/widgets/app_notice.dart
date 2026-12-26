@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -419,8 +418,8 @@ class _NoticeActionButton extends StatelessWidget {
       scale: 0.92,
       onTap: onTap,
       child: Container(
-        padding: EdgeInsets.symmetric(
-          horizontal: math.max(12, 14),
+        padding: const EdgeInsets.symmetric(
+          horizontal: 14,
           vertical: 7.5,
         ),
         decoration: BoxDecoration(
@@ -453,4 +452,25 @@ class _NoticeActionButton extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 弹出全局统一精致的「撤销」悬浮通知卡片（原 `undo_snack_bar.dart` 已合并至此）。
+void showUndoSnackBar(
+  BuildContext context, {
+  required String title,
+  String subtitle = '若为误触，可立即恢复此记录',
+  AppNoticeTone tone = AppNoticeTone.destructive,
+  IconData? icon,
+  String actionLabel = '撤销',
+  required VoidCallback onUndo,
+}) {
+  showAppNotice(
+    context,
+    title: title,
+    subtitle: subtitle,
+    tone: tone,
+    icon: icon,
+    actionLabel: actionLabel,
+    onAction: onUndo,
+  );
 }

@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 屙了么原生冷启动背景：暖纸底色 + 居中品牌插画，消除冷启动空白 -->
+<!-- 屙了么原生冷启动背景（兼容 Android 11 及以下）：暖纸/深纸底色 + 288dp 规范超清居中品牌插画 -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:drawable="@color/splash_background" />
-    <item>
-        <bitmap
-            android:gravity="center"
-            android:src="@drawable/splash_icon" />
-    </item>
+    <item
+        android:width="288dp"
+        android:height="288dp"
+        android:gravity="center"
+        android:drawable="@drawable/splash_icon" />
 </layer-list>

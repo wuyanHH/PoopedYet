@@ -475,9 +475,6 @@ abstract final class PoopRadii {
   /// 卡片外框圆角：收敛曲率（由20微调为15），骨架利落干练，彻底消除臃肿膨胀感
   static const double card = 15;
 
-  /// 日期单元格圆角：由13微调为9，与外层大卡片形成自然和谐的嵌套比例
-  static const double cell = 9;
-
   static const double sheet = 28;
   static const double pill = 99;
 }
@@ -488,15 +485,6 @@ abstract final class PoopShadows {
   static const List<BoxShadow> s1 = [
     BoxShadow(color: Color(0x0D5E422A), blurRadius: 2, offset: Offset(0, 1)),
     BoxShadow(color: Color(0x0D5E422A), blurRadius: 12, offset: Offset(0, 4)),
-  ];
-
-  static const List<BoxShadow> s2 = [
-    BoxShadow(color: Color(0x125E422A), blurRadius: 6, offset: Offset(0, 2)),
-    BoxShadow(color: Color(0x175E422A), blurRadius: 28, offset: Offset(0, 12)),
-  ];
-
-  static const List<BoxShadow> s3 = [
-    BoxShadow(color: Color(0x295E422A), blurRadius: 40, offset: Offset(0, -8)),
   ];
 }
 
@@ -565,7 +553,4 @@ abstract final class PoopMotions {
 
   /// 页面退场转场时长（比推入略短，松手或点击返回后干脆利落，杜绝慢动作感）。
   static const Duration pagePopDuration = Duration(milliseconds: 220);
-
-  /// 页面转场主缓动曲线。
-  static const Curve pageTransitionCurve = Curves.easeOutCubic;
 }

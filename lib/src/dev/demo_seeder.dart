@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:drift/drift.dart';
 
 import '../data/database.dart';
+import '../data/tables.dart';
 
 /// **仅开发用**的演示数据生成器。
 ///
@@ -36,10 +37,79 @@ class DemoSeeder {
     final todayStart = DateTime(today.year, today.month, today.day);
 
     await db.transaction(() async {
+      // 清空前收集旧数据主键与最大时间戳（仅清理 pooper/record/note 队列，严禁误删无关的模板 Outbox）
+      final oldNotes = await db.select(db.poopNotes).get();
+      final oldRecs = await db.select(db.poopRecords).get();
+      final oldPoopers = await db.select(db.poopers).get();
+
+      var maxTs = 0;
+      for (final p in oldPoopers) {
+        if (p.updatedAtMs > maxTs) maxTs = p.updatedAtMs;
+        if (p.archiveUpdatedAtMs > maxTs) maxTs = p.archiveUpdatedAtMs;
+      }
+      for (final r in oldRecs) {
+        if (r.updatedAtMs > maxTs) maxTs = r.updatedAtMs;
+      }
+      for (final n in oldNotes) {
+        if (n.updatedAtMs > maxTs) maxTs = n.updatedAtMs;
+      }
+
+      // 仅删除本 Seeder 管辖实体的活队列与旧墓碑队列，保留 note_templates 的同步状态
+      const managedTypes = [
+        SyncEntityTypes.pooper,
+        SyncEntityTypes.record,
+        SyncEntityTypes.note,
+      ];
+      await (db.delete(db.syncOutbox)
+            ..where(
+              (t) => t.entityType.isIn([
+                ...managedTypes,
+                for (final mt in managedTypes)
+                  SyncEntityTypes.tombstoneOutboxType(mt),
+              ]),
+            ))
+          .go();
+
       // 记录必须按顺序删：备注 → 记录 → 人（外键是 RESTRICT，不能直接删人）
       await db.delete(db.poopNotes).go();
       await db.delete(db.poopRecords).go();
       await db.delete(db.poopers).go();
+
+      final tombTs = db.nextUpdatedAtMs(maxTs);
+      final tombEntries = <(String, String)>[
+        for (final n in oldNotes) (SyncEntityTypes.note, n.id),
+        for (final r in oldRecs) (SyncEntityTypes.record, r.id),
+        for (final p in oldPoopers) (SyncEntityTypes.pooper, p.id),
+      ];
+      await db.forEachChunk(
+        tombEntries,
+        (chunk) async {
+          final ph = List.filled(chunk.length, '(?, ?, ?)').join(',');
+          await db.customInsert(
+            'INSERT OR REPLACE INTO sync_tombstones (entity_type, entity_id, deleted_at_ms) VALUES $ph',
+            variables: [
+              for (final (eType, eId) in chunk) ...[
+                Variable.withString(eType),
+                Variable.withString(eId),
+                Variable.withInt(tombTs),
+              ],
+            ],
+            updates: {db.syncTombstones},
+          );
+          await db.customInsert(
+            'INSERT OR REPLACE INTO sync_outbox (entity_type, entity_id, updated_at_ms) VALUES $ph',
+            variables: [
+              for (final (eType, eId) in chunk) ...[
+                Variable.withString(SyncEntityTypes.tombstoneOutboxType(eType)),
+                Variable.withString(eId),
+                Variable.withInt(tombTs),
+              ],
+            ],
+            updates: {db.syncOutbox},
+          );
+        },
+        chunkSize: 300,
+      );
 
       // ---- 屙屎人 ----
       final ids = <String>[];
@@ -53,6 +123,7 @@ class DemoSeeder {
               ),
             );
         ids.add(p.id);
+        await db.markSyncOutbox(SyncEntityTypes.pooper, p.id, atMs: p.updatedAtMs);
       }
 
       // ---- 记录：往前铺 60 天 ----
@@ -96,6 +167,11 @@ class DemoSeeder {
                     endUnknown: Value(forgot),
                   ),
                 );
+            await db.markSyncOutbox(
+              SyncEntityTypes.record,
+              rec.id,
+              atMs: rec.updatedAtMs,
+            );
           } on Exception {
             // 同一个人同一天不能有两条"进行中"（唯一索引），跳过
             continue;
@@ -103,13 +179,18 @@ class DemoSeeder {
 
           // 40% 概率带一条备注
           if (_rnd.nextDouble() < 0.40) {
-            await db.into(db.poopNotes).insert(
+            final note = await db.into(db.poopNotes).insertReturning(
                   PoopNotesCompanion.insert(
                     recordId: rec.id,
                     content: _notes[_rnd.nextInt(_notes.length)],
                     notedAt: start.add(Duration(minutes: 2 + _rnd.nextInt(6))),
                   ),
                 );
+            await db.markSyncOutbox(
+              SyncEntityTypes.note,
+              note.id,
+              atMs: note.updatedAtMs,
+            );
           }
         }
       }

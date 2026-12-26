@@ -1,9 +1,14 @@
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pooped_yet/src/data/database.dart';
 import 'package:pooped_yet/src/data/note_template_actions.dart';
 import 'package:pooped_yet/src/data/pooper_actions.dart';
+import 'package:pooped_yet/src/providers.dart';
+import 'package:pooped_yet/src/state/calendar_data.dart';
+import 'package:pooped_yet/src/state/settings.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// 屙屎人与备注模板的管理操作。
 ///
@@ -236,6 +241,89 @@ void main() {
             ..orderBy([(t) => OrderingTerm(expression: t.sortOrder)]))
           .get();
       expect(after.first.id, target.id);
+    });
+
+    test('真实使用次数按 DISTINCT record_id 聚合，且排序模式切换不破坏手动顺序', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final container = ProviderContainer(
+        overrides: [
+          sharedPrefsProvider.overrideWithValue(prefs),
+          databaseProvider.overrideWithValue(db),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final p = await db.into(db.poopers).insertReturning(
+            PoopersCompanion.insert(name: '我', isDefault: const Value(true)),
+          );
+      final r1 = await db.into(db.poopRecords).insertReturning(
+            PoopRecordsCompanion.insert(
+              pooperId: p.id,
+              startedAt: DateTime(2026, 10, 10, 9, 0),
+              endedAt: Value(DateTime(2026, 10, 10, 9, 10)),
+            ),
+          );
+      final r2 = await db.into(db.poopRecords).insertReturning(
+            PoopRecordsCompanion.insert(
+              pooperId: p.id,
+              startedAt: DateTime(2026, 10, 11, 9, 0),
+              endedAt: Value(DateTime(2026, 10, 11, 9, 10)),
+            ),
+          );
+
+      // 给 r1 重复插入两条「昨晚吃辣了」：DISTINCT record_id 仍应只计 1 次
+      await db.into(db.poopNotes).insert(PoopNotesCompanion.insert(
+            recordId: r1.id,
+            content: '昨晚吃辣了',
+            notedAt: DateTime(2026, 10, 10, 9, 2),
+          ));
+      await db.into(db.poopNotes).insert(PoopNotesCompanion.insert(
+            recordId: r1.id,
+            content: ' 昨晚吃辣了 ',
+            notedAt: DateTime(2026, 10, 10, 9, 3),
+          ));
+      // 给 r2 也加「昨晚吃辣了」→ 累计 2 次；r1 加「很顺畅」→ 1 次
+      await db.into(db.poopNotes).insert(PoopNotesCompanion.insert(
+            recordId: r2.id,
+            content: '昨晚吃辣了',
+            notedAt: DateTime(2026, 10, 11, 9, 2),
+          ));
+      await db.into(db.poopNotes).insert(PoopNotesCompanion.insert(
+            recordId: r1.id,
+            content: '很顺畅',
+            notedAt: DateTime(2026, 10, 10, 9, 4),
+          ));
+
+      final counts = await container.read(noteTemplateUsageCountsProvider.future);
+      expect(counts['昨晚吃辣了'], 2);
+      expect(counts['很顺畅'], 1);
+
+      final manualOrder =
+          (await container.read(noteTemplatesProvider.future))
+              .map((t) => t.content)
+              .toList();
+
+      // 切换为按使用量倒序：昨晚吃辣了(2) -> 很顺畅(1) -> 其他(0)
+      container
+          .read(settingsProvider.notifier)
+          .setNoteTemplateSortMode(NoteTemplateSortMode.usageDesc);
+      final usageOrder =
+          (await container.read(noteTemplatesProvider.future))
+              .map((t) => t.content)
+              .toList();
+      expect(usageOrder[0], '昨晚吃辣了');
+      expect(usageOrder[1], '很顺畅');
+
+      // 切回手动排序：原有顺序毫发无损
+      container
+          .read(settingsProvider.notifier)
+          .setNoteTemplateSortMode(NoteTemplateSortMode.manual);
+      final restoredManualOrder =
+          (await container.read(noteTemplatesProvider.future))
+              .map((t) => t.content)
+              .toList();
+      expect(restoredManualOrder, manualOrder);
     });
   });
 }

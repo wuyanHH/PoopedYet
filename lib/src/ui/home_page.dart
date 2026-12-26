@@ -8,6 +8,7 @@ import '../calendar/calendar_math.dart';
 import '../data/update/auto_update_checker.dart';
 import '../data/update/update_prefs.dart';
 import '../dev/demo_seeder.dart';
+import '../domain/record_state.dart';
 import '../providers.dart';
 import '../state/calendar_data.dart';
 import '../state/calendar_view.dart';
@@ -20,7 +21,7 @@ import 'records/backfill_sheet.dart';
 import 'records/create_record_sheet.dart';
 import 'records/day_section.dart';
 import 'records/record_detail_sheet.dart';
-import 'settings/backup/webdav_sync_page.dart';
+import 'settings/backup/cloud_sync_page.dart';
 import 'settings/settings_page.dart';
 import 'widgets/app_notice.dart';
 import 'widgets/brand_widgets.dart';
@@ -96,10 +97,6 @@ class HomePage extends ConsumerWidget {
     final isLandscape =
         MediaQuery.orientationOf(context) == Orientation.landscape;
 
-    final view = ref.watch(calendarViewProvider);
-    final today = ref.watch(todayProvider);
-    final isViewingToday = isSameDay(view.selectedDate, today);
-
     return AppNoticeScope(
       hasRightFab: true,
       child: Scaffold(
@@ -174,28 +171,42 @@ class HomePage extends ConsumerWidget {
                 ],
               ),
       ),
-      // 右下角悬浮按钮组：「今」（回到今天）仅在非今天时显示于开屙上方，点击回到今天，长按展示提示
+      // 右下角悬浮按钮组：「今」（回到今天）用局部 Consumer 隔离订阅，避免点选日期/翻月重建整页 Scaffold
       floatingActionButton: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          AnimatedSwitcher(
-            duration: const Duration(milliseconds: 200),
-            transitionBuilder: (child, anim) => ScaleTransition(
-              scale: CurvedAnimation(parent: anim, curve: Curves.easeOutBack),
-              child: FadeTransition(opacity: anim, child: child),
-            ),
-            child: isViewingToday
-                ? const SizedBox.shrink(key: ValueKey('today_hidden'))
-                : _TodayButton(
-                    key: const ValueKey('today_visible'),
-                    onTap: () {
-                      final currentToday = ref.read(todayProvider);
-                      final nav = ref.read(calendarViewProvider.notifier);
-                      nav.selectDay(currentToday);
-                      nav.goToMonth(DateTime(currentToday.year, currentToday.month));
-                    },
+          Consumer(
+            builder: (context, ref, _) {
+              final selectedDate = ref.watch(
+                calendarViewProvider.select((v) => v.selectedDate),
+              );
+              final today = ref.watch(todayProvider);
+              final isViewingToday = isSameDay(selectedDate, today);
+              return AnimatedSwitcher(
+                duration: const Duration(milliseconds: 200),
+                transitionBuilder: (child, anim) => ScaleTransition(
+                  scale: CurvedAnimation(
+                    parent: anim,
+                    curve: Curves.easeOutBack,
                   ),
+                  child: FadeTransition(opacity: anim, child: child),
+                ),
+                child: isViewingToday
+                    ? const SizedBox.shrink(key: ValueKey('today_hidden'))
+                    : _TodayButton(
+                        key: const ValueKey('today_visible'),
+                        onTap: () {
+                          final currentToday = ref.read(todayProvider);
+                          final nav = ref.read(calendarViewProvider.notifier);
+                          nav.selectDay(currentToday);
+                          nav.goToMonth(
+                            DateTime(currentToday.year, currentToday.month),
+                          );
+                        },
+                      ),
+              );
+            },
           ),
           const SizedBox(height: 10),
           _Fab(
@@ -217,13 +228,19 @@ class _AppBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = context.tokens;
-    // 监听当日打卡记录，智能感知是否有正在进行的打卡。
-    // 使用规范化零点的 todayProvider，避免使用 DateTime.now() 产生毫秒级全新 key 导致 Provider 重建与重复查询
+    // 监听进行中打卡状态：扫描全库活跃记录而非仅限 today，避免昨晚 23:55 开屙跨零点后
+    // 顶部「正在屙」胶囊消失；同时严格使用 recordStateOf == active，超 2 小时进入 pending 不再脉冲。
+    final now = DateTime.now();
     final today = ref.watch(todayProvider);
     final dayRecords =
         ref.watch(dayRecordsProvider(today)).value ?? const [];
-    final hasActive =
-        dayRecords.any((d) => d.record.endedAt == null && !d.record.endUnknown);
+    final staleRecords = ref.watch(staleRecordsProvider).value ?? const [];
+    final hasActive = dayRecords.any(
+          (d) => recordStateOf(d.record, now: now) == RecordState.active,
+        ) ||
+        staleRecords.any(
+          (d) => recordStateOf(d.record, now: now) == RecordState.active,
+        );
     final hasCloudSync = isCloudSyncConfigured(ref);
 
     return Padding(
@@ -235,37 +252,51 @@ class _AppBar extends ConsumerWidget {
       ),
       child: Row(
         children: [
-          // 品牌标题与状态展示
-          GestureDetector(
-            // 长按标题开开发菜单 —— 不占界面，普通用户也碰不到。
-            onLongPress: kDebugMode
-                ? () {
-                    HapticFeedback.heavyImpact();
-                    _devMenu(context, ref);
-                  }
-                : null,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                // 品牌统一门面 Logo Badge（遵循单一来源，引用纯矢量可爱便便图标）
-                const BrandHeaderBadge(size: 36),
-                const SizedBox(width: 9),
-                Text(
-                  '屙了么',
-                  style: displayStyle(size: 21, letterSpacing: 0.8, color: t.ink),
+          // 品牌标题与状态展示：使用 Expanded + Align 占满左侧剩余空间，
+          // 确保右侧操作按钮组始终严格贴右对齐，同时防止横屏分栏或系统大字号时挤压溢出
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: GestureDetector(
+                // 长按标题开开发菜单 —— 不占界面，普通用户也碰不到。
+                onLongPress: kDebugMode
+                    ? () {
+                        HapticFeedback.heavyImpact();
+                        _devMenu(context, ref);
+                      }
+                    : null,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // 品牌统一门面 Logo Badge（遵循单一来源，引用纯矢量可爱便便图标）
+                    const BrandHeaderBadge(size: 36),
+                    const SizedBox(width: 9),
+                    Flexible(
+                      child: Text(
+                        '屙了么',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: displayStyle(
+                          size: 21,
+                          letterSpacing: 0.8,
+                          color: t.ink,
+                        ),
+                      ),
+                    ),
+                    // 仅在有进行中记录时展示全新的动态状态胶囊（方案 1A：旋转卷纸秒表 + 虚线流淌）
+                    if (hasActive) ...[
+                      const SizedBox(width: 8),
+                      const OngoingPoopBadge(
+                        compact: true,
+                        iconSize: 15,
+                      ),
+                    ],
+                  ],
                 ),
-                // 仅在有进行中记录时展示全新的动态状态胶囊（方案 1A：旋转卷纸秒表 + 虚线流淌）
-                if (hasActive) ...[
-                  const SizedBox(width: 8),
-                  const OngoingPoopBadge(
-                    compact: true,
-                    iconSize: 15,
-                  ),
-                ],
-              ],
+              ),
             ),
           ),
-          const Spacer(),
+          const SizedBox(width: 8),
           // 右侧微质感物理按压反馈按钮组
           if (hasCloudSync) ...[
             const _SyncAppBarAction(),
@@ -374,6 +405,23 @@ class _SyncAppBarActionState extends ConsumerState<_SyncAppBarAction>
       vsync: this,
       duration: const Duration(milliseconds: 900),
     );
+    // 通过 listenManual + fireImmediately 在 initState 阶段统一驱动旋转，
+    // 兼顾「挂载前已 running」及「挂载后状态变更」，且不在 build() 内挂副作用
+    ref.listenManual<bool>(
+      syncStatusProvider.select((s) => s.running),
+      (_, running) {
+        if (!mounted) return;
+        if (running) {
+          if (!_spinController.isAnimating) {
+            _spinController.repeat();
+          }
+        } else if (_spinController.isAnimating || _spinController.value != 0) {
+          _spinController.stop();
+          _spinController.reset();
+        }
+      },
+      fireImmediately: true,
+    );
   }
 
   @override
@@ -386,16 +434,6 @@ class _SyncAppBarActionState extends ConsumerState<_SyncAppBarAction>
   Widget build(BuildContext context) {
     final t = context.tokens;
     final status = ref.watch(syncStatusProvider);
-
-    // 根据同步状态控制刷新图标的平滑旋转动画
-    if (status.running) {
-      if (!_spinController.isAnimating) {
-        _spinController.repeat();
-      }
-    } else if (_spinController.isAnimating || _spinController.value != 0) {
-      _spinController.stop();
-      _spinController.reset();
-    }
 
     final hasError = status.lastSuccess == false && !status.running;
     final tooltipMsg = status.running
@@ -598,12 +636,13 @@ class _TodayButtonState extends State<_TodayButton> {
         label: '回到今天',
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTapDown: (_) => setState(() => _pressed = true),
-          onTapUp: (_) {
-            setState(() => _pressed = false);
+          // 同时绑定 onTap，保证 TalkBack / VoiceOver 无障碍双击激活正常触发
+          onTap: () {
             HapticFeedback.selectionClick();
             widget.onTap();
           },
+          onTapDown: (_) => setState(() => _pressed = true),
+          onTapUp: (_) => setState(() => _pressed = false),
           onTapCancel: () => setState(() => _pressed = false),
           onLongPress: () {
             HapticFeedback.mediumImpact();
@@ -697,12 +736,13 @@ class _FabState extends State<_Fab> {
         label: '开屙',
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTapDown: (_) => setState(() => _pressed = true),
-          onTapUp: (_) {
-            setState(() => _pressed = false);
+          // 同时绑定 onTap，保证 TalkBack / VoiceOver 无障碍双击激活正常触发
+          onTap: () {
             HapticFeedback.mediumImpact();
             widget.onTap();
           },
+          onTapDown: (_) => setState(() => _pressed = true),
+          onTapUp: (_) => setState(() => _pressed = false),
           onTapCancel: () => setState(() => _pressed = false),
           onLongPress: () {
             HapticFeedback.mediumImpact();

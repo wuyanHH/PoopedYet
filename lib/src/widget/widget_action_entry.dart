@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -39,14 +40,14 @@ void runWidgetActionEntrypoint() {
     try {
       args = await channel.invokeMethod<Map<dynamic, dynamic>>('getPendingAction');
     } catch (e) {
-      debugPrint('[WIDGET-ACTION] 取待执行动作失败: $e');
+      if (kDebugMode) debugPrint('[WIDGET-ACTION] 取待执行动作失败: $e');
     }
 
     if (args != null) {
       try {
         await _performAction(args);
       } catch (e) {
-        debugPrint('[WIDGET-ACTION] 执行失败: $e');
+        if (kDebugMode) debugPrint('[WIDGET-ACTION] 执行失败: $e');
       }
     }
 
@@ -80,14 +81,16 @@ Future<void> _performAction(Map<dynamic, dynamic> args) async {
         return;
     }
 
+    // 先重载跨进程 SharedPreferences，确保后续快照与云同步读到最新的隐私模式/实时通知/周起始日等配置
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+
     // 写完立刻把新快照推回原生，桌面上的组件和通知栏马上就能看到结果 ——
     // 不然用户会觉得「点了没反应」。
     await WidgetSyncManager.sync(db);
 
     // 紧接着尝试在后台引擎内直接完成云同步（同时支持 Cloudflare 与 WebDAV），
     // 彻底解决用户点完小组件/通知栏「完成打卡」后不进 App 导致另一台手机一直显示进行中的问题。
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.reload();
     await SyncService().syncFromBackgroundAction(db: db, prefs: prefs);
   } finally {
     await db.close();

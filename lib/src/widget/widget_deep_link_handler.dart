@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:drift/drift.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -69,6 +70,7 @@ class WidgetDeepLinkHandler with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _channel.setMethodCallHandler(null);
+    _initialized = false;
   }
 
   @override
@@ -89,7 +91,7 @@ class WidgetDeepLinkHandler with WidgetsBindingObserver {
         await handleUri(pending);
       }
     } catch (e) {
-      debugPrint('[WIDGET-DEEPLINK] 检查排队链接异常: $e');
+      if (kDebugMode) debugPrint('[WIDGET-DEEPLINK] 检查排队链接异常: $e');
     }
   }
 
@@ -103,7 +105,7 @@ class WidgetDeepLinkHandler with WidgetsBindingObserver {
   }
 
   Future<void> handleUri(String link) async {
-    debugPrint('[WIDGET-DEEPLINK] 收到小组件交互请求: $link');
+    if (kDebugMode) debugPrint('[WIDGET-DEEPLINK] 收到小组件交互请求: $link');
     final uri = Uri.tryParse(link);
     if (uri == null || uri.scheme != 'poopedyet') return;
 
@@ -112,21 +114,22 @@ class WidgetDeepLinkHandler with WidgetsBindingObserver {
     try {
       if (uri.host == 'action') {
         if (uri.path == '/start') {
-          // 一键开屙（支持指定家庭成员）
+          // 一键开屙（支持指定家庭成员）：由 startPoop 内部统一触发一次快照同步，避免重复全量查询
           final pooperId = uri.queryParameters['pooperId'];
           await db.startPoop(
             pooperId:
                 (pooperId != null && pooperId.isNotEmpty) ? pooperId : null,
           );
           _invalidateDataProviders();
-          unawaited(WidgetSyncManager.sync(db));
           _ref.read(autoSyncCoordinatorProvider).requestImmediatePush('开屙打卡');
-          debugPrint('[WIDGET-DEEPLINK] 一键开屙成功 (pooperId=$pooperId)');
+          if (kDebugMode) {
+            debugPrint('[WIDGET-DEEPLINK] 一键开屙成功 (pooperId=$pooperId)');
+          }
         } else if (uri.path == '/finish') {
-          // 一键完成记录
+          // 一键完成记录（批量结束时延后统一刷新一次快照）
           final recordId = uri.queryParameters['recordId'];
           if (recordId != null && recordId.isNotEmpty) {
-            await db.endPoop(recordId);
+            await db.endPoop(recordId, syncWidget: false);
           } else {
             // 缺少 recordId 时仅结束默认成员的进行中记录，避免误伤其他成员计时
             final defPooper = await (db.select(db.poopers)
@@ -142,20 +145,20 @@ class WidgetDeepLinkHandler with WidgetsBindingObserver {
                     ))
                   .get();
               for (final a in actives) {
-                await db.endPoop(a.id);
+                await db.endPoop(a.id, syncWidget: false);
               }
             }
           }
           _invalidateDataProviders();
           unawaited(WidgetSyncManager.sync(db));
           _ref.read(autoSyncCoordinatorProvider).requestImmediatePush('完成打卡');
-          debugPrint('[WIDGET-DEEPLINK] 一键完成记录成功');
+          if (kDebugMode) debugPrint('[WIDGET-DEEPLINK] 一键完成记录成功');
         } else if (uri.path == '/create_manual') {
           // 呼起补录历史便签底表
           _ref
               .read(widgetActionTriggerProvider.notifier)
               .trigger(WidgetUiAction.backfill);
-          debugPrint('[WIDGET-DEEPLINK] 触发呼起补录便签底表');
+          if (kDebugMode) debugPrint('[WIDGET-DEEPLINK] 触发呼起补录便签底表');
         }
       } else if (uri.host == 'calendar') {
         // 定位日历某天（支持指定日期与默认今天）
@@ -169,12 +172,12 @@ class WidgetDeepLinkHandler with WidgetsBindingObserver {
             if (y != null && m != null && d != null) {
               final targetDay = DateTime(y, m, d);
               _ref.read(calendarViewProvider.notifier).selectDay(targetDay, syncMonth: true);
-              debugPrint('[WIDGET-DEEPLINK] 已定位日历到 $dateStr');
+              if (kDebugMode) debugPrint('[WIDGET-DEEPLINK] 已定位日历到 $dateStr');
             }
           }
         } else {
           _ref.read(calendarViewProvider.notifier).selectDay(DateTime.now(), syncMonth: true);
-          debugPrint('[WIDGET-DEEPLINK] 已定位日历到今天');
+          if (kDebugMode) debugPrint('[WIDGET-DEEPLINK] 已定位日历到今天');
         }
       } else if (uri.host == 'main') {
         // 仅唤醒主界面，保留用户当前浏览的日期上下文
@@ -189,7 +192,7 @@ class WidgetDeepLinkHandler with WidgetsBindingObserver {
         );
       }
     } catch (e) {
-      debugPrint('[WIDGET-DEEPLINK] 处理小组件动作失败: $e');
+      if (kDebugMode) debugPrint('[WIDGET-DEEPLINK] 处理小组件动作失败: $e');
     }
   }
 

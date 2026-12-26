@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../calendar/calendar_math.dart';
 import '../../theme/tokens.dart';
 import '../widgets/sheet_shell.dart';
 
@@ -107,14 +108,30 @@ class _CustomDateTimePickerSheetState
     HapticFeedback.selectionClick();
   }
 
+  void _applyBaseOffset(int minutes) {
+    final base = widget.baseStartTime;
+    if (base == null) return;
+    final target = base.add(Duration(minutes: minutes));
+    final targetDay = DateTime(target.year, target.month, target.day);
+    if (targetDay != _selectedDay) {
+      setState(() => _selectedDay = targetDay);
+    }
+    _scrollToTime(target.hour, target.minute);
+  }
+
   void _adjustMinutes(int delta) {
-    var dt = DateTime(
+    final dt = DateTime(
       _selectedDay.year,
       _selectedDay.month,
       _selectedDay.day,
       _selectedHour,
       _selectedMinute,
     ).add(Duration(minutes: delta));
+    // 若跨零点加减（如 00:03 点 -5 分钟），同步更新 _selectedDay，避免跳回当天 23:58 变未来时间
+    final targetDay = DateTime(dt.year, dt.month, dt.day);
+    if (targetDay != _selectedDay) {
+      setState(() => _selectedDay = targetDay);
+    }
     _scrollToTime(dt.hour, dt.minute);
   }
 
@@ -122,10 +139,13 @@ class _CustomDateTimePickerSheetState
     final now = DateTime.now();
     final first = widget.firstDate ?? DateTime(now.year - 5);
     final last = widget.lastDate ?? DateTime(now.year + 2, 12, 31);
+    final clampedInitial = _selectedDay.isBefore(first)
+        ? first
+        : (_selectedDay.isAfter(last) ? last : _selectedDay);
 
     final picked = await showDatePicker(
       context: context,
-      initialDate: _selectedDay,
+      initialDate: clampedInitial,
       firstDate: first,
       lastDate: last,
       helpText: '选择记录所属日期',
@@ -184,7 +204,7 @@ class _CustomDateTimePickerSheetState
                     ),
                     const SizedBox(width: 10),
                     Text(
-                      '${_selectedDay.year}年${_selectedDay.month}月${_selectedDay.day}日 · 周${_wd(_selectedDay)}',
+                      '${_selectedDay.year}年${_selectedDay.month}月${_selectedDay.day}日 · 周${weekdayCn(_selectedDay)}',
                       style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w700,
@@ -385,6 +405,10 @@ class _CustomDateTimePickerSheetState
                   icon: LucideIcons.rotateCcw,
                   onTap: () {
                     final now = DateTime.now();
+                    final today = DateTime(now.year, now.month, now.day);
+                    if (today != _selectedDay) {
+                      setState(() => _selectedDay = today);
+                    }
                     _scrollToTime(now.hour, now.minute);
                   },
                 ),
@@ -400,41 +424,26 @@ class _CustomDateTimePickerSheetState
                     },
                   ),
                 if (hasBaseStart) ...[
-                  // 针对结束时间：在开始时间上添加对应分钟数
+                  // 针对结束时间：在开始时间上添加对应分钟数，跨零点时同步更新 _selectedDay
                   _PresetChip(
                     label: '5分钟',
-                    onTap: () {
-                      final target = widget.baseStartTime!.add(const Duration(minutes: 5));
-                      _scrollToTime(target.hour, target.minute);
-                    },
+                    onTap: () => _applyBaseOffset(5),
                   ),
                   _PresetChip(
                     label: '10分钟',
-                    onTap: () {
-                      final target = widget.baseStartTime!.add(const Duration(minutes: 10));
-                      _scrollToTime(target.hour, target.minute);
-                    },
+                    onTap: () => _applyBaseOffset(10),
                   ),
                   _PresetChip(
                     label: '15分钟',
-                    onTap: () {
-                      final target = widget.baseStartTime!.add(const Duration(minutes: 15));
-                      _scrollToTime(target.hour, target.minute);
-                    },
+                    onTap: () => _applyBaseOffset(15),
                   ),
                   _PresetChip(
                     label: '20分钟',
-                    onTap: () {
-                      final target = widget.baseStartTime!.add(const Duration(minutes: 20));
-                      _scrollToTime(target.hour, target.minute);
-                    },
+                    onTap: () => _applyBaseOffset(20),
                   ),
                   _PresetChip(
                     label: '30分钟',
-                    onTap: () {
-                      final target = widget.baseStartTime!.add(const Duration(minutes: 30));
-                      _scrollToTime(target.hour, target.minute);
-                    },
+                    onTap: () => _applyBaseOffset(30),
                   ),
                 ] else ...[
                   // 针对开始时间微调：提供往前推算常用区间
@@ -505,9 +514,6 @@ class _CustomDateTimePickerSheetState
       ),
     );
   }
-
-  static String _wd(DateTime d) =>
-      const ['一', '二', '三', '四', '五', '六', '日'][d.weekday - 1];
 }
 
 class _PresetChip extends StatefulWidget {

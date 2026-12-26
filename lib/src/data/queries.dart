@@ -161,12 +161,17 @@ extension CalendarQueries on AppDatabase {
   Future<List<RecordDetail>> hydrate(List<PoopRecord> recs) async {
     if (recs.isEmpty) return const [];
 
-    // 一次把这些记录的备注全取出来，避免 N+1
+    // 一次把这些记录的备注全取出来（按 500 分块避免超过 SQLite 999 变量上限），避免 N+1
     final recIds = recs.map((r) => r.id).toList();
-    final notes = await (select(poopNotes)
-          ..where((t) => t.recordId.isIn(recIds))
-          ..orderBy([(t) => OrderingTerm(expression: t.notedAt)]))
-        .get();
+    final notes = <PoopNote>[];
+    await forEachChunk(recIds, (chunk) async {
+      final rows = await (select(poopNotes)
+            ..where((t) => t.recordId.isIn(chunk))
+            ..orderBy([(t) => OrderingTerm(expression: t.notedAt)]))
+          .get();
+      notes.addAll(rows);
+    });
+    notes.sort((a, b) => a.notedAt.compareTo(b.notedAt));
     final notesByRec = <String, List<PoopNote>>{};
     for (final n in notes) {
       (notesByRec[n.recordId] ??= <PoopNote>[]).add(n);
@@ -174,9 +179,13 @@ extension CalendarQueries on AppDatabase {
 
     // 记录里涉及的人。**包含已归档的** —— 归档的人历史记录仍在，
     // 只是不出现在"谁在屙"选择器里。
-    final pooperIds = recs.map((r) => r.pooperId).toSet();
-    final people = await (select(poopers)..where((t) => t.id.isIn(pooperIds)))
-        .get();
+    final pooperIds = recs.map((r) => r.pooperId).toSet().toList();
+    final people = <Pooper>[];
+    await forEachChunk(pooperIds, (chunk) async {
+      people.addAll(
+        await (select(poopers)..where((t) => t.id.isIn(chunk))).get(),
+      );
+    });
     final byId = {for (final p in people) p.id: p};
 
     final out = <RecordDetail>[];
@@ -207,12 +216,13 @@ extension CalendarQueries on AppDatabase {
     // 按 startedAt 倒序（历史页最新的在最上面），
     // 同一天内也倒序 —— 和"记录列表按时间正序"是刻意不同的：
     // 时间线看的是"最近发生了什么"。
-    final recs = await (select(poopRecords)
-          ..where((t) => t.id.isIn(ids))
-          ..orderBy([
-            (t) => OrderingTerm(expression: t.startedAt, mode: OrderingMode.desc),
-          ]))
-        .get();
+    final recs = <PoopRecord>[];
+    await forEachChunk(ids, (chunk) async {
+      recs.addAll(
+        await (select(poopRecords)..where((t) => t.id.isIn(chunk))).get(),
+      );
+    });
+    recs.sort((a, b) => b.startedAt.compareTo(a.startedAt));
 
     return hydrate(recs);
   }
@@ -240,16 +250,17 @@ extension CalendarQueries on AppDatabase {
     final vars = <Variable<Object>>[];
 
     // ---- 时间范围 ----
-    // 用左闭右开，`to` 当天算整天 ——
-    // 用户选"到 10 月 12 日"时显然包含那天 23:00 的记录。
-    if (filter.from != null) {
+    // 统一复用 HistoryFilter.fromInstant / toExclusiveInstant（左闭右开且 from 归一到零点），
+    // 避免传入含非零时分秒的 from 时漏查当天前半天记录。
+    final fromInst = filter.fromInstant;
+    if (fromInst != null) {
       where.add('r.started_at >= ?');
-      vars.add(Variable.withInt(filter.from!.millisecondsSinceEpoch ~/ 1000));
+      vars.add(Variable.withInt(fromInst.millisecondsSinceEpoch ~/ 1000));
     }
-    if (filter.to != null) {
-      final end = addDays(startOfDay(filter.to!), 1);
+    final toExcl = filter.toExclusiveInstant;
+    if (toExcl != null) {
       where.add('r.started_at < ?');
-      vars.add(Variable.withInt(end.millisecondsSinceEpoch ~/ 1000));
+      vars.add(Variable.withInt(toExcl.millisecondsSinceEpoch ~/ 1000));
     }
 
     // ---- 屙屎人 ----
@@ -364,15 +375,22 @@ extension CalendarQueries on AppDatabase {
       });
     }
 
-    final ids = stale.map((r) => r.id).toSet();
+    final ids = stale.map((r) => r.id).toSet().toList();
     if (ids.isEmpty) return const [];
 
-    final recs = await (select(poopRecords)..where((t) => t.id.isIn(ids)))
-        .get();
-    final pooperIds = recs.map((r) => r.pooperId).toSet();
-    final people = pooperIds.isEmpty
-        ? const <Pooper>[]
-        : await (select(poopers)..where((t) => t.id.isIn(pooperIds))).get();
+    final recs = <PoopRecord>[];
+    await forEachChunk(ids, (chunk) async {
+      recs.addAll(
+        await (select(poopRecords)..where((t) => t.id.isIn(chunk))).get(),
+      );
+    });
+    final pooperIds = recs.map((r) => r.pooperId).toSet().toList();
+    final people = <Pooper>[];
+    await forEachChunk(pooperIds, (chunk) async {
+      people.addAll(
+        await (select(poopers)..where((t) => t.id.isIn(chunk))).get(),
+      );
+    });
     final byId = {for (final p in people) p.id: p};
 
     return [

@@ -101,6 +101,21 @@ void main() {
     final tombstones = await db.select(db.syncTombstones).get();
     final outbox = await db.select(db.syncOutbox).get();
     expect(tombstones.single.entityId, 'deleted_id');
-    expect(outbox.single.entityId, 'p_v1');
+    // 墓碑本身也会写入带 tombstone:* 前缀的 Outbox 队列以免疫时钟回拨漏推
+    expect(outbox.length, 2);
+    expect(
+      outbox.any(
+        (e) =>
+            e.entityType == SyncEntityTypes.tombstoneOutboxType(SyncEntityTypes.record) &&
+            e.entityId == 'deleted_id',
+      ),
+      isTrue,
+    );
+    expect(
+      outbox.any(
+        (e) => e.entityType == SyncEntityTypes.pooper && e.entityId == 'p_v1',
+      ),
+      isTrue,
+    );
   });
 }

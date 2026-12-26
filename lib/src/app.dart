@@ -10,6 +10,7 @@ import 'state/settings.dart';
 import 'state/sync_state.dart';
 import 'theme/tokens.dart';
 import 'ui/splash/splash_screen.dart';
+import 'ui/widgets/smooth_page_route.dart';
 
 /// 应用根组件。
 class PoopedYetApp extends ConsumerWidget {
@@ -17,7 +18,12 @@ class PoopedYetApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final settings = ref.watch(settingsProvider);
+    // 仅订阅主题色与深浅模式，避免修改每周起始日/排序/通知等设置时整树重建 MaterialApp
+    final (:themeColor, :themeMode) = ref.watch(
+      settingsProvider.select(
+        (s) => (themeColor: s.themeColor, themeMode: s.themeMode),
+      ),
+    );
 
     // 挂上自动同步协调器。watch 一次就够 —— 它在内部注册生命周期监听
     // 与数据表变更监听，整个 App 生命周期只跑一份。
@@ -25,16 +31,16 @@ class PoopedYetApp extends ConsumerWidget {
     ref.watch(autoSyncCoordinatorProvider);
 
     final lightTokens = PoopTokens.create(
-      color: settings.themeColor,
+      color: themeColor,
       isDark: false,
     );
     final darkTokens = PoopTokens.create(
-      color: settings.themeColor,
+      color: themeColor,
       isDark: true,
     );
 
     // 确定当前的实际亮暗主题，设置沉浸式系统栏与底部导航条
-    final isDark = switch (settings.themeMode) {
+    final isDark = switch (themeMode) {
       AppThemeMode.dark => true,
       AppThemeMode.light => false,
       AppThemeMode.system =>
@@ -70,7 +76,7 @@ class PoopedYetApp extends ConsumerWidget {
 
       theme: _buildTheme(lightTokens, Brightness.light),
       darkTheme: _buildTheme(darkTokens, Brightness.dark),
-      themeMode: settings.themeMode.toFlutterThemeMode(),
+      themeMode: themeMode.toFlutterThemeMode(),
       home: const SplashScreen(),
       ),
     );
@@ -93,12 +99,12 @@ class PoopedYetApp extends ConsumerWidget {
       extensions: [t],
 
       // 各平台页面转场配置：
-      // Android 采用官方 PredictiveBackPageTransitionsBuilder，完整支持系统级
-      // 预测性返回跟手缩放、圆角预览、取消回弹与提交退场，并由 SmoothPageRoute 收敛时钟；
+      // Android 采用专属 PoopPageTransitionsBuilder：常规进出为丝滑手账视差横滑，
+      // 系统启用预测性返回手势时自动呈现 24dp 圆角 + 暖调投影 + 底页压暗浮卡预览；
       // iOS / macOS 保留原汁原味的 Cupertino 水平推入过渡；桌面端使用 FadeForwards。
       pageTransitionsTheme: const PageTransitionsTheme(
         builders: {
-          TargetPlatform.android: PredictiveBackPageTransitionsBuilder(),
+          TargetPlatform.android: PoopPageTransitionsBuilder(),
           TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
           TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
           TargetPlatform.windows: FadeForwardsPageTransitionsBuilder(),

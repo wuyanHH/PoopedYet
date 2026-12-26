@@ -7,9 +7,11 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../../data/backup/backup_model.dart';
 import '../../../data/backup/backup_service.dart';
+import '../../../domain/history_filter.dart';
 import '../../../providers.dart';
 import '../../../state/backup_state.dart';
 import '../../../state/calendar_data.dart';
+import '../../../state/history.dart';
 import '../../../state/settings.dart';
 import '../../../theme/tokens.dart';
 import '../../widgets/app_notice.dart';
@@ -48,149 +50,13 @@ class _DataBackupPageState extends ConsumerState<DataBackupPage> {
   }
 
   // ==========================================================================
+  //  导出动作（支持按分类精确勾选，弹窗统一复用 sync_form_widgets）
   // ==========================================================================
-  //  导出动作（支持按分类精确勾选）
-  // ==========================================================================
-
-  Future<_BackupCategoryFilter?> _showExportCategoryDialog() async {
-    final t = context.tokens;
-    var poopers = true;
-    var records = true;
-    var templates = true;
-    var settings = true;
-
-    return showDialog<_BackupCategoryFilter>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) {
-          final hasAny = poopers || records || templates || settings;
-
-          return Dialog(
-            backgroundColor: t.surface,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(20),
-              side: BorderSide(color: t.lineSoft),
-            ),
-            insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-            child: SingleChildScrollView(
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: t.brandSoft,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Icon(LucideIcons.download, size: 18, color: t.brandInk),
-                      ),
-                      const SizedBox(width: 10),
-                      Text(
-                        '选择备份导出分类',
-                        style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w800,
-                          color: t.ink,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    '请勾选本次需要打包导出的数据分类：',
-                    style: TextStyle(fontSize: 12.5, color: t.ink3),
-                  ),
-                  const SizedBox(height: 10),
-                  Container(
-                    decoration: BoxDecoration(
-                      color: t.paperDeep,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: t.lineSoft.withValues(alpha: 0.6)),
-                    ),
-                    child: Column(
-                      children: [
-                        BackupCategoryCheckboxRow(
-                          icon: LucideIcons.users,
-                          title: '屙屎人员名单',
-                          subtitle: '包含所有成员头像、昵称与默认人',
-                          checked: poopers,
-                          onChanged: (v) => setDialogState(() => poopers = v ?? true),
-                        ),
-                        Divider(height: 1, thickness: 0.8, color: t.lineSoft),
-                        BackupCategoryCheckboxRow(
-                          icon: LucideIcons.clock,
-                          title: '打卡记录与备注',
-                          subtitle: '包含如厕起止时间、时长与记录备注',
-                          checked: records,
-                          onChanged: (v) => setDialogState(() => records = v ?? true),
-                        ),
-                        Divider(height: 1, thickness: 0.8, color: t.lineSoft),
-                        BackupCategoryCheckboxRow(
-                          icon: LucideIcons.tags,
-                          title: '便便感受标签',
-                          subtitle: '包含常用打卡模板标签与排序',
-                          checked: templates,
-                          onChanged: (v) => setDialogState(() => templates = v ?? true),
-                        ),
-                        Divider(height: 1, thickness: 0.8, color: t.lineSoft),
-                        BackupCategoryCheckboxRow(
-                          icon: LucideIcons.slidersHorizontal,
-                          title: '应用偏好设置',
-                          subtitle: '包含周起始日、日历字号与主题外观',
-                          checked: settings,
-                          onChanged: (v) => setDialogState(() => settings = v ?? true),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      TextButton(
-                        onPressed: () => Navigator.of(ctx).pop(null),
-                        child: Text('取消', style: TextStyle(color: t.ink3)),
-                      ),
-                      const SizedBox(width: 8),
-                      FilledButton(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: t.brandInk,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(PoopRadii.pill),
-                          ),
-                        ),
-                        onPressed: hasAny
-                            ? () => Navigator.of(ctx).pop(
-                                  _BackupCategoryFilter(
-                                    poopers: poopers,
-                                    records: records,
-                                    templates: templates,
-                                    settings: settings,
-                                  ),
-                                )
-                            : null,
-                        child: const Text('开始导出'),
-                      ),
-                    ],
-                  ),
-                ],
-                ),
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
 
   Future<void> _exportToFile() async {
-    final filter = await _showExportCategoryDialog();
-    if (filter == null) return;
+    if (_loading) return;
+    final filter = await showBackupExportCategoryDialog(context);
+    if (filter == null || !mounted || _loading) return;
 
     setState(() => _loading = true);
     try {
@@ -203,6 +69,7 @@ class _DataBackupPageState extends ConsumerState<DataBackupPage> {
         db: db,
         settings: settings,
         webDavConfig: webDavConfig,
+        incognitoMode: ref.read(sharedPrefsProvider).getBool('pref_incognito_mode'),
         includePoopers: filter.poopers,
         includeRecords: filter.records,
         includeTemplates: filter.templates,
@@ -230,6 +97,7 @@ class _DataBackupPageState extends ConsumerState<DataBackupPage> {
   }
 
   Future<void> _shareLocalFile(LocalBackupFileInfo item) async {
+    if (_loading) return;
     try {
       final service = ref.read(backupServiceProvider);
       await service.shareBackupFile(
@@ -242,8 +110,9 @@ class _DataBackupPageState extends ConsumerState<DataBackupPage> {
   }
 
   Future<void> _copyJsonToClipboard() async {
-    final filter = await _showExportCategoryDialog();
-    if (filter == null) return;
+    if (_loading) return;
+    final filter = await showBackupExportCategoryDialog(context);
+    if (filter == null || !mounted || _loading) return;
 
     setState(() => _loading = true);
     try {
@@ -256,6 +125,7 @@ class _DataBackupPageState extends ConsumerState<DataBackupPage> {
         db: db,
         settings: settings,
         webDavConfig: webDavConfig,
+        incognitoMode: ref.read(sharedPrefsProvider).getBool('pref_incognito_mode'),
         includePoopers: filter.poopers,
         includeRecords: filter.records,
         includeTemplates: filter.templates,
@@ -278,6 +148,7 @@ class _DataBackupPageState extends ConsumerState<DataBackupPage> {
   // ==========================================================================
 
   Future<void> _importFromFilePicker() async {
+    if (_loading) return;
     setState(() => _loading = true);
     try {
       final service = ref.read(backupServiceProvider);
@@ -287,7 +158,8 @@ class _DataBackupPageState extends ConsumerState<DataBackupPage> {
         return; // 用户取消选择
       }
       final data = service.readBackupFromJsonString(content);
-      unawaited(_showRestoreDialog(data, sourceLabel: '外部导入文件'));
+      setState(() => _loading = false);
+      await _showRestoreDialog(data, sourceLabel: '外部导入文件');
     } catch (e) {
       if (mounted) _showSnack('解析失败：所选文件非有效备份 JSON', isError: true);
     } finally {
@@ -296,6 +168,8 @@ class _DataBackupPageState extends ConsumerState<DataBackupPage> {
   }
 
   Future<void> _importFromClipboard() async {
+    if (_loading) return;
+    setState(() => _loading = true);
     final service = ref.read(backupServiceProvider);
     try {
       final data = await service.readFromClipboard();
@@ -304,20 +178,28 @@ class _DataBackupPageState extends ConsumerState<DataBackupPage> {
         _showSnack('剪贴板中未找到有效备份数据文本', isError: true);
         return;
       }
-      unawaited(_showRestoreDialog(data, sourceLabel: '剪贴板'));
+      setState(() => _loading = false);
+      await _showRestoreDialog(data, sourceLabel: '剪贴板');
     } catch (e) {
       if (mounted) _showSnack('解析失败：格式非有效备份 JSON', isError: true);
+    } finally {
+      if (mounted) setState(() => _loading = false);
     }
   }
 
   Future<void> _importFromFile(LocalBackupFileInfo item) async {
+    if (_loading) return;
+    setState(() => _loading = true);
     final service = ref.read(backupServiceProvider);
     try {
       final data = await service.readBackupFromFile(item.file);
       if (!mounted) return;
-      unawaited(_showRestoreDialog(data, sourceLabel: item.name));
+      setState(() => _loading = false);
+      await _showRestoreDialog(data, sourceLabel: item.name);
     } catch (e) {
       if (mounted) _showSnack('读取失败：$e', isError: true);
+    } finally {
+      if (mounted) setState(() => _loading = false);
     }
   }
 
@@ -351,6 +233,7 @@ class _DataBackupPageState extends ConsumerState<DataBackupPage> {
     bool restoreTemplates = true,
     bool restoreSettings = true,
   }) async {
+    if (_loading) return;
     setState(() => _loading = true);
     try {
       final db = ref.read(databaseProvider);
@@ -381,6 +264,7 @@ class _DataBackupPageState extends ConsumerState<DataBackupPage> {
   }
 
   Future<void> _deleteLocalFile(LocalBackupFileInfo item) async {
+    if (_loading) return;
     final ok = await showPoopConfirmDialog(
       context,
       title: '删除本地备份',
@@ -390,10 +274,18 @@ class _DataBackupPageState extends ConsumerState<DataBackupPage> {
     );
 
     if (ok == true) {
-      final service = ref.read(backupServiceProvider);
-      await service.deleteLocalBackup(item.file);
-      await _loadLocalBackups();
-      if (mounted) _showSnack('已删除本地备份');
+      if (!mounted || _loading) return;
+      setState(() => _loading = true);
+      try {
+        final service = ref.read(backupServiceProvider);
+        await service.deleteLocalBackup(item.file);
+        await _loadLocalBackups();
+        if (mounted) _showSnack('已删除本地备份');
+      } catch (e) {
+        if (mounted) _showSnack('删除失败：$e', isError: true);
+      } finally {
+        if (mounted) setState(() => _loading = false);
+      }
     }
   }
 
@@ -410,6 +302,8 @@ class _DataBackupPageState extends ConsumerState<DataBackupPage> {
     final t = context.tokens;
     final poopers = ref.watch(allPoopersProvider).value ?? const [];
     final templates = ref.watch(noteTemplatesProvider).value ?? const [];
+    final recordCount =
+        ref.watch(historyCountProvider(const HistoryFilter())).value;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
 
     return SettingsScaffold(
@@ -430,6 +324,14 @@ class _DataBackupPageState extends ConsumerState<DataBackupPage> {
               ),
               child: Row(
                 children: [
+                  Expanded(
+                    child: _StatColumn(
+                      label: '打卡记录',
+                      value: recordCount == null ? '—' : '$recordCount',
+                      unit: '条',
+                    ),
+                  ),
+                  Container(width: 1, height: 32, color: t.lineSoft),
                   Expanded(
                     child: _StatColumn(
                       label: '屙屎人员',
@@ -539,6 +441,7 @@ class _DataBackupPageState extends ConsumerState<DataBackupPage> {
                 for (final item in _localBackups)
                   _LocalBackupRow(
                     item: item,
+                    enabled: !_loading,
                     onRestore: () => _importFromFile(item),
                     onShare: () => _shareLocalFile(item),
                     onDelete: () => _deleteLocalFile(item),
@@ -600,12 +503,14 @@ class _StatColumn extends StatelessWidget {
 class _LocalBackupRow extends StatelessWidget {
   const _LocalBackupRow({
     required this.item,
+    required this.enabled,
     required this.onRestore,
     required this.onShare,
     required this.onDelete,
   });
 
   final LocalBackupFileInfo item;
+  final bool enabled;
   final VoidCallback onRestore;
   final VoidCallback onShare;
   final VoidCallback onDelete;
@@ -665,7 +570,7 @@ class _LocalBackupRow extends StatelessWidget {
                 color: t.ink2,
                 backgroundColor: t.paperDeep,
                 tooltip: '分享此备份文件',
-                onTap: onShare,
+                onTap: enabled ? onShare : null,
               ),
               const SizedBox(width: 5),
               // 2. 应用/恢复按钮（采用清晰有力的恢复/应用语义图标）
@@ -674,7 +579,7 @@ class _LocalBackupRow extends StatelessWidget {
                 color: t.brandInk,
                 backgroundColor: t.brandSoft,
                 tooltip: '应用并恢复此备份',
-                onTap: onRestore,
+                onTap: enabled ? onRestore : null,
               ),
               const SizedBox(width: 5),
               // 3. 删除按钮
@@ -683,7 +588,7 @@ class _LocalBackupRow extends StatelessWidget {
                 color: t.ink4,
                 backgroundColor: t.paperDeep,
                 tooltip: '删除备份文件',
-                onTap: onDelete,
+                onTap: enabled ? onDelete : null,
               ),
             ],
           ),
@@ -707,41 +612,30 @@ class _CompactActionButton extends StatelessWidget {
   final Color color;
   final Color backgroundColor;
   final String tooltip;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: Material(
-        color: backgroundColor,
-        borderRadius: BorderRadius.circular(8),
-        child: InkWell(
+    final enabled = onTap != null;
+    return Opacity(
+      opacity: enabled ? 1.0 : 0.45,
+      child: Tooltip(
+        message: tooltip,
+        child: Material(
+          color: backgroundColor,
           borderRadius: BorderRadius.circular(8),
-          onTap: onTap,
-          child: Container(
-            width: 32,
-            height: 32,
-            alignment: Alignment.center,
-            child: Icon(icon, size: 16, color: color),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: onTap,
+            child: Container(
+              width: 32,
+              height: 32,
+              alignment: Alignment.center,
+              child: Icon(icon, size: 16, color: color),
+            ),
           ),
         ),
       ),
     );
   }
-}
-
-/// 备份分类选择筛选器
-class _BackupCategoryFilter {
-  const _BackupCategoryFilter({
-    required this.poopers,
-    required this.records,
-    required this.templates,
-    required this.settings,
-  });
-
-  final bool poopers;
-  final bool records;
-  final bool templates;
-  final bool settings;
 }

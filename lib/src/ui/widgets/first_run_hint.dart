@@ -43,7 +43,10 @@ class _FirstRunHintState extends ConsumerState<FirstRunHint> {
   Widget build(BuildContext context) {
     final t = context.tokens;
     final prefs = ref.watch(sharedPrefsProvider);
-    if (_dismissed || (prefs.getBool(kFirstRunHintDismissed) ?? false)) {
+    final persistedDismissed = prefs.getBool(kFirstRunHintDismissed) ?? false;
+    // 仅在持久化已关闭（非本帧刚点击关闭）时才直接短路卸载，
+    // 本帧点击关闭时交给 AnimatedSize 完成 220ms 平滑收折动画。
+    if (!_dismissed && persistedDismissed) {
       return const SizedBox.shrink();
     }
 

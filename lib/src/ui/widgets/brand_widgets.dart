@@ -25,7 +25,7 @@ class BrandHeaderBadge extends StatelessWidget {
       width: size,
       height: size,
       child: Image.asset(
-        'assets/images/splash_logo_transparent.png',
+        'assets/images/splash_logo_transparent.webp',
         width: size,
         height: size,
         fit: BoxFit.contain,

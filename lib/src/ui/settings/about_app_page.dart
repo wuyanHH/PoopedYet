@@ -14,13 +14,15 @@ import '../../data/update/update_prefs.dart';
 import '../../data/update/update_service.dart';
 import '../../dev/demo_seeder.dart';
 import '../../providers.dart';
-import '../../state/calendar_data.dart';
+import '../../state/data_refresh.dart';
 import '../../theme/tokens.dart';
+import '../../widget/widget_snapshot_service.dart';
 import '../widgets/app_notice.dart';
 import '../widgets/brand_widgets.dart';
 import '../widgets/settings_widgets.dart';
 import '../widgets/smooth_page_route.dart';
 import '../widgets/update_dialog.dart';
+import '../widgets/update_install_action.dart';
 import 'changelog_page.dart';
 
 /// 关于应用页面。
@@ -33,17 +35,32 @@ class AboutAppPage extends ConsumerStatefulWidget {
   /// 开源仓库地址
   static const repoUrl = 'https://github.com/wuyanHH/PoopedYet';
 
+  /// 手动检查更新防重入锁：避免用户双击叠加两层 Loading 弹窗
+  static bool _checkingUpdate = false;
+
   /// 手动检查更新逻辑（供主页与本页复用）
   static Future<void> handleCheckUpdate(
     BuildContext context,
     WidgetRef ref,
   ) async {
+    if (_checkingUpdate) return;
+    _checkingUpdate = true;
     final t = context.tokens;
-    // 追踪 Loading 弹窗是否仍在栈顶，避免任何异常路径下误 pop 掉底层业务页面
-    var loadingDialogOpen = true;
-    // 弹出轻量 Loading 弹窗，并禁用返回键直接关闭，防止异步回调误 pop 底层路由
-    unawaited(
-      showDialog<void>(
+    // 提前捕获 rootNavigator 并显式持有 DialogRoute 引用：
+    // 即使检查期间页面卸载或栈顶压入新路由，也仅精准移除 Loading 弹窗本身，绝不误 pop 底层页面
+    final rootNavigator = Navigator.of(context, rootNavigator: true);
+    DialogRoute<void>? loadingRoute;
+    void closeLoadingIfNeeded() {
+      final route = loadingRoute;
+      loadingRoute = null;
+      if (route != null && route.isActive && rootNavigator.mounted) {
+        rootNavigator.removeRoute(route);
+      }
+    }
+
+    // 弹出轻量 Loading 弹窗，并禁用返回键直接关闭
+    try {
+      final route = DialogRoute<void>(
         context: context,
         barrierDismissible: false,
         builder: (ctx) => PopScope(
@@ -89,17 +106,10 @@ class AboutAppPage extends ConsumerStatefulWidget {
             ),
           ),
         ),
-      ).whenComplete(() => loadingDialogOpen = false),
-    );
+      );
+      loadingRoute = route;
+      rootNavigator.push(route);
 
-    void closeLoadingIfNeeded() {
-      if (loadingDialogOpen && context.mounted) {
-        loadingDialogOpen = false;
-        Navigator.of(context, rootNavigator: true).pop();
-      }
-    }
-
-    try {
       final store = ref.read(updatePrefsProvider.notifier);
       final result = await AutoUpdateChecker.run(
         prefs: ref.read(updatePrefsProvider),
@@ -107,8 +117,8 @@ class AboutAppPage extends ConsumerStatefulWidget {
         manual: true,
       );
 
-      if (!context.mounted) return;
       closeLoadingIfNeeded();
+      if (!context.mounted) return;
 
       if (result.hasUpdate) {
         final release = result.release!;
@@ -129,9 +139,12 @@ class AboutAppPage extends ConsumerStatefulWidget {
         _showSnack(context, '未检测到新版本发布（若网络受限可稍后重试）');
       }
     } catch (_) {
-      if (!context.mounted) return;
       closeLoadingIfNeeded();
+      if (!context.mounted) return;
       _showSnack(context, '检查更新超时，请检查网络连接后重试');
+    } finally {
+      closeLoadingIfNeeded();
+      _checkingUpdate = false;
     }
   }
 
@@ -258,7 +271,9 @@ class _AboutAppPageState extends ConsumerState<AboutAppPage> {
                         ? 'v${download.release?.versionName ?? ''} 安装包已就绪，点击安装'
                         : '连接 GitHub Releases 获取最新发布包',
                 trailing: const SettingsChevron(),
-                onTap: () => AboutAppPage.handleCheckUpdate(context, ref),
+                onTap: () => download.isCompleted
+                    ? installDownloadedApk(context, ref)
+                    : AboutAppPage.handleCheckUpdate(context, ref),
               ),
               SettingsRow(
                 leading: LucideIcons.scrollText,
@@ -376,12 +391,9 @@ class _AboutAppPageState extends ConsumerState<AboutAppPage> {
               Navigator.of(ctx).pop();
               final db = ref.read(databaseProvider);
               await DemoSeeder(db).run();
+              unawaited(WidgetSyncManager.sync(db));
               if (!context.mounted) return;
-              ref.invalidate(monthBadgesProvider);
-              ref.invalidate(weekBadgesProvider);
-              ref.invalidate(dayRecordsProvider);
-              ref.invalidate(activePoopersProvider);
-              ref.invalidate(staleRecordsProvider);
+              invalidateAllRecordProviders(ref);
               showAppNotice(
                 context,
                 tone: AppNoticeTone.success,

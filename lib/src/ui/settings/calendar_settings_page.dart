@@ -37,8 +37,9 @@ class CalendarSettingsPage extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           // 顶部置顶固定：与主页 100% 同源的 7 天实时预览卡（调任何参数实时所见即所得）
+          // 左右边距与主页 CalendarCard（外 10 + 内 6 + 网格 4）保持像素级一致
           Container(
-            padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+            padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
             decoration: BoxDecoration(
               color: t.paper,
               border: Border(

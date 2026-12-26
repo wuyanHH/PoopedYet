@@ -347,7 +347,6 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
   }
 
   Widget _progressPanel(PoopTokens t, UpdateDownloadState download) {
-    final controller = ref.read(updateDownloadProvider.notifier);
     return Container(
       padding: const EdgeInsets.fromLTRB(11, 10, 11, 10),
       decoration: BoxDecoration(
@@ -405,20 +404,7 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
               ),
             ],
           ),
-          const SizedBox(height: 2),
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton(
-              onPressed: () => controller.cancel(),
-              style: TextButton.styleFrom(
-                foregroundColor: t.ink3,
-                minimumSize: Size.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              ),
-              child: const Text('取消下载', style: TextStyle(fontSize: 11)),
-            ),
-          ),
+          // 取消动作已收敛至底部操作栏，避免弹窗内出现两个取消按钮
         ],
       ),
     );
@@ -637,8 +623,11 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
             flex: 3,
             child: TextButton(
               onPressed: () {
-                if (recommended != null) {
-                  controller.start(release: r, asset: recommended);
+                // 优先复用用户上次选择的具体安装包架构，避免重试/重下静默切回推荐包
+                final targetAsset =
+                    ref.read(updateDownloadProvider).asset ?? recommended;
+                if (targetAsset != null) {
+                  controller.start(release: r, asset: targetAsset);
                 }
               },
               style: TextButton.styleFrom(
@@ -704,8 +693,11 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
           flex: 5,
           child: FilledButton(
             onPressed: () {
-              if (inApp && recommended != null) {
-                controller.start(release: r, asset: recommended);
+              final targetAsset = failed
+                  ? (ref.read(updateDownloadProvider).asset ?? recommended)
+                  : recommended;
+              if (inApp && targetAsset != null) {
+                controller.start(release: r, asset: targetAsset);
               } else {
                 UpdateService.openUrl(r.htmlUrl);
                 Navigator.of(context).pop();

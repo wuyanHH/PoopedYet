@@ -36,7 +36,16 @@ Future<void> main() async {
   // 设置页的「开源许可」才能列出来（OFL 要求随分发附上）。
   registerThirdPartyLicenses();
 
-  final prefs = await SharedPreferences.getInstance();
+  // 与 SharedPreferences 并行预热启动页高清插画资产字节，零额外耗时消除首帧空白闪烁
+  final prefsFuture = SharedPreferences.getInstance();
+  await Future.wait([
+    prefsFuture,
+    rootBundle
+        .load('assets/images/splash_logo_transparent.webp')
+        .then<void>((_) {})
+        .catchError((_) {}),
+  ]);
+  final prefs = await prefsFuture;
 
   runApp(
     // ProviderScope 必须包在最外层：databaseProvider 的生命周期挂在它上面，

@@ -62,7 +62,14 @@ class _WidgetNotificationPageState extends ConsumerState<WidgetNotificationPage>
   Future<void> _handleOpenSettings() async {
     try {
       if (!_notificationEnabled) {
-        await _channel.invokeMethod('requestNotificationPermission');
+        // 第一步：仅弹出系统通知权限请求框并等待真实授权结果，避免立刻打开设置页将其遮挡
+        final granted =
+            await _channel.invokeMethod<bool>('requestNotificationPermission') ??
+                false;
+        if (!mounted) return;
+        setState(() => _notificationEnabled = granted);
+        if (granted) return;
+        // 若系统不再弹窗或用户拒绝，再直达系统通知渠道设置页引导手动开启
       }
       await _channel.invokeMethod('openNotificationSettings');
     } catch (_) {}
@@ -78,10 +85,15 @@ class _WidgetNotificationPageState extends ConsumerState<WidgetNotificationPage>
         await _channel.invokeMethod('stopLiveIsland');
       } catch (_) {}
     } else {
-      // 如果开启且当前未授权通知，主动唤起权限申请
+      // 如果开启且当前未授权通知，主动唤起权限申请并同步返回状态
       if (!_notificationEnabled) {
         try {
-          await _channel.invokeMethod('requestNotificationPermission');
+          final granted = await _channel
+                  .invokeMethod<bool>('requestNotificationPermission') ??
+              false;
+          if (mounted) {
+            setState(() => _notificationEnabled = granted);
+          }
         } catch (_) {}
       }
     }
@@ -223,7 +235,7 @@ class _WidgetNotificationPageState extends ConsumerState<WidgetNotificationPage>
                       ? t.brandSoft
                       : t.paperDeep,
                   title: '自定义快捷卡片',
-                  subtitle: '左侧头像配右侧直出「完成打卡」按钮，多人各自独立卡片不误触',
+                  subtitle: '标题行内嵌实时跳秒，右侧直出「完成」按钮，多人各自独立卡片不误触',
                   trailing: notifStyle == LiveNotificationStyle.custom
                       ? Icon(LucideIcons.check, size: 18, color: t.brandInk)
                       : null,

@@ -147,7 +147,7 @@ v2.0 确立四条支柱：
 | 大号 头像 / 姓名 | 22dp / 10.5sp | **34dp / 14sp** | 1.5× / 1.3× |
 | 配置浮层 头像 / 姓名 | —（不存在） | **44dp / 15.5sp** | 新增 |
 
-### 3.4 4×4 底部那块：从「便签」换成「本周小结 + 节律」
+### 3.4.1 4×4 底部那块：从「便签」换成「本周小结 + 节律」
 
 这里原本是「最新便签速记」，并且拿了 `weight=1` —— 在真机上占近四成高度。
 但便签是**低频**内容：绝大多数时候那一整块是「暂无近期便签速记」的空白，
@@ -202,7 +202,7 @@ v2.0 确立四条支柱：
 | 入口 | 实现 | 适用时机 |
 |---|---|---|
 | **添加时配置向导** | `android:configure` → `WidgetConfigActivity` | 系统添加组件时自动弹出，选完才落桌面 |
-| **点击组件成员区** | 组件上的 `PendingIntent` 拉起别名 `WidgetConfigFloatActivity`（独立任务） | 日常换人，**不需要删掉组件重新添加**，也**不会把 App 带到前台** |
+| **点击组件成员区** | 组件上的 `PendingIntent` 拉起 `WidgetFloatConfigActivity`（独立任务子类） | 日常换人，**不需要删掉组件重新添加**，也**不会把 App 带到前台** |
 | **App 内管理页** | 设置 → 桌面小组件 → `WidgetManagerPage` | 总览桌面上所有组件、批量调整 |
 
 ### 4.2 系统契约（重要）
@@ -224,11 +224,10 @@ Android 规定：`AppWidgetProvider` 的配置 Activity **只要没有 `setResul
     </intent-filter>
 </activity>
 
-<!-- 别名：承接「点击组件成员区」的日常换人。
+<!-- 独立任务子类：承接「点击组件成员区」的日常换人。
      taskAffinity="" 让它跑在自己的空 affinity 任务里。 -->
-<activity-alias
-    android:name=".widget.WidgetConfigFloatActivity"
-    android:targetActivity=".widget.WidgetConfigActivity"
+<activity
+    android:name=".widget.WidgetFloatConfigActivity"
     android:exported="false"
     android:excludeFromRecents="true"
     android:launchMode="singleInstance"
@@ -236,7 +235,7 @@ Android 规定：`AppWidgetProvider` 的配置 Activity **只要没有 `setResul
     android:theme="@style/Theme.PoopedYet.WidgetConfig" />
 ```
 
-### 4.2.1 为什么换人入口必须绕一个 activity-alias
+### 4.2.1 为什么换人入口必须拆成独立任务子类
 
 `PendingIntent.getActivity` 必须带 `FLAG_ACTIVITY_NEW_TASK`，而 Activity 的默认
 `taskAffinity` 就是包名 —— 于是系统会**复用 App 自己的任务栈**，把 MainActivity
@@ -248,14 +247,12 @@ Android 规定：`AppWidgetProvider` 的配置 Activity **只要没有 `setResul
 `RESULT_CANCELED` 回传（logcat 里那句 "Activity is launching as a new task,
 so canceling activity result"），桌面上就永远放不出组件。
 
-所以拆成两条路：**添加**走真实 Activity（保住 result 语义），**换人**走别名
-（独立任务 + `singleInstance`，全局只有一张换人卡片，连点两个组件不会叠一摞浮层，
-第二次点击走 `onNewIntent` 重画列表）。
+所以拆成两条路：**添加**走真实基类 `WidgetConfigActivity`（保住 result 语义），
+**换人**走独立任务子类 `WidgetFloatConfigActivity`（`taskAffinity=""` + `singleInstance`，
+全局只有一张换人卡片，连点两个组件不会叠一摞浮层，第二次点击走 `onNewIntent` 重画列表）。
 
-代码侧对应 `SmallWidgetProvider.buildConfigPendingIntent()`：用
-`Intent().setClassName(pkg, "...WidgetConfigFloatActivity")` 指向别名，
-并用 `resolveActivity` 兜底 —— 万一别名被某个定制 ROM 的清单合并吃掉，
-就退回真实类，至少换人能继续用。
+代码侧对应 `WidgetRenderHelper.buildConfigPendingIntent()`：用
+`Intent().setClassName(pkg, "...WidgetFloatConfigActivity")` 直接指向独立任务子类。
 
 三个 `appwidget-provider` 里同步声明：
 
@@ -462,8 +459,8 @@ drift 的 `DateTime` 编码、`ux_active_record` 唯一索引（一个人同时�
 
 | 触发热区 | 路由 / 动作 | 行为 |
 |---|---|---|
-| 点击成员区（小/中号） | 别名 `WidgetConfigFloatActivity` | **原地换人**，独立任务，不打开 App |
-| 点击成员胶囊（大号顶部） | 别名 `WidgetConfigFloatActivity` | 同上 —— 三款组件的换人入口位置与反应必须一致 |
+| 点击成员区（小/中号） | `WidgetFloatConfigActivity` | **原地换人**，独立任务，不打开 App |
+| 点击成员胶囊（大号顶部） | `WidgetFloatConfigActivity` | 同上 —— 三款组件的换人入口位置与反应必须一致 |
 | 点击「＋现在开屙」 | 广播 → 后台引擎 | **不打开 App**，为**绑定那一位**开屙 |
 | 点击「✓完成/完成打卡」 | 广播 → 后台引擎 | **不打开 App**，结束**绑定那一位**的计时 |
 | 点大号某一行 / 该行的记一次·帮记 | 广播 → 后台引擎 | **不打开 App**，只作用于**这一行那一位** |
@@ -582,7 +579,7 @@ drift 的 `DateTime` 编码、`ux_active_record` 唯一索引（一个人同时�
 | `reconfigurable`（长按编辑） | ✅ | 三个 `*_widget_info.xml` |
 | App 内小组件管理页 | ✅ | `lib/src/ui/settings/widget_manager_page.dart` |
 | App 内预览图 + 一键添加 | ✅ | `assets/widget_previews/` · 通道 `requestPinWidget` |
-| 通道读写绑定 | ✅ | `MainActivity` · `lib/src/widget/widget_binding.dart` |
+| 通道读写绑定 | ✅ | `MainActivity / WidgetChannelHandler` · `lib/src/widget/widget_binding.dart` |
 | 真实预览图（12+ / 11-） | ✅ | `android:previewLayout` · `.design/build-widget-previews.py` |
 | 选择器逐个命名 | ✅ | `AndroidManifest.xml` 的 `android:label` |
 | 周历按成员点亮 | ✅ | 快照 `pooperCounts` · `MediumWidgetProvider.renderWeekStrip()` |
@@ -599,9 +596,9 @@ drift 的 `DateTime` 编码、`ux_active_record` 唯一索引（一个人同时�
 | 开屙·完成后台执行不跳 App | ✅ | `WidgetActionReceiver` · `WidgetActionRunner` · 根库入口 `widgetActionMain` |
 | 4×4 底部为本周小结 + 7 天节律 | ✅ | `weeklySummary`；便签退成一行、无则隐藏 |
 | 换人暗示三款统一 | ✅ | 整块成员区可点 + 姓名紧跟下拉线 |
-| 换人不把 App 带到前台 | ✅ | `activity-alias` + `taskAffinity=""` + `singleInstance`（§4.2.1） |
+| 换人不把 App 带到前台 | ✅ | `WidgetFloatConfigActivity` 独立任务子类 + `taskAffinity=""` + `singleInstance`（§4.2.1） |
 | 换人浮层有转场、不卡不抖 | ✅ | 遮罩随窗口淡入 + 卡片 26dp 上滑；`MaxHeightScrollView` 一次测量；头像 `loadAvatarAsync` 后台解码 + LruCache |
 | 进行中记录点「完成」真的结束 | ✅ | `record_detail_sheet` 的 `_endNow`（`endPoop`），已结束才保留"关闭弹层"语义 |
 | 冷启动点开屙 / 完成不丢动作 | ✅ | `WidgetActionRunner` 主线程初始化 + `WidgetActionReceiver.goAsync()` + 超时兜底 |
 | 冷启动 Deep Link 不丢 | ✅ | 拉取式握手：`getPendingDeepLink` 才算就绪；resume 补拉 |
-| iOS / 锁屏 / 灵动岛 | ⬜ | 本仓库暂无 iOS 工程，`docs` 中保留设计意向 |
+| Android 锁屏实时胶囊 / iOS 灵动岛 | 🟡 | Android `PoopLiveService` 前台实时通知胶囊已落地；本仓库暂无 iOS 工程 |

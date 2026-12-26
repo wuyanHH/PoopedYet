@@ -20,7 +20,6 @@ import '../widgets/pooper_avatar.dart';
 import '../widgets/settings_widgets.dart';
 import '../widgets/sheet_shell.dart';
 import '../widgets/smooth_page_route.dart';
-import '../widgets/undo_snack_bar.dart';
 
 /// 新增 / 编辑屙屎人（视觉稿 ⑫）。
 ///
@@ -42,6 +41,7 @@ enum _AvatarType {
 }
 
 class _PooperEditPageState extends ConsumerState<PooperEditPage> {
+  bool _pickingAvatar = false;
   late final TextEditingController _name =
       TextEditingController(text: widget.pooper?.name ?? '');
   late final TextEditingController _remark =
@@ -76,8 +76,10 @@ class _PooperEditPageState extends ConsumerState<PooperEditPage> {
     super.dispose();
   }
 
-  /// 从相册选取图片并调起截取编辑界面
+  /// 从相册选取图片并调起截取编辑界面（带防重入锁避免连点触发 ImagePicker already_active）
   Future<void> _pickAndCropAvatar() async {
+    if (_pickingAvatar) return;
+    _pickingAvatar = true;
     try {
       final picker = ImagePicker();
       final XFile? file = await picker.pickImage(
@@ -113,6 +115,8 @@ class _PooperEditPageState extends ConsumerState<PooperEditPage> {
           title: '选择图片失败: $e',
         );
       }
+    } finally {
+      _pickingAvatar = false;
     }
   }
 
@@ -736,6 +740,14 @@ class _PooperEditPageState extends ConsumerState<PooperEditPage> {
 
       _refresh(ref);
       if (mounted) Navigator.of(context).pop();
+    } catch (e) {
+      if (mounted) {
+        showAppNotice(
+          context,
+          tone: AppNoticeTone.error,
+          title: '保存失败：$e',
+        );
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }

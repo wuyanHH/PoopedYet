@@ -6,8 +6,7 @@
 <style>
 @font-face{
   font-family:'Smiley Sans';
-  src:url('fonts/smiley/SmileySans-Oblique.woff2') format('woff2'),
-      url('fonts/smiley/SmileySans-Oblique.ttf') format('truetype');
+  src:url('../assets/fonts/SmileySans-Oblique.ttf') format('truetype');
   font-weight:400; font-style:normal; font-display:block;
 }
 
@@ -469,12 +468,6 @@ body::after{
 .rankrow .track{flex:1;height:9px;border-radius:99px;background:var(--paper-deep);overflow:hidden}
 .rankrow .fill{height:100%;border-radius:99px}
 .rankrow .ct{font-size:12px;font-weight:800;color:var(--ink-2);width:32px;text-align:right;flex:none;font-variant-numeric:tabular-nums}
-
-.minical{display:grid; grid-template-columns:repeat(7,1fr); gap:3px}
-.minical .mc{height:32px;border-radius:9px;display:grid;place-items:center;font-size:12px;font-weight:700;
-             font-variant-numeric:tabular-nums;color:var(--ink-2)}
-.minical .mc.dim{color:var(--ink-3);opacity:.45}
-.minical .mc.on{background:var(--brand-fill);color:#fff}
 
 /* ================= 底部规范条 ================= */
 .specbar{margin-top:44px; display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:20px;

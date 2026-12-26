@@ -1,6 +1,6 @@
 # PoopedYet 隐式不变量清单、形式化证明与反例分析
 
-本文档系统梳理了 `PoopedYet`（屙了么）在数据库、领域状态机、公农历与日历数学、多端合并引擎（WebDAV v2）、Cloudflare Workers + D1 分布式游标、备份安全及 UI 自适应布局中的 **22 条核心隐式不变量**。
+本文档系统梳理了 `PoopedYet`（屙了么）在数据库、领域状态机、公农历与日历数学、多端合并引擎（WebDAV v2）、Cloudflare Workers + D1 分布式游标、备份安全及 UI 自适应布局中的 **18 条核心隐式不变量**。
 
 每条不变量均给出**形式化命题**、**证明过程**或**曾发现的反例与修复方案**，以及**自动化属性/穷举测试锚点**。
 
@@ -24,7 +24,7 @@
   $$\forall p \in \text{Poopers}:\; \bigl|\{r \in \text{PoopRecords} \mid r.\text{pooperId} = p.\text{id} \land r.\text{endedAt} = \text{null} \land \neg r.\text{endUnknown}\}\bigr| \le 1$$
 - **证明**：
   1. SQLite 部分唯一索引 `ux_active_record ON poop_records(pooper_id) WHERE ended_at IS NULL AND end_unknown = 0` 在物理存储层禁止违反。
-  2. 所有写路径（`startPoop`、`reopenRecord`、`changePooper`、`restoreRecord`、`SyncService._applyToDatabase` / `_applyCloudflareDelta`）在写入活跃记录前均于同一事务内先收敛或检测冲突。 $\blacksquare$
+  2. 所有写路径（`startPoop`、`reopenRecord`、`changePooper`、`restoreRecord`、`sync_batch_dao.dart` / `cloudflare_delta_applier.dart`）在写入活跃记录前均于同一事务内先收敛或检测冲突。 $\blacksquare$
 
 ### INV-DB-3：外键引用完整性（无孤儿记录与孤儿备注）
 - **形式化命题**：
@@ -116,8 +116,8 @@
 - **形式化命题**：
   已归档成员不因另一端写入更晚的记录而自动取消归档（归档状态仅由 `archiveUpdatedAtMs` 独立 LWW 裁决）。
 - **反例与修复**：
-  - **最小反例**：`SyncMerger` 与 `cloudflare/src/index.ts` 已严格遵守该策略，但客户端 `_applyCloudflareDelta` 残留一段旧逻辑会在 `r.updatedAtMs > owner.archivedAt` 时把 `archivedAt` 清为 `null`（且未推进 `archiveUpdatedAtMs`），导致两端乒乓覆盖。
-  - **修复**：已删除 `_applyCloudflareDelta` 中的自动唤醒分支，三端 100% 对齐。
+  - **最小反例**：`SyncMerger` 与 `cloudflare/src/index.ts` 已严格遵守该策略，但客户端 `cloudflare_delta_applier.dart`（原 `SyncService._applyCloudflareDelta`）残留一段旧逻辑会在 `r.updatedAtMs > owner.archivedAt` 时把 `archivedAt` 清为 `null`（且未推进 `archiveUpdatedAtMs`），导致两端乒乓覆盖。
+  - **修复**：已删除该自动唤醒分支，三端 100% 对齐。
 
 ---
 
@@ -128,8 +128,8 @@
   对任意客户端在任意时刻调用 `GET /v2/pull?since=s` 返回的 `serverSeq = S`，所有 `seq ≤ S` 的推送批次必已完全落库提交，不存在仍在进行中的批次 $q \le S$。
 - **反例与修复**：
   - **最小反例**：并发请求 A 预分配 `seq = 10`（仍在分片写入），请求 B 预分配 `seq = 11` 并先完成。旧实现用 `MAX(seq, 11)` 将可见 `seq` 推进至 `11`。此时客户端 C 拉取增量拿到 `serverSeq = 11`，本地游标更新为 `11`；随后 A 提交 `seq = 10` 的数据，C 此后每次拉取 `since=11` 将**永久丢失 `seq = 10` 的全部变更**。
-  - **修复**：引入 `sync_inflight(seq, created_at)` 登记表，`commitVisibleSeq` 仅推进到 $\min(\text{inflight.seq}) - 1$（无在途批次时推进到 `next_seq`）。
-- **验证锚点**：`cloudflare/test/sync.test.ts`（并发乱序提交水位线测试）。
+  - **修复**：引入 `sync_inflight(seq, created_at)` 登记表，`commitVisibleSeq` 仅推进到 $\min(\text{inflight.seq}) - 1$（无在途批次时推进到 `next_seq`）；并在 `/v2/pull` 前执行 `reapExpiredInflightAndAdvanceSeq`，自动回收超过 5 分钟 TTL 的僵尸 `sync_inflight` 占位并推进水位线。
+- **验证锚点**：`cloudflare/test/sync.test.ts`（并发乱序提交水位线测试、僵尸 `in-flight` 超时回收测试）。
 
 ### INV-CF-2：服务端实体引用完整性与归档/资料双时钟守卫
 - **形式化命题**：

@@ -28,7 +28,8 @@ class WidgetManagerPage extends ConsumerStatefulWidget {
   ConsumerState<WidgetManagerPage> createState() => _WidgetManagerPageState();
 }
 
-class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage> {
+class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage>
+    with WidgetsBindingObserver {
   static const _service = WidgetBindingService();
   static const _keyIncognito = 'pref_incognito_mode';
 
@@ -44,8 +45,24 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadIncognito();
-    _reload();
+    // 进页首次拉取保持静默，避免一打开管理页就莫名弹出「已重新同步到桌面」
+    _reload(silent: true);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      // 用户从桌面确认添加小组件返回时，自动静默刷新绑定列表
+      _reload(silent: true);
+    }
   }
 
   Future<void> _loadIncognito() async {
@@ -72,11 +89,11 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage> {
   ///  2. **重读桌面上已放置的组件列表**：用户可能在桌面加了或删了组件。
   ///
   /// 早期只做了第 2 件、而且不给任何反馈，所以看起来「点了没反应」。
-  Future<void> _reload() async {
+  Future<void> _reload({bool silent = false}) async {
     if (_refreshing) return;
     setState(() {
       _refreshing = true;
-      _refreshTurns += 1;
+      if (!silent) _refreshTurns += 1;
     });
 
     try {
@@ -85,19 +102,23 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage> {
       if (!mounted) return;
       setState(() => _bindings = list);
 
-      showAppNotice(
-        context,
-        tone: AppNoticeTone.success,
-        title: '已重新同步到桌面',
-        duration: const Duration(milliseconds: 1600),
-      );
+      if (!silent) {
+        showAppNotice(
+          context,
+          tone: AppNoticeTone.success,
+          title: '已重新同步到桌面',
+          duration: const Duration(milliseconds: 1600),
+        );
+      }
     } catch (e) {
       if (!mounted) return;
-      showAppNotice(
-        context,
-        tone: AppNoticeTone.error,
-        title: '同步失败：$e',
-      );
+      if (!silent) {
+        showAppNotice(
+          context,
+          tone: AppNoticeTone.error,
+          title: '同步失败：$e',
+        );
+      }
     } finally {
       if (mounted) setState(() => _refreshing = false);
     }
@@ -324,7 +345,8 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage> {
       duration: const Duration(seconds: 3),
     );
 
-    if (pinned) await _reload();
+    // 静默重读列表，避免立刻弹出「已重新同步到桌面」顶掉上一条添加引导通知
+    if (pinned) await _reload(silent: true);
   }
 
   /// 弹出成员选择浮层；选中后立刻写回原生并刷新桌面。

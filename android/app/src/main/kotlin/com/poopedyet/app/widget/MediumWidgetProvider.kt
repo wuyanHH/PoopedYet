@@ -1,12 +1,11 @@
 package com.poopedyet.app.widget
 
 import android.appwidget.AppWidgetManager
-import android.appwidget.AppWidgetProvider
 import android.content.Context
-import android.content.Intent
 import android.os.SystemClock
 import android.view.View
 import android.widget.RemoteViews
+import androidx.core.content.ContextCompat
 import com.poopedyet.app.R
 import org.json.JSONObject
 
@@ -18,17 +17,14 @@ import org.json.JSONObject
  * 2. 左侧行动舱只承担「距上次多久 / 实时计时 + 主按钮」，避免与顶部信息重复；
  * 3. 右侧周历高亮的是**当前绑定成员**本周的打卡，而不是全家汇总。
  */
-class MediumWidgetProvider : AppWidgetProvider() {
+class MediumWidgetProvider : BasePoopWidgetProvider() {
 
-    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+    override fun refreshWidgets(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetIds: IntArray,
+    ) {
         updateWidgets(context, appWidgetManager, appWidgetIds)
-    }
-
-    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
-        super.onDeleted(context, appWidgetIds)
-        for (id in appWidgetIds) {
-            WidgetDataProvider.clearWidgetPooperId(context, id)
-        }
     }
 
     companion object {
@@ -51,34 +47,25 @@ class MediumWidgetProvider : AppWidgetProvider() {
 
             // ① 当前实例绑定的成员（未绑定 → 回退 App 默认成员）
             val boundPooperId = WidgetDataProvider.getWidgetPooperId(context, widgetId)
-            var currentMember: JSONObject? = null
-            if (familyMembers != null && boundPooperId != null) {
-                for (i in 0 until familyMembers.length()) {
-                    val m = familyMembers.optJSONObject(i)
-                    if (m?.optString("id") == boundPooperId) {
-                        currentMember = m
-                        break
-                    }
-                }
-            }
-
+            val currentMember = WidgetRenderHelper.findMember(familyMembers, boundPooperId)
             val targetMember = currentMember ?: defaultPooper
             val targetId = targetMember?.optString("id", "") ?: ""
             val targetName = targetMember?.optString("name", "我") ?: "我"
 
             // 只看**绑定的这一位**在不在屙。以前读顶层 liveSession（全家最新一条），
             // 于是别人开屙时，这张只显示自己的卡也会切成「完成打卡」。
-            val live = liveStateOf(familyMembers, targetId)
+            val live = WidgetRenderHelper.liveStateOf(familyMembers, targetId)
             val isLive = live.isLive
             val recordId = live.recordId
             val startedAtMillis = live.startedAtMillis
 
-            // 统计一律取**这位成员自己的**，不退回全家汇总：
-            // 绑定 haohao 的组件不该显示 xiaojie 的次数。
-            // 数据从 familyMembers 按 id 查 —— 未绑定时 targetMember 是顶层的
-            // defaultPooper，那个对象身上并没有统计字段。
-            val memberData = findMember(familyMembers, targetId)
-            val totalToday = memberData?.optInt("todayCount", 0) ?: 0
+            // 统计一律取**这位成员自己的**，并做跨日判定：快照日期与当前日期不一致时今日次数自动归零，
+            // 避免次日凌晨系统定时刷新时仍显示昨日次数。
+            val todayDateKey = WidgetRenderHelper.todayDateKey()
+            val snapshotDateStr = todaySummary?.optString("dateStr", "") ?: ""
+            val isSnapshotToday = snapshotDateStr.isNotEmpty() && snapshotDateStr == todayDateKey
+            val memberData = WidgetRenderHelper.findMember(familyMembers, targetId)
+            val totalToday = if (isSnapshotToday) (memberData?.optInt("todayCount", 0) ?: 0) else 0
             val hoursSinceLast = memberData?.optInt("hoursSinceLast", -1) ?: -1
             val lastTimeStr = WidgetDataProvider.optNullableString(memberData, "lastTimeStr")
             val lastRemark = WidgetDataProvider.optNullableString(memberData, "lastRemark")
@@ -104,7 +91,7 @@ class MediumWidgetProvider : AppWidgetProvider() {
             }
             views.setTextViewText(R.id.tv_m_status, statusParts.joinToString(" · "))
 
-            val switchPendingIntent = SmallWidgetProvider.buildConfigPendingIntent(context, widgetId, 1)
+            val switchPendingIntent = WidgetRenderHelper.buildConfigPendingIntent(context, widgetId, 1)
             views.setOnClickPendingIntent(R.id.btn_m_switch_pooper, switchPendingIntent)
             views.setOnClickPendingIntent(R.id.iv_m_chevron, switchPendingIntent)
 
@@ -124,10 +111,10 @@ class MediumWidgetProvider : AppWidgetProvider() {
             // ③ 卡片整体点击（打开主页）
             views.setOnClickPendingIntent(
                 R.id.widget_medium_root,
-                SmallWidgetProvider.buildOpenAppPendingIntent(
+                WidgetRenderHelper.buildOpenAppPendingIntent(
                     context,
                     "poopedyet://main",
-                    SmallWidgetProvider.widgetRequestCode(widgetId, 0),
+                    WidgetRenderHelper.widgetRequestCode(widgetId, 0),
                 ),
             )
 
@@ -157,7 +144,7 @@ class MediumWidgetProvider : AppWidgetProvider() {
 
                 views.setOnClickPendingIntent(
                     R.id.btn_m_action,
-                    SmallWidgetProvider.buildFinishPendingIntent(context, recordId, widgetId, 2),
+                    WidgetRenderHelper.buildFinishPendingIntent(context, recordId, widgetId, 2),
                 )
             } else {
                 views.setChronometer(R.id.chrono_m_timer, SystemClock.elapsedRealtime(), "%s", false)
@@ -192,7 +179,7 @@ class MediumWidgetProvider : AppWidgetProvider() {
 
                 views.setOnClickPendingIntent(
                     R.id.btn_m_action,
-                    SmallWidgetProvider.buildStartPendingIntent(context, targetId, widgetId, 3),
+                    WidgetRenderHelper.buildStartPendingIntent(context, targetId, widgetId, 3),
                 )
             }
 
@@ -218,6 +205,11 @@ class MediumWidgetProvider : AppWidgetProvider() {
                 R.id.tv_cell_num_3, R.id.tv_cell_num_4, R.id.tv_cell_num_5,
                 R.id.tv_cell_num_6,
             )
+            val wkViewIds = intArrayOf(
+                R.id.tv_cell_wk_0, R.id.tv_cell_wk_1, R.id.tv_cell_wk_2,
+                R.id.tv_cell_wk_3, R.id.tv_cell_wk_4, R.id.tv_cell_wk_5,
+                R.id.tv_cell_wk_6,
+            )
             val dotViewIds = intArrayOf(
                 R.id.dot_cell_0, R.id.dot_cell_1, R.id.dot_cell_2,
                 R.id.dot_cell_3, R.id.dot_cell_4, R.id.dot_cell_5,
@@ -228,14 +220,23 @@ class MediumWidgetProvider : AppWidgetProvider() {
                 R.id.cell_3, R.id.cell_4, R.id.cell_5,
                 R.id.cell_6,
             )
+            val todayInkColor = ContextCompat.getColor(context, R.color.widget_brand_ink)
+            val normalInkColor = ContextCompat.getColor(context, R.color.widget_ink)
+            val normalWkColor = ContextCompat.getColor(context, R.color.widget_ink_3)
+            val todayDateKey = WidgetRenderHelper.todayDateKey()
 
             for (i in 0 until 7) {
                 if (i >= weekDays.length()) break
                 val dayObj = weekDays.optJSONObject(i) ?: continue
 
                 val dayNum = dayObj.optInt("dayNum", i + 1)
-                val isToday = dayObj.optBoolean("isToday", false)
                 val dateStr = dayObj.optString("dateStr", "")
+                // 与今日次数保持一致：以实时设备日期判定「今天」，跨日定时刷新后昨天的格子不再保持橙色高亮
+                val isToday = if (dateStr.isNotEmpty()) {
+                    dateStr == todayDateKey
+                } else {
+                    dayObj.optBoolean("isToday", false)
+                }
 
                 // 优先用「该成员在这一天的次数」；快照缺失时退回全家汇总计数。
                 val pooperCounts = dayObj.optJSONObject("pooperCounts")
@@ -246,6 +247,8 @@ class MediumWidgetProvider : AppWidgetProvider() {
                 }
 
                 views.setTextViewText(numViewIds[i], dayNum.toString())
+                views.setTextColor(wkViewIds[i], if (isToday) todayInkColor else normalWkColor)
+                views.setTextColor(numViewIds[i], if (isToday) todayInkColor else normalInkColor)
                 views.setViewVisibility(dotViewIds[i], if (ownCount > 0) View.VISIBLE else View.INVISIBLE)
                 views.setInt(
                     cellViewIds[i],
@@ -263,10 +266,10 @@ class MediumWidgetProvider : AppWidgetProvider() {
                 if (dateStr.isNotEmpty()) {
                     views.setOnClickPendingIntent(
                         cellViewIds[i],
-                        SmallWidgetProvider.buildOpenAppPendingIntent(
+                        WidgetRenderHelper.buildOpenAppPendingIntent(
                             context,
                             "poopedyet://calendar?date=$dateStr",
-                            SmallWidgetProvider.widgetRequestCode(widgetId, 30 + i),
+                            WidgetRenderHelper.widgetRequestCode(widgetId, 30 + i),
                         ),
                     )
                 }

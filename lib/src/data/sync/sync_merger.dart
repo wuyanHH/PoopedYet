@@ -688,7 +688,7 @@ abstract final class SyncMerger {
     defaultPooperId ??= pooperList
         .where((p) => p.archivedAt == null)
         .map((p) => p.id)
-        .firstOrNullOf();
+        .firstOrNull;
 
     final finalPoopers = <BackupPooper>[
       for (final p in pooperList)
@@ -1119,7 +1119,6 @@ BackupPooper _pooperWith(
   BackupPooper p, {
   bool? isDefault,
   int? sortOrder,
-  bool clearArchivedAt = false,
   int? updatedAtMs,
   int? archiveUpdatedAtMs,
 }) =>
@@ -1130,7 +1129,7 @@ BackupPooper _pooperWith(
       avatarBlobBase64: p.avatarBlobBase64,
       remark: p.remark,
       isDefault: isDefault ?? p.isDefault,
-      archivedAt: clearArchivedAt ? null : p.archivedAt,
+      archivedAt: p.archivedAt,
       sortOrder: sortOrder ?? p.sortOrder,
       createdAt: p.createdAt,
       updatedAtMs: updatedAtMs ?? p.updatedAtMs,
@@ -1163,7 +1162,3 @@ BackupNote _noteWith(BackupNote n, {String? id, String? recordId}) => BackupNote
       createdAt: n.createdAt,
       updatedAtMs: n.updatedAtMs,
     );
-
-extension _FirstOrNullOf<T> on Iterable<T> {
-  T? firstOrNullOf() => isEmpty ? null : first;
-}

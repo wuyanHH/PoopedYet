@@ -141,7 +141,7 @@ class PrimaryButton extends StatelessWidget {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              if (widgetIcon(icon) != null) ...[
+              if (icon != null) ...[
                 Icon(icon, size: 17, color: Colors.white),
                 const SizedBox(width: 8),
               ],
@@ -159,8 +159,6 @@ class PrimaryButton extends StatelessWidget {
       ),
     );
   }
-
-  static IconData? widgetIcon(IconData? icon) => icon;
 }
 
 class _BackButton extends StatelessWidget {
@@ -393,23 +391,6 @@ class SettingsChevron extends StatelessWidget {
       );
 }
 
-/// 右侧的一段值文本。
-class SettingsValue extends StatelessWidget {
-  const SettingsValue(this.text, {super.key});
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Text(
-        text,
-        style: TextStyle(
-          fontSize: 13,
-          fontWeight: FontWeight.w700,
-          color: context.tokens.ink3,
-        ),
-      );
-}
-
 /// 开关样式统一在这里，免得每处各写一个颜色不对的 Switch。
 class SettingsSwitch extends StatelessWidget {
   const SettingsSwitch({
@@ -427,10 +408,20 @@ class SettingsSwitch extends StatelessWidget {
     return Switch(
       value: value,
       onChanged: onChanged,
-      activeThumbColor: Colors.white,
-      activeTrackColor: t.brandFill,
-      inactiveThumbColor: Colors.white,
-      inactiveTrackColor: t.line,
+      thumbColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.disabled)) {
+          return Colors.white.withValues(alpha: 0.65);
+        }
+        return Colors.white;
+      }),
+      trackColor: WidgetStateProperty.resolveWith((states) {
+        final selected = states.contains(WidgetState.selected);
+        final base = selected ? t.brandFill : t.line;
+        if (states.contains(WidgetState.disabled)) {
+          return base.withValues(alpha: 0.42);
+        }
+        return base;
+      }),
       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
     );
   }
@@ -465,12 +456,14 @@ class SettingsSegmented<T> extends StatelessWidget {
     final selectedIndex = options.indexWhere((e) => e.$2 == value);
     final validIndex = selectedIndex >= 0 ? selectedIndex : 0;
 
-    // 根据最长字符长度调整每个 tab 的固定宽度，确保排版整洁且不抖动
+    // 根据最长字符长度自适应单个 tab 槽宽，确保 3 字及以上文案也绝不换行
     final maxChars = options.fold<int>(
       0,
       (max, e) => e.$1.length > max ? e.$1.length : max,
     );
-    final itemWidth = maxChars >= 2 ? 44.0 : 36.0;
+    final itemWidth = maxChars <= 1
+        ? 36.0
+        : (maxChars == 2 ? 44.0 : (maxChars * 15.0 + 18.0));
     final alignmentX = n <= 1 ? 0.0 : -1.0 + (2.0 * validIndex / (n - 1));
 
     return Container(
@@ -552,7 +545,11 @@ class _SettingsSegmentedItem extends StatelessWidget {
               letterSpacing: 0.5,
               color: selected ? Colors.white : t.ink3,
             ),
-            child: Text(label),
+            child: Text(
+              label,
+              maxLines: 1,
+              softWrap: false,
+            ),
           ),
         ),
       ),

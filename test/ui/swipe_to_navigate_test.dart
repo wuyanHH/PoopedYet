@@ -372,7 +372,7 @@ void main() {
       expect(route, isA<MaterialPageRoute<dynamic>>());
     });
 
-    testWidgets('Android PredictiveBackPageTransitionsBuilder 正常响应预测性返回预览、取消与提交',
+    testWidgets('Android PoopPageTransitionsBuilder 正常响应预测性返回预览、取消与提交',
         (tester) async {
       final binding = TestWidgetsFlutterBinding.ensureInitialized();
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
@@ -382,8 +382,7 @@ void main() {
             theme: ThemeData(
               pageTransitionsTheme: const PageTransitionsTheme(
                 builders: {
-                  TargetPlatform.android:
-                      PredictiveBackPageTransitionsBuilder(),
+                  TargetPlatform.android: PoopPageTransitionsBuilder(),
                 },
               ),
             ),

@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:drift/drift.dart';
 
 import 'database.dart';
@@ -21,9 +19,11 @@ extension NoteTemplateActions on AppDatabase {
           .getSingleOrNull();
       if (existing != null) return existing;
 
-      final all = await select(noteTemplates).get();
-      final nextSort =
-          all.isEmpty ? 0 : all.map((t) => t.sortOrder).reduce(math.max) + 1;
+      // 使用 SQL MAX 聚合替代整表拉取计算最大 sortOrder
+      final maxRow = await customSelect(
+        'SELECT MAX(sort_order) AS m FROM note_templates',
+      ).getSingle();
+      final nextSort = (maxRow.read<int?>('m') ?? -1) + 1;
       final ts = nowEpochMs();
       final created = await into(noteTemplates).insertReturning(
         NoteTemplatesCompanion.insert(
@@ -85,11 +85,22 @@ extension NoteTemplateActions on AppDatabase {
     });
   }
 
-  /// 恢复/还原一条模板（用于撤销删除，并自动撤回删除墓碑）。
+  /// 恢复/还原一条模板（用于撤销删除，并自动撤回删除墓碑；若已存在同名标签则跳过避免重复 chip）。
   Future<void> restoreNoteTemplate(NoteTemplate tpl) async {
     await transaction(() async {
-      final ts = nextUpdatedAtMs(tpl.updatedAtMs);
-      await into(noteTemplates).insert(
+      final duplicate = await (select(noteTemplates)
+            ..where(
+              (t) =>
+                  t.content.equals(tpl.content) & t.id.equals(tpl.id).not(),
+            ))
+          .getSingleOrNull();
+      if (duplicate != null) return;
+
+      // 查询本机墓碑时间戳，确保恢复时间戳严格压制自生墓碑，避免同步后再度被云端删除
+      final tombMs = await maxTombstoneMs(SyncEntityTypes.template, tpl.id);
+      final base = tombMs > tpl.updatedAtMs ? tombMs : tpl.updatedAtMs;
+      final ts = nextUpdatedAtMs(base);
+      await into(noteTemplates).insertOnConflictUpdate(
         NoteTemplatesCompanion(
           id: Value(tpl.id),
           content: Value(tpl.content),
@@ -98,7 +109,6 @@ extension NoteTemplateActions on AppDatabase {
           createdAt: Value(tpl.createdAt),
           updatedAtMs: Value(ts),
         ),
-        mode: InsertMode.insertOrReplace,
       );
       await markSyncOutbox(SyncEntityTypes.template, tpl.id, atMs: ts);
     });

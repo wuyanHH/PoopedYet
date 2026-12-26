@@ -225,7 +225,7 @@
                     android:layout_height="wrap_content"
                     android:fontFamily="sans-serif-medium"
                     android:text="现在开屙"
-                    android:textColor="@color/widget_surface"
+                    android:textColor="@color/widget_on_brand"
                     android:textSize="11.5sp"
                     android:textStyle="bold" />
             </LinearLayout>
@@ -264,7 +264,7 @@
                     android:layout_marginEnd="1dp"
                     android:orientation="vertical"
                     android:gravity="center_horizontal">
-                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="一" android:textColor="@color/widget_ink_3" android:textSize="9sp" />
+                    <TextView android:id="@+id/tv_cell_wk_0" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="一" android:textColor="@color/widget_ink_3" android:textSize="9sp" />
                     <LinearLayout android:id="@+id/cell_0" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="2dp" android:background="@drawable/bg_cell_normal" android:gravity="center" android:orientation="vertical">
                         <TextView android:id="@+id/tv_cell_num_0" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="sans-serif-medium" android:includeFontPadding="false" android:text="24" android:textColor="@color/widget_ink" android:textSize="11.5sp" android:textStyle="bold" />
                         <ImageView android:id="@+id/dot_cell_0" android:layout_width="5dp" android:layout_height="5dp" android:layout_marginTop="3dp" android:src="@drawable/bg_cell_done" />
@@ -281,7 +281,7 @@
                     android:layout_marginEnd="1dp"
                     android:orientation="vertical"
                     android:gravity="center_horizontal">
-                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="二" android:textColor="@color/widget_ink_3" android:textSize="9sp" />
+                    <TextView android:id="@+id/tv_cell_wk_1" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="二" android:textColor="@color/widget_ink_3" android:textSize="9sp" />
                     <LinearLayout android:id="@+id/cell_1" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="2dp" android:background="@drawable/bg_cell_normal" android:gravity="center" android:orientation="vertical">
                         <TextView android:id="@+id/tv_cell_num_1" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="sans-serif-medium" android:includeFontPadding="false" android:text="25" android:textColor="@color/widget_ink" android:textSize="11.5sp" android:textStyle="bold" />
                         <ImageView android:id="@+id/dot_cell_1" android:layout_width="5dp" android:layout_height="5dp" android:layout_marginTop="3dp" android:src="@drawable/bg_cell_done" />
@@ -298,7 +298,7 @@
                     android:layout_marginEnd="1dp"
                     android:orientation="vertical"
                     android:gravity="center_horizontal">
-                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="三" android:textColor="@color/widget_ink_3" android:textSize="9sp" />
+                    <TextView android:id="@+id/tv_cell_wk_2" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="三" android:textColor="@color/widget_ink_3" android:textSize="9sp" />
                     <LinearLayout android:id="@+id/cell_2" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="2dp" android:background="@drawable/bg_cell_normal" android:gravity="center" android:orientation="vertical">
                         <TextView android:id="@+id/tv_cell_num_2" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="sans-serif-medium" android:includeFontPadding="false" android:text="26" android:textColor="@color/widget_ink" android:textSize="11.5sp" android:textStyle="bold" />
                         <ImageView android:id="@+id/dot_cell_2" android:layout_width="5dp" android:layout_height="5dp" android:layout_marginTop="3dp" android:src="@drawable/bg_cell_done" />
@@ -315,7 +315,7 @@
                     android:layout_marginEnd="1dp"
                     android:orientation="vertical"
                     android:gravity="center_horizontal">
-                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="四" android:textColor="@color/widget_ink_3" android:textSize="9sp" />
+                    <TextView android:id="@+id/tv_cell_wk_3" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="四" android:textColor="@color/widget_ink_3" android:textSize="9sp" />
                     <LinearLayout android:id="@+id/cell_3" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="2dp" android:background="@drawable/bg_cell_normal" android:gravity="center" android:orientation="vertical">
                         <TextView android:id="@+id/tv_cell_num_3" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="sans-serif-medium" android:includeFontPadding="false" android:text="27" android:textColor="@color/widget_ink" android:textSize="11.5sp" android:textStyle="bold" />
                         <ImageView android:id="@+id/dot_cell_3" android:layout_width="5dp" android:layout_height="5dp" android:layout_marginTop="3dp" android:src="@drawable/bg_cell_done" />
@@ -332,7 +332,7 @@
                     android:layout_marginEnd="1dp"
                     android:orientation="vertical"
                     android:gravity="center_horizontal">
-                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="五" android:textColor="@color/widget_ink_3" android:textSize="9sp" />
+                    <TextView android:id="@+id/tv_cell_wk_4" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="五" android:textColor="@color/widget_ink_3" android:textSize="9sp" />
                     <LinearLayout android:id="@+id/cell_4" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="2dp" android:background="@drawable/bg_cell_normal" android:gravity="center" android:orientation="vertical">
                         <TextView android:id="@+id/tv_cell_num_4" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="sans-serif-medium" android:includeFontPadding="false" android:text="28" android:textColor="@color/widget_ink" android:textSize="11.5sp" android:textStyle="bold" />
                         <ImageView android:id="@+id/dot_cell_4" android:layout_width="5dp" android:layout_height="5dp" android:layout_marginTop="3dp" android:src="@drawable/bg_cell_done" />
@@ -349,14 +349,14 @@
                     android:layout_marginEnd="1dp"
                     android:orientation="vertical"
                     android:gravity="center_horizontal">
-                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="六" android:textColor="@color/widget_ink_3" android:textSize="9sp" />
+                    <TextView android:id="@+id/tv_cell_wk_5" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="六" android:textColor="@color/widget_ink_3" android:textSize="9sp" />
                     <LinearLayout android:id="@+id/cell_5" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="2dp" android:background="@drawable/bg_cell_normal" android:gravity="center" android:orientation="vertical">
                         <TextView android:id="@+id/tv_cell_num_5" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="sans-serif-medium" android:includeFontPadding="false" android:text="29" android:textColor="@color/widget_ink" android:textSize="11.5sp" android:textStyle="bold" />
                         <ImageView android:id="@+id/dot_cell_5" android:layout_width="5dp" android:layout_height="5dp" android:layout_marginTop="3dp" android:src="@drawable/bg_cell_done" />
                     </LinearLayout>
                 </LinearLayout>
 
-                <!-- 周日（今天示例） -->
+                <!-- 周日 -->
                 <LinearLayout
                     android:id="@+id/col_6"
                     android:layout_width="0dp"
@@ -366,9 +366,9 @@
                     android:layout_marginEnd="1dp"
                     android:orientation="vertical"
                     android:gravity="center_horizontal">
-                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="sans-serif-medium" android:text="日" android:textColor="@color/widget_brand_ink" android:textSize="9sp" android:textStyle="bold" />
-                    <LinearLayout android:id="@+id/cell_6" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="2dp" android:background="@drawable/bg_cell_today" android:gravity="center" android:orientation="vertical">
-                        <TextView android:id="@+id/tv_cell_num_6" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="sans-serif-black" android:includeFontPadding="false" android:text="30" android:textColor="@color/widget_brand_fill" android:textSize="11.5sp" />
+                    <TextView android:id="@+id/tv_cell_wk_6" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="日" android:textColor="@color/widget_ink_3" android:textSize="9sp" />
+                    <LinearLayout android:id="@+id/cell_6" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="2dp" android:background="@drawable/bg_cell_normal" android:gravity="center" android:orientation="vertical">
+                        <TextView android:id="@+id/tv_cell_num_6" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="sans-serif-medium" android:includeFontPadding="false" android:text="30" android:textColor="@color/widget_ink" android:textSize="11.5sp" android:textStyle="bold" />
                         <ImageView android:id="@+id/dot_cell_6" android:layout_width="5dp" android:layout_height="5dp" android:layout_marginTop="3dp" android:src="@drawable/bg_cell_done" />
                     </LinearLayout>
                 </LinearLayout>

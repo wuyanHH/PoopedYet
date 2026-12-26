@@ -448,8 +448,9 @@ describe('Cloudflare Sync Worker D1 增量同步与冲突裁决端到端', () =>
 
   it('并发乱序提交水位线测试：高 seq 先完成时 visible seq 不得跃过未完成的低 seq', async () => {
     const db = createInMemoryD1();
-    const seq1 = await allocateNextSeq(db, 10000);
-    const seq2 = await allocateNextSeq(db, 10001);
+    const nowMs = Date.now();
+    const seq1 = await allocateNextSeq(db, nowMs);
+    const seq2 = await allocateNextSeq(db, nowMs + 1);
     assert.equal(seq1, 1);
     assert.equal(seq2, 2);
 
@@ -460,9 +461,9 @@ describe('Cloudflare Sync Worker D1 增量同步与冲突裁决端到端', () =>
       )
       .bind('t_seq2', '来自seq2', seq2)
       .run();
-    await commitVisibleSeq(db, seq2);
+    await commitVisibleSeq(db, seq2, nowMs + 2);
 
-    // 此时 seq1 仍在 in-flight，pull 的 serverSeq 必须停在 0，绝不能跃升到 2 而永久跳过 seq1
+    // 此时 seq1 仍在 in-flight（未超 5 分钟 TTL），pull 的 serverSeq 必须停在 0，绝不能跃升到 2
     const pullMid = await callApi(db, '/v2/pull?since=0', {
       headers: { Authorization: `Bearer ${token}` },
     });
@@ -476,13 +477,37 @@ describe('Cloudflare Sync Worker D1 增量同步与冲突裁决端到端', () =>
       )
       .bind('t_seq1', '来自seq1', seq1)
       .run();
-    await commitVisibleSeq(db, seq1);
+    await commitVisibleSeq(db, seq1, nowMs + 3);
 
     const pullFinal = await callApi(db, '/v2/pull?since=0', {
       headers: { Authorization: `Bearer ${token}` },
     });
     assert.equal(pullFinal.data.serverSeq, 2);
     assert.equal(pullFinal.data.changes.templates.length, 2);
+  });
+
+  it('僵尸 in-flight 超时后 pull 自动清理占位并推进安全水位线', async () => {
+    const db = createInMemoryD1();
+    const expiredMs = Date.now() - 10 * 60 * 1000;
+    const seq1 = await allocateNextSeq(db, expiredMs);
+    const seq2 = await allocateNextSeq(db, Date.now());
+    assert.equal(seq1, 1);
+    assert.equal(seq2, 2);
+
+    await db
+      .prepare(
+        'INSERT INTO note_templates (id, content, use_count, sort_order, created_at, updated_at, seq) VALUES (?, ?, 0, 0, 1000, 1000, ?)',
+      )
+      .bind('t_after_zombie', '僵尸释放后可见', seq2)
+      .run();
+    await commitVisibleSeq(db, seq2);
+
+    const pullAfterReap = await callApi(db, '/v2/pull?since=0', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    assert.equal(pullAfterReap.data.serverSeq, 2);
+    assert.equal(pullAfterReap.data.changes.templates.length, 1);
+    assert.equal(pullAfterReap.data.changes.templates[0].id, 't_after_zombie');
   });
 
   it('随机操作序列属性测试：服务端无孤儿备注、同成员活跃记录 <= 1、墓碑压制生效', async () => {
@@ -566,6 +591,331 @@ describe('Cloudflare Sync Worker D1 增量同步与冲突裁决端到端', () =>
       for (const cnt of activePerPooper.values()) {
         assert.ok(cnt <= 1, `成员存在多条进行中记录: ${cnt}`);
       }
+    }
+  });
+
+  it('成员墓碑级联删除受双时钟守卫：资料或归档时钟更新时不误删成员、记录与备注', async () => {
+    const db = createInMemoryD1();
+    const baseMs = Date.now();
+    // 1. 写入成员与其名下记录、备注
+    const push1 = await callApi(db, '/v2/push', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientId: 'dev-a',
+        changes: {
+          poopers: [
+            {
+              id: 'p_guard',
+              name: '受保护成员',
+              isDefault: false,
+              archivedAtMs: baseMs + 5000,
+              archiveUpdatedAtMs: baseMs + 5000,
+              sortOrder: 0,
+              createdAtMs: baseMs,
+              updatedAtMs: baseMs + 1000,
+            },
+          ],
+          records: [
+            {
+              id: 'r_guard',
+              pooperId: 'p_guard',
+              startedAtMs: baseMs,
+              endedAtMs: baseMs + 60000,
+              endUnknown: false,
+              createdAtMs: baseMs,
+              updatedAtMs: baseMs + 1000,
+            },
+          ],
+          notes: [
+            {
+              id: 'n_guard',
+              recordId: 'r_guard',
+              content: '受保护备注',
+              notedAtMs: baseMs,
+              createdAtMs: baseMs,
+              updatedAtMs: baseMs + 1000,
+            },
+          ],
+        },
+      }),
+    });
+    assert.equal(push1.status, 200);
+
+    // 2. 推送一个 deletedAtMs 小于 archiveUpdatedAtMs 的旧成员墓碑：成员、记录与备注均应存活
+    const pushStaleArchiveTomb = await callApi(db, '/v2/push', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientId: 'dev-b',
+        changes: {
+          tombstones: [
+            {
+              entityType: 'pooper',
+              entityId: 'p_guard',
+              deletedAtMs: baseMs + 3000,
+            },
+          ],
+        },
+      }),
+    });
+    assert.equal(pushStaleArchiveTomb.status, 200);
+
+    let pull = await callApi(db, '/v2/pull?since=0', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    assert.equal(pull.data.changes.poopers.length, 1);
+    assert.equal(pull.data.changes.records.length, 1);
+    assert.equal(pull.data.changes.notes.length, 1);
+
+    // 3. 写入另一个仅资料时钟 updatedAtMs 领先的成员：旧墓碑同样不得误删
+    const pushProfileGuard = await callApi(db, '/v2/push', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientId: 'dev-a',
+        changes: {
+          poopers: [
+            {
+              id: 'p_profile_guard',
+              name: '资料受保护',
+              isDefault: false,
+              archivedAtMs: null,
+              archiveUpdatedAtMs: baseMs + 1000,
+              sortOrder: 1,
+              createdAtMs: baseMs,
+              updatedAtMs: baseMs + 6000,
+            },
+          ],
+          records: [
+            {
+              id: 'r_profile_guard',
+              pooperId: 'p_profile_guard',
+              startedAtMs: baseMs,
+              endedAtMs: baseMs + 60000,
+              endUnknown: false,
+              createdAtMs: baseMs,
+              updatedAtMs: baseMs + 1000,
+            },
+          ],
+        },
+      }),
+    });
+    assert.equal(pushProfileGuard.status, 200);
+
+    const pushStaleProfileTomb = await callApi(db, '/v2/push', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientId: 'dev-b',
+        changes: {
+          tombstones: [
+            {
+              entityType: 'pooper',
+              entityId: 'p_profile_guard',
+              deletedAtMs: baseMs + 4000,
+            },
+          ],
+        },
+      }),
+    });
+    assert.equal(pushStaleProfileTomb.status, 200);
+
+    pull = await callApi(db, '/v2/pull?since=0', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    assert.ok(pull.data.changes.poopers.some((p: any) => p.id === 'p_profile_guard'));
+    assert.ok(pull.data.changes.records.some((r: any) => r.id === 'r_profile_guard'));
+
+    // 4. 对照组：推送 deletedAtMs 同时 >= 资料与归档时钟的墓碑，应彻底级联删除成员、记录与备注
+    const pushFreshTomb = await callApi(db, '/v2/push', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientId: 'dev-c',
+        changes: {
+          tombstones: [
+            {
+              entityType: 'pooper',
+              entityId: 'p_guard',
+              deletedAtMs: baseMs + 9000,
+            },
+          ],
+        },
+      }),
+    });
+    assert.equal(pushFreshTomb.status, 200);
+
+    pull = await callApi(db, '/v2/pull?since=0', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    assert.ok(!pull.data.changes.poopers.some((p: any) => p.id === 'p_guard'));
+    assert.ok(!pull.data.changes.records.some((r: any) => r.id === 'r_guard'));
+    assert.ok(!pull.data.changes.notes.some((n: any) => n.id === 'n_guard'));
+  });
+
+  it('备注复活守卫：父记录不存在时不得写入孤儿备注或误删备注墓碑', async () => {
+    const db = createInMemoryD1();
+    const baseMs = Date.now();
+    // 先写入备注墓碑
+    const tombPush = await callApi(db, '/v2/push', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientId: 'dev-a',
+        changes: {
+          tombstones: [
+            {
+              entityType: 'note',
+              entityId: 'n_orphan',
+              deletedAtMs: baseMs + 500,
+            },
+          ],
+        },
+      }),
+    });
+    assert.equal(tombPush.status, 200);
+
+    // 再推送父记录不存在、但 updatedAtMs 更晚的同 id 备注
+    const orphanPush = await callApi(db, '/v2/push', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientId: 'dev-b',
+        changes: {
+          notes: [
+            {
+              id: 'n_orphan',
+              recordId: 'r_missing',
+              content: '不应落库',
+              notedAtMs: baseMs,
+              createdAtMs: baseMs,
+              updatedAtMs: baseMs + 1000,
+            },
+          ],
+        },
+      }),
+    });
+    assert.equal(orphanPush.status, 200);
+
+    const pull = await callApi(db, '/v2/pull?since=0', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    assert.equal(pull.data.changes.notes.length, 0);
+    assert.ok(
+      pull.data.changes.tombstones.some(
+        (t: any) => t.entityType === 'note' && t.entityId === 'n_orphan',
+      ),
+    );
+  });
+
+  it('/v2/pull 支持可选 limit 按 batch seq 原子分页并返回 hasMore / nextSince', async () => {
+    const db = createInMemoryD1();
+    const baseMs = Date.now();
+    // 第 1 批同时包含多表实体（pooper + record + template），验证同 seq 绝不跨页撕裂
+    const batch1 = await callApi(db, '/v2/push', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientId: 'dev-a',
+        changes: {
+          poopers: [
+            {
+              id: 'p_batch1',
+              name: '批次1成员',
+              isDefault: false,
+              sortOrder: 0,
+              createdAtMs: baseMs + 1,
+              updatedAtMs: baseMs + 1,
+            },
+          ],
+          records: [
+            {
+              id: 'r_batch1',
+              pooperId: 'p_batch1',
+              startedAtMs: baseMs + 1,
+              endedAtMs: baseMs + 60001,
+              endUnknown: false,
+              createdAtMs: baseMs + 1,
+              updatedAtMs: baseMs + 1,
+            },
+          ],
+          templates: [
+            {
+              id: 'tpl_1',
+              content: '标签_1',
+              useCount: 1,
+              sortOrder: 1,
+              createdAtMs: baseMs + 1,
+              updatedAtMs: baseMs + 1,
+            },
+          ],
+        },
+      }),
+    });
+    assert.equal(batch1.status, 200);
+
+    // 第 2、3 批各写入 1 条模板（共 3 个独立 seq）
+    for (let i = 2; i <= 3; i++) {
+      const res = await callApi(db, '/v2/push', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          clientId: 'dev-a',
+          changes: {
+            templates: [
+              {
+                id: `tpl_${i}`,
+                content: `标签_${i}`,
+                useCount: i,
+                sortOrder: i,
+                createdAtMs: baseMs + i,
+                updatedAtMs: baseMs + i,
+              },
+            ],
+          },
+        }),
+      });
+      assert.equal(res.status, 200);
+    }
+
+    const page1 = await callApi(db, '/v2/pull?since=0&limit=1', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    assert.equal(page1.status, 200);
+    assert.equal(page1.data.hasMore, true);
+    assert.equal(page1.data.changes.poopers.length, 1);
+    assert.equal(page1.data.changes.records.length, 1);
+    assert.equal(page1.data.changes.templates.length, 1);
+    assert.equal(page1.data.changes.templates[0].id, 'tpl_1');
+
+    const page2 = await callApi(
+      db,
+      `/v2/pull?since=${page1.data.nextSince}&limit=1`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+    assert.equal(page2.data.hasMore, true);
+    assert.equal(page2.data.changes.templates.length, 1);
+    assert.equal(page2.data.changes.templates[0].id, 'tpl_2');
+
+    const page3 = await callApi(
+      db,
+      `/v2/pull?since=${page2.data.nextSince}&limit=1`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+    assert.equal(page3.data.hasMore, false);
+    assert.equal(page3.data.changes.templates.length, 1);
+    assert.equal(page3.data.changes.templates[0].id, 'tpl_3');
+    assert.equal(page3.data.nextSince, page3.data.latestServerSeq);
+
+    // 非法或超界 limit 退化为全量返回或钳制在 [1, 1000]，绝不报错
+    for (const q of ['0', '-5', 'abc', '2000']) {
+      const full = await callApi(db, `/v2/pull?since=0&limit=${q}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      assert.equal(full.status, 200);
+      assert.equal(full.data.hasMore, false);
+      assert.equal(full.data.changes.templates.length, 3);
     }
   });
 });

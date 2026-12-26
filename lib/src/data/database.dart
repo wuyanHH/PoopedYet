@@ -191,7 +191,31 @@ class AppDatabase extends _$AppDatabase {
   int nextUpdatedAtMs([int? previousUpdatedAtMs]) =>
       math.max(nowEpochMs(), (previousUpdatedAtMs ?? 0) + 1);
 
-  /// 标记本地业务实体需要上云同步，同时撤回可能存在的旧删除墓碑（如撤销删除恢复场景）。
+  /// 按 SQLite 安全上限（默认 500 < 999 变量上限）分块执行异步操作，避免触发 SqliteException。
+  Future<void> forEachChunk<T>(
+    List<T> items,
+    Future<void> Function(List<T> chunk) action, {
+    int chunkSize = 500,
+  }) async {
+    for (var i = 0; i < items.length; i += chunkSize) {
+      final end = (i + chunkSize < items.length) ? i + chunkSize : items.length;
+      await action(items.sublist(i, end));
+    }
+  }
+
+  /// 查询指定实体当前在本地登记的删除墓碑时间戳（无墓碑返回 0）。
+  ///
+  /// 供 `restorePooper` / `restoreNoteTemplate` / `restoreNote` 等撤销恢复逻辑统一复用。
+  Future<int> maxTombstoneMs(String entityType, String entityId) async {
+    final tomb = await (select(syncTombstones)
+          ..where(
+            (t) => t.entityType.equals(entityType) & t.entityId.equals(entityId),
+          ))
+        .getSingleOrNull();
+    return tomb?.deletedAtMs ?? 0;
+  }
+
+  /// 标记本地业务实体需要上云同步，同时撤回可能存在的旧删除墓碑及墓碑 Outbox 项（如撤销删除恢复场景）。
   Future<void> markSyncOutbox(
     String entityType,
     String entityId, {
@@ -201,6 +225,14 @@ class AppDatabase extends _$AppDatabase {
     await (delete(syncTombstones)
           ..where(
             (t) => t.entityType.equals(entityType) & t.entityId.equals(entityId),
+          ))
+        .go();
+    await (delete(syncOutbox)
+          ..where(
+            (t) =>
+                t.entityType
+                    .equals(SyncEntityTypes.tombstoneOutboxType(entityType)) &
+                t.entityId.equals(entityId),
           ))
         .go();
     await into(syncOutbox).insert(
@@ -213,7 +245,7 @@ class AppDatabase extends _$AppDatabase {
     );
   }
 
-  /// 写入本地物理删除墓碑，并从待推送实体 Outbox 中移除该实体（删除状态由墓碑表接管传播）。
+  /// 写入本地物理删除墓碑，移除活实体 Outbox 并将墓碑加入可靠 Outbox 队列（免疫时钟回拨）。
   Future<void> recordSyncTombstone(
     String entityType,
     String entityId, {
@@ -233,11 +265,27 @@ class AppDatabase extends _$AppDatabase {
       ),
       mode: InsertMode.insertOrReplace,
     );
+    await into(syncOutbox).insert(
+      SyncOutboxCompanion.insert(
+        entityType: SyncEntityTypes.tombstoneOutboxType(entityType),
+        entityId: entityId,
+        updatedAtMs: ts,
+      ),
+      mode: InsertMode.insertOrReplace,
+    );
   }
 
   // ==========================================================================
   //  屙屎人的生命周期
   // ==========================================================================
+
+  /// 判断异常是否为 SQLite 唯一索引约束冲突（用于并发首启自愈）。
+  bool _isUniqueConstraintError(Object error) {
+    final msg = error.toString();
+    return msg.contains('UNIQUE constraint failed') ||
+        msg.contains('SqliteException(2067)') ||
+        msg.contains('SqliteException(1555)');
+  }
 
   /// 保证始终至少有一个可用的默认屙屎人。
   ///
@@ -245,8 +293,8 @@ class AppDatabase extends _$AppDatabase {
   ///   1. 首次启动（数据库是空的）
   ///   2. 归档 / 删除之后（**归档掉最后一个人也会回到"一个都没有"**）
   ///
-  /// 所以千万不要把它写成只在首启跑的 `if (isFirstRun)` ——
-  /// 那样就漏掉了第二条路径。这是设计评审里发现的一个真实缺口。
+  /// 对并发调用（例如首启多处同时触发建档）采用唯一索引冲突自愈，
+  /// 不使用跨调用共享锁，避免在已开启的 SQLite 事务内调用时产生重入死锁。
   Future<Pooper> ensureDefaultPooper() async {
     final alive = await activePoopers();
 
@@ -255,29 +303,54 @@ class AppDatabase extends _$AppDatabase {
       // 在它前面竖一道"先填名字选头像"的墙，是用最贵的位置解决最便宜的问题。
       // 提示"还能加人"交给主页那条可关闭的提示条。
       final ts = nowEpochMs();
-      final created = await into(poopers).insertReturning(
-        PoopersCompanion.insert(
-          name: '我',
-          isDefault: const Value(true),
-          updatedAtMs: Value(ts),
-        ),
-      );
-      await markSyncOutbox(SyncEntityTypes.pooper, created.id, atMs: ts);
-      return created;
+      try {
+        final created = await into(poopers).insertReturning(
+          PoopersCompanion.insert(
+            name: '我',
+            isDefault: const Value(true),
+            updatedAtMs: Value(ts),
+          ),
+        );
+        await markSyncOutbox(SyncEntityTypes.pooper, created.id, atMs: ts);
+        return created;
+      } catch (e) {
+        if (!_isUniqueConstraintError(e)) rethrow;
+        // 并发写入已抢先插入默认成员：重查并直接复用，避免首启崩溃卡死启动页
+        final retryAlive = await activePoopers();
+        if (retryAlive.isNotEmpty) {
+          final existingDefault =
+              retryAlive.where((p) => p.isDefault).firstOrNull;
+          if (existingDefault != null) return existingDefault;
+          return _promoteFirstAsDefault(retryAlive);
+        }
+        rethrow;
+      }
     }
 
-    final hasDefault = alive.any((p) => p.isDefault);
-    if (!hasDefault) {
-      // 默认那个人被归档了。把剩下最早创建（sortOrder 最小）的提上来。
-      // 默认成员属于纯本地偏好，仅更新本地 isDefault，不推进 updatedAtMs 也不入 Outbox。
-      final next = alive.first;
+    final existingDefault = alive.where((p) => p.isDefault).firstOrNull;
+    if (existingDefault != null) {
+      return existingDefault;
+    }
+
+    return _promoteFirstAsDefault(alive);
+  }
+
+  /// 将活跃列表首位成员提升为默认成员，并处理并发提拔时的唯一索引冲突。
+  Future<Pooper> _promoteFirstAsDefault(List<Pooper> alive) async {
+    // 默认那个人被归档了。把剩下最早创建（sortOrder 最小）的提上来。
+    // 默认成员属于纯本地偏好，仅更新本地 isDefault，不推进 updatedAtMs 也不入 Outbox。
+    final next = alive.first;
+    try {
       await (update(poopers)..where((t) => t.id.equals(next.id))).write(
         const PoopersCompanion(isDefault: Value(true)),
       );
       return next.copyWith(isDefault: true);
+    } catch (e) {
+      if (!_isUniqueConstraintError(e)) rethrow;
+      final retryAlive = await activePoopers();
+      return retryAlive.where((p) => p.isDefault).firstOrNull ??
+          (retryAlive.isNotEmpty ? retryAlive.first : next);
     }
-
-    return alive.firstWhere((p) => p.isDefault);
   }
 
   /// 未归档的屙屎人，按 sortOrder 再按 createdAt 排序。
@@ -302,16 +375,16 @@ class AppDatabase extends _$AppDatabase {
       if (existing == null) return;
 
       final now = DateTime.now();
-      final ts = nextUpdatedAtMs(existing.updatedAtMs);
+      // 双时钟解耦：归档/取消归档仅推进 archiveUpdatedAtMs，绝不推高资料时间戳 updatedAtMs，
+      // 防止离线归档覆写另一端更早修改的新姓名或新头像。
       final archTs = nextUpdatedAtMs(existing.archiveUpdatedAtMs);
       await (update(poopers)..where((t) => t.id.equals(id))).write(
         PoopersCompanion(
           archivedAt: Value(now),
-          updatedAtMs: Value(ts),
           archiveUpdatedAtMs: Value(archTs),
         ),
       );
-      await markSyncOutbox(SyncEntityTypes.pooper, id, atMs: ts);
+      await markSyncOutbox(SyncEntityTypes.pooper, id, atMs: archTs);
 
       if (!existing.isDefault) return;
 
@@ -340,16 +413,14 @@ class AppDatabase extends _$AppDatabase {
       final existing = await (select(poopers)..where((t) => t.id.equals(id)))
           .getSingleOrNull();
       if (existing == null) return;
-      final ts = nextUpdatedAtMs(existing.updatedAtMs);
       final archTs = nextUpdatedAtMs(existing.archiveUpdatedAtMs);
       await (update(poopers)..where((t) => t.id.equals(id))).write(
         PoopersCompanion(
           archivedAt: const Value(null),
-          updatedAtMs: Value(ts),
           archiveUpdatedAtMs: Value(archTs),
         ),
       );
-      await markSyncOutbox(SyncEntityTypes.pooper, id, atMs: ts);
+      await markSyncOutbox(SyncEntityTypes.pooper, id, atMs: archTs);
     });
     unawaited(WidgetSyncManager.sync(this));
   }
@@ -391,14 +462,8 @@ class AppDatabase extends _$AppDatabase {
 
       final allNoteIds = <String>[];
       if (recordIds.isNotEmpty) {
-        // 按 500 分批处理，避免成员记录超过 SQLite 999 变量上限时触发 SqliteException
-        const chunkSize = 500;
-        for (var i = 0; i < recordIds.length; i += chunkSize) {
-          final end = (i + chunkSize < recordIds.length)
-              ? i + chunkSize
-              : recordIds.length;
-          final chunk = recordIds.sublist(i, end);
-
+        // 统一复用 forEachChunk（500 < SQLite 999 变量上限），避免触发 SqliteException
+        await forEachChunk(recordIds, (chunk) async {
           final noteRows = await (select(poopNotes)
                 ..where((t) => t.recordId.isIn(chunk)))
               .get();
@@ -407,23 +472,20 @@ class AppDatabase extends _$AppDatabase {
             if (n.updatedAtMs > maxUpdatedMs) maxUpdatedMs = n.updatedAtMs;
           }
           await (delete(poopNotes)..where((t) => t.recordId.isIn(chunk))).go();
-        }
+        });
       }
 
       final ts = nextUpdatedAtMs(maxUpdatedMs);
 
       // 批量删除 outbox 占位并一次性用多值 SQL 写入全部墓碑，消除数千次 SQLite prepare 开销
       Future<void> clearOutboxInChunks(String entityType, List<String> ids) async {
-        const chunkSize = 500;
-        for (var i = 0; i < ids.length; i += chunkSize) {
-          final end = (i + chunkSize < ids.length) ? i + chunkSize : ids.length;
-          final chunk = ids.sublist(i, end);
+        await forEachChunk(ids, (chunk) async {
           await (delete(syncOutbox)
                 ..where(
                   (t) => t.entityType.equals(entityType) & t.entityId.isIn(chunk),
                 ))
               .go();
-        }
+        });
       }
 
       if (allNoteIds.isNotEmpty) {
@@ -464,6 +526,19 @@ class AppDatabase extends _$AppDatabase {
           'INSERT OR REPLACE INTO sync_tombstones (entity_type, entity_id, deleted_at_ms) VALUES $placeholders',
           variables: vars,
           updates: {syncTombstones},
+        );
+        // 同步将墓碑写入 Outbox 队列（以 tombstone:* 前缀隔离），避免设备时钟回拨时漏推删除
+        final outboxVars = <Variable<Object>>[
+          for (final (eType, eId) in chunk) ...[
+            Variable.withString(SyncEntityTypes.tombstoneOutboxType(eType)),
+            Variable.withString(eId),
+            Variable.withInt(ts),
+          ],
+        ];
+        await customInsert(
+          'INSERT OR REPLACE INTO sync_outbox (entity_type, entity_id, updated_at_ms) VALUES $placeholders',
+          variables: outboxVars,
+          updates: {syncOutbox},
         );
       }
 

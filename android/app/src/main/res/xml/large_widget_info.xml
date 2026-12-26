@@ -5,6 +5,8 @@
     android:description="@string/widget_large_desc"
     android:initialLayout="@layout/widget_large"
     android:minHeight="280dp"
+    android:minResizeHeight="220dp"
+    android:minResizeWidth="220dp"
     android:minWidth="280dp"
     android:previewImage="@drawable/widget_preview_large"
     android:previewLayout="@layout/widget_large"

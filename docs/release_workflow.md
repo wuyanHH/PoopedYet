@@ -58,6 +58,12 @@ flutter build apk --split-per-abi
 - `app-arm64-v8a-release.apk`（主流手机首选）
 - `app-armeabi-v7a-release.apk`（32 位旧设备）
 - `app-x86_64-release.apk`（PC 模拟器）
+- 可选通用包：再执行 `flutter build apk --release` 可生成 `app-release.apk`（归档命名为 `PoopedYet-vX.Y.Z-universal.apk`）。
+
+> **正式签名与 R8 压缩说明**：
+> - `android/app/build.gradle.kts` 的 `release` 构建已启用 R8 代码混淆/压缩（`isMinifyEnabled = true`）与资源裁剪（`isShrinkResources = true`），并通过 `android/app/proguard-rules.pro` 与 `android/app/src/main/res/raw/keep.xml` 保护四大组件及动态查找的 40 个 `ic_pooper_*` 矢量图标。
+> - 若本机存在 `android/key.properties` 及其指向的密钥库文件（均已被 `.gitignore` 忽略，**绝不入库**，请务必离线备份），构建自动使用正式签名；缺失时自动回退至 `debug` 签名以保持干净检出可用。
+> - 首次从旧版 `debug` 签名安装包升级到正式签名包时，Android 会提示签名不一致，需先通过云同步或本地备份保存数据，卸载旧版后再安装新版，后续版本即可平滑覆盖升级。
 
 ---
 
@@ -134,7 +140,7 @@ gh release create vX.Y.Z `
    - 展开“其他架构安装包”，验证备选包列表与体积显示正确，且同样走应用内下载。
 4. **启动自动检查验收**（`lib/src/data/update/auto_update_checker.dart`）：
    - 冷启动约 3 秒后自动请求 GitHub Releases，**无更新/失败时全程静默**；
-   - 距上次检查不足 24 小时时不再发请求（设置页「自动检查更新」副标题会显示上次检查时间）；
+   - 距上次检查不足 6 小时时不再发请求（`AutoUpdateChecker.interval`，设置页「自动检查更新」副标题会显示上次检查时间）；
    - 发现新版本时自动弹出更新弹窗，同一版本只弹一次；
    - 点「跳过此版本，不再自动提醒」后，重启不再为该版本弹窗；
    - 关闭设置页「自动检查更新」开关后，冷启动不再自动发请求，仅保留手动检查。

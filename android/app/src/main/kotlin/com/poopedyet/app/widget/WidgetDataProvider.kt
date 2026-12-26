@@ -33,9 +33,6 @@ object WidgetDataProvider {
     @Volatile
     private var cachedSnapshot: JSONObject? = null
 
-    @Volatile
-    private var cachedRawJson: String? = null
-
     // ───────────────────────────── 通知样式配置 ─────────────────────────────
 
     fun setLiveNotificationStyle(context: Context, style: String) {
@@ -61,7 +58,6 @@ object WidgetDataProvider {
 
         synchronized(snapshotLock) {
             cachedSnapshot = parsed
-            cachedRawJson = jsonStr
         }
 
         val sp: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -89,7 +85,6 @@ object WidgetDataProvider {
             val parsed = JSONObject(raw)
             synchronized(snapshotLock) {
                 cachedSnapshot = parsed
-                cachedRawJson = raw
             }
             parsed
         } catch (e: Exception) {
@@ -201,7 +196,7 @@ object WidgetDataProvider {
             val ids = appWidgetManager.getAppWidgetIds(provider)
             for (id in ids) {
                 val boundId = getWidgetPooperId(context, id)
-                val boundMember = findMember(familyMembers, boundId)
+                val boundMember = WidgetRenderHelper.findMember(familyMembers, boundId)
                 val effective = boundMember ?: defaultPooper
 
                 result.put(
@@ -217,14 +212,5 @@ object WidgetDataProvider {
             }
         }
         return result
-    }
-
-    private fun findMember(familyMembers: JSONArray?, id: String?): JSONObject? {
-        if (familyMembers == null || id == null) return null
-        for (i in 0 until familyMembers.length()) {
-            val m = familyMembers.optJSONObject(i) ?: continue
-            if (m.optString("id", "") == id) return m
-        }
-        return null
     }
 }

@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS poopers (
   sort_order INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
+  archive_updated_at INTEGER NOT NULL DEFAULT 0,
   seq INTEGER NOT NULL
 );
 

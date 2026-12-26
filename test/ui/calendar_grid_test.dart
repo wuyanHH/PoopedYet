@@ -280,7 +280,7 @@ void main() {
           matching: find.text('26'),
         ),
       );
-      expect(text.style!.fontSize, 14.5,
+      expect(text.style!.fontSize, 13.5,
           reason: '基准字号写在 style 里，实际渲染尺寸由 textScaler 乘出来');
 
       // ⚠ 要从**格子内部**往上读 MediaQuery ——
@@ -289,7 +289,7 @@ void main() {
       final inner = MediaQuery.textScalerOf(
         tester.element(find.byType(DayCell).first),
       );
-      expect(inner.scale(14.5), closeTo(14.5 * 1.25, 0.01));
+      expect(inner.scale(13.5), closeTo(13.5 * 1.25, 0.01));
     });
 
     testWidgets('系统字号 2.0× 时网格内部只跟到 1.3×', (tester) async {
@@ -303,21 +303,74 @@ void main() {
       final inner = MediaQuery.textScalerOf(
         tester.element(find.byType(DayCell).first),
       );
-      expect(inner.scale(14.5), closeTo(14.5 * kMaxSystemScale, 0.01),
+      expect(inner.scale(13.5), closeTo(13.5 * kMaxSystemScale, 0.01),
           reason: '2.0× 必须被钳到 1.3×，否则 6 行月份会把记录列表挤没');
     });
+
+    for (final scale in [1.0, 1.3, 1.5]) {
+      testWidgets('窄屏（360px）两位数日期 + 休/班角标在 $scale× 字号下不越界', (tester) async {
+        // 模拟 360dp 宽手机上的 CalendarGrid 实际可用宽度（扣除卡片外边距与内边距共 32px）
+        await tester.pumpWidget(MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 328,
+                child: MediaQuery(
+                  data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+                  child: CalendarGrid(
+                    days: weekDaysOf(DateTime(2026, 10, 10), WeekStart.monday),
+                    view: CalendarViewState(
+                      selectedDate: DateTime(2026, 10, 7),
+                      visibleMonth: DateTime(2026, 10, 1),
+                      mode: CalendarMode.week,
+                    ),
+                    settings: const Settings(),
+                    badges: const {},
+                    holidays: const {
+                      '2026-10-10': Holiday(
+                        date: '2026-10-10',
+                        name: '国庆节',
+                        isOffDay: false,
+                      ),
+                    },
+                    today: DateTime(2026, 10, 7),
+                    weekMode: true,
+                    onSelectDay: (_) {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        final tagFinder = find.text('班');
+        final cellFinder = find.ancestor(
+          of: tagFinder,
+          matching: find.byType(DayCell),
+        );
+        final tagRect = tester.getRect(tagFinder);
+        final cellRect = tester.getRect(cellFinder);
+
+        expect(tagRect.right, lessThanOrEqualTo(cellRect.right),
+            reason: '$scale× 字号下「班」角标超出日期卡片右边界');
+        expect(tester.takeException(), isNull);
+      });
+    }
   });
 
   group('布局计算（纯函数）', () {
-    test('1.0 到 1.3 倍都不需要撑高格子', () {
-      for (final s in [1.0, 1.15, 1.25, 1.3]) {
+    test('0.9 与 1.0 倍率维持 53px 紧凑基准格高（不无谓撑高也不缩扁）', () {
+      for (final s in [0.9, 1.0]) {
         expect(cellHeightFor(s), kBaseCellHeight,
-            reason: '$s× 时 58px 就够了，不该无谓地撑高');
+            reason: '$s× 时 53px 恰好容纳日期行与 2 个屙屎人胶囊');
       }
     });
 
-    test('超过约 1.35 倍才需要撑高', () {
-      expect(cellHeightFor(1.5), greaterThan(kBaseCellHeight));
+    test('字号放大时严格按需单调撑高', () {
+      expect(cellHeightFor(1.15), greaterThan(kBaseCellHeight));
+      expect(cellHeightFor(1.3), greaterThan(cellHeightFor(1.15)));
+      expect(cellHeightFor(1.5), greaterThan(cellHeightFor(1.3)));
       expect(cellHeightFor(2.0), greaterThan(cellHeightFor(1.5)));
     });
 
