@@ -70,6 +70,7 @@ internal class BackupChannelHandler(activity: Activity) {
             "shareFile" -> shareFile(
                 filePath = call.argument<String>("filePath"),
                 title = call.argument<String>("title") ?: "分享备份文件",
+                mimeType = call.argument<String>("mimeType") ?: "application/json",
                 result = result,
             )
             "pickFile" -> pickFile(result)
@@ -90,7 +91,12 @@ internal class BackupChannelHandler(activity: Activity) {
         }
     }
 
-    private fun shareFile(filePath: String?, title: String, result: MethodChannel.Result) {
+    private fun shareFile(
+        filePath: String?,
+        title: String,
+        mimeType: String,
+        result: MethodChannel.Result,
+    ) {
         if (filePath == null) {
             result.error("INVALID_ARG", "filePath is null", null)
             return
@@ -134,9 +140,9 @@ internal class BackupChannelHandler(activity: Activity) {
                 }
 
                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = "application/json"
+                    type = mimeType.ifBlank { "application/json" }
                     putExtra(Intent.EXTRA_STREAM, contentUri)
-                    clipData = ClipData.newRawUri("backup", contentUri)
+                    clipData = ClipData.newRawUri("export", contentUri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
 

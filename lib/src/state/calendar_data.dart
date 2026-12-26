@@ -170,11 +170,11 @@ final holidayStatsProvider =
 final bootstrapProvider = FutureProvider<void>((ref) async {
   final db = ref.watch(databaseProvider);
   await db.ensureDefaultPooper();
-  // 延迟 1200ms 再同步桌面小组件快照，避免冷启动第 1 秒抢占启动页动画主线程；
+  // 延迟 500ms 再同步桌面小组件快照，错开主页首帧渲染；
   // 仅对真实生产库开启，并挂在 ref.onDispose 上取消，防止测试环境残留挂起 Timer。
   if (db.enableWidgetSync) {
     final timer = Timer(
-      const Duration(milliseconds: 1200),
+      const Duration(milliseconds: 500),
       () => unawaited(WidgetSyncManager.sync(db)),
     );
     ref.onDispose(timer.cancel);

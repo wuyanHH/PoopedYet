@@ -4,7 +4,8 @@
     <style name="LaunchTheme" parent="@android:style/Theme.Black.NoTitleBar">
         <item name="android:windowSplashScreenBackground">@color/splash_background</item>
         <!-- 使用 5 套规范密度超清居中图标（288dp 画布内居中 220dp），与 Flutter 暗色启动页首帧像素级原位无缝接力 -->
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_icon</item>
+        <!-- 使用 1dp 全透明占位图彻底隐藏系统中心图标，避免留空时回退展示桌面 ic_launcher -->
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_transparent_icon</item>
         <item name="android:windowSplashScreenAnimationDuration">0</item>
         <item name="android:windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
         <!-- 与 values-v31 保持一致使用纯色底，避免 SplashScreen API 与 windowBackground 双层叠图 -->

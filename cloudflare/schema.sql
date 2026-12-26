@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS poop_records (
   started_at INTEGER NOT NULL,
   ended_at INTEGER,
   end_unknown INTEGER NOT NULL DEFAULT 0,
+  bristol_type INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   seq INTEGER NOT NULL

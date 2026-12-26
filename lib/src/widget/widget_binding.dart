@@ -4,6 +4,55 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+/// 一键添加桌面小组件（`requestPinAppWidget`）的结构化结果。
+@immutable
+class WidgetPinRequestResult {
+  const WidgetPinRequestResult({
+    required this.supported,
+    required this.requested,
+    this.manufacturer = '',
+    this.launcherPackage = '',
+    this.isVivoOriginOs = false,
+    this.mayNeedShortcutPermission = false,
+  });
+
+  factory WidgetPinRequestResult.fromRaw(Object? raw) {
+    if (raw is bool) {
+      return WidgetPinRequestResult(supported: raw, requested: raw);
+    }
+    if (raw is Map) {
+      return WidgetPinRequestResult(
+        supported: raw['supported'] as bool? ?? false,
+        requested: raw['requested'] as bool? ?? false,
+        manufacturer: raw['manufacturer'] as String? ?? '',
+        launcherPackage: raw['launcherPackage'] as String? ?? '',
+        isVivoOriginOs: raw['isVivoOriginOs'] as bool? ?? false,
+        mayNeedShortcutPermission:
+            raw['mayNeedShortcutPermission'] as bool? ?? false,
+      );
+    }
+    return const WidgetPinRequestResult(supported: false, requested: false);
+  }
+
+  /// 系统版本及当前桌面是否声明支持 `requestPinAppWidget`。
+  final bool supported;
+
+  /// 是否已成功向系统桌面发起添加请求（注意：部分国产 ROM 会返回 true 但静默拦截弹窗）。
+  final bool requested;
+
+  /// 设备厂商名（如 vivo / Xiaomi / OPPO）。
+  final String manufacturer;
+
+  /// 当前默认桌面包名。
+  final String launcherPackage;
+
+  /// 是否为 vivo / iQOO（OriginOS），其系统策略仅允许原子组件库认证应用直添，与快捷方式权限无关。
+  final bool isVivoOriginOs;
+
+  /// 是否属于常见限制「桌面快捷方式」权限的国产 ROM（不含 vivo）。
+  final bool mayNeedShortcutPermission;
+}
+
 /// 桌面上一个已放置的小组件实例的成员绑定。
 ///
 /// 每个实例各自绑定一位屙屎人：同一个「2×2 撕历」放两个，
@@ -99,17 +148,39 @@ class WidgetBindingService {
 
   /// 请求把某一款小组件钉到桌面（`AppWidgetManager.requestPinAppWidget`）。
   ///
-  /// 返回 `false` 表示系统版本低于 Android 8.0，或当前启动器不支持该能力 ——
-  /// 两种情况下调用方都应引导用户手动长按桌面添加。
-  Future<bool> requestPin(String type) async {
+  /// 返回结构化结果，便于上层区分「系统不支持」「发起成功但被 ROM 静默拦截」等场景，
+  /// 并在必要时引导用户手动添加或前往系统权限页开启「桌面快捷方式」。
+  Future<WidgetPinRequestResult> requestPin(String type) async {
     try {
-      final pinned = await _channel.invokeMethod<bool>(
+      final raw = await _channel.invokeMethod<Object?>(
         'requestPinWidget',
         {'type': type},
       );
-      return pinned ?? false;
+      return WidgetPinRequestResult.fromRaw(raw);
     } catch (e) {
       if (kDebugMode) debugPrint('[WIDGET-BINDING] 请求固定小组件失败: $e');
+      return const WidgetPinRequestResult(supported: false, requested: false);
+    }
+  }
+
+  /// 打开本应用的系统应用详情页（用于引导用户开启「桌面快捷方式」等权限）。
+  Future<bool> openAppDetailsSettings() async {
+    try {
+      final opened = await _channel.invokeMethod<bool>('openAppDetailsSettings');
+      return opened ?? false;
+    } catch (e) {
+      if (kDebugMode) debugPrint('[WIDGET-BINDING] 打开应用详情设置失败: $e');
+      return false;
+    }
+  }
+
+  /// 直接切回手机系统桌面，方便用户双指捏合 / 长按添加小组件。
+  Future<bool> goToHomeScreen() async {
+    try {
+      final opened = await _channel.invokeMethod<bool>('goToHomeScreen');
+      return opened ?? false;
+    } catch (e) {
+      if (kDebugMode) debugPrint('[WIDGET-BINDING] 切回系统桌面失败: $e');
       return false;
     }
   }

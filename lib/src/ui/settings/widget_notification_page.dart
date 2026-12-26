@@ -9,6 +9,7 @@ import '../../providers.dart';
 import '../../state/settings.dart';
 import '../../theme/tokens.dart';
 import '../../widget/widget_snapshot_service.dart';
+import '../widgets/app_notice.dart';
 import '../widgets/settings_widgets.dart';
 
 /// 实时灵动胶囊通知设置页。
@@ -113,6 +114,53 @@ class _WidgetNotificationPageState extends ConsumerState<WidgetNotificationPage>
 
     final db = ref.read(databaseProvider);
     await WidgetSyncManager.sync(db);
+  }
+
+  Future<void> _handleAddQuickTile() async {
+    unawaited(HapticFeedback.lightImpact());
+    try {
+      final res =
+          await _channel.invokeMethod<String>('requestAddQuickSettingsTile');
+      if (!mounted) return;
+      switch (res) {
+        case 'added':
+          showAppNotice(
+            context,
+            tone: AppNoticeTone.success,
+            title: '已添加「屙了么」快捷磁贴',
+            subtitle: '下拉控制中心即可一键开屙或结束打卡',
+          );
+        case 'already_added':
+          showAppNotice(
+            context,
+            tone: AppNoticeTone.info,
+            title: '快捷磁贴已在控制中心中',
+          );
+        case 'unsupported':
+          showAppNotice(
+            context,
+            tone: AppNoticeTone.info,
+            title: '请手动添加快捷磁贴',
+            subtitle: '下拉状态栏 → 点击编辑 → 拖入「屙了么」',
+          );
+        case 'dismissed':
+          break;
+        default:
+          showAppNotice(
+            context,
+            tone: AppNoticeTone.warning,
+            title: '未能唤起添加弹窗，请手动拖入「屙了么」磁贴',
+          );
+      }
+    } catch (_) {
+      if (!mounted) return;
+      showAppNotice(
+        context,
+        tone: AppNoticeTone.info,
+        title: '请手动添加快捷磁贴',
+        subtitle: '下拉状态栏 → 点击编辑 → 拖入「屙了么」',
+      );
+    }
   }
 
   @override
@@ -247,7 +295,27 @@ class _WidgetNotificationPageState extends ConsumerState<WidgetNotificationPage>
             ),
           ],
 
-          // ---------------- 3. 厂商系统适配原理与常见问题 ----------------
+          // ---------------- 3. 下拉控制中心快捷磁贴 ----------------
+          const SettingsSectionLabel('下拉控制中心快捷磁贴'),
+          SettingsCard(
+            children: [
+              SettingsRow(
+                leading: LucideIcons.layoutGrid,
+                leadingColor: t.brandInk,
+                leadingBackground: t.brandSoft,
+                title: '添加「屙了么」快捷磁贴',
+                subtitle: '无需打开 App，任意界面下拉控制中心即可一键开屙 / 结束打卡',
+                trailing: Icon(
+                  LucideIcons.plusCircle,
+                  size: 18,
+                  color: t.brandInk,
+                ),
+                onTap: () => unawaited(_handleAddQuickTile()),
+              ),
+            ],
+          ),
+
+          // ---------------- 4. 厂商系统适配原理与常见问题 ----------------
           const SettingsSectionLabel('各系统胶囊与原子岛适配说明'),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),

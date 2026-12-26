@@ -83,6 +83,12 @@ class PoopRecords extends Table {
   /// 不变式：`endedAt != null ⇒ endUnknown == false`。
   BoolColumn get endUnknown => boolean().withDefault(const Constant(false))();
 
+  /// 布里斯托大便分类法分型（可选，`1..7` 或 `NULL`）。
+  ///
+  /// 1~2 偏干 / 3~5 正常理想 / 6~7 偏稀。留空不影响快速打卡体验，
+  /// 旧版备份与未升级的同步端缺省时统一按 `NULL` 兼容处理。
+  IntColumn get bristolType => integer().nullable()();
+
   DateTimeColumn get createdAt => dateTime().clientDefault(DateTime.now)();
 
   /// 最后一次业务修改时间戳（UTC 毫秒），用于 v2 多端增量同步 LWW 裁决。

@@ -20,7 +20,8 @@ class BrandHeaderBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 纯透明背景，与启动页图标完全一致，无任何有色方框、边框或阴影包袱
+    final cachePx = (size * MediaQuery.devicePixelRatioOf(context)).round();
+    // 纯透明背景，无任何有色方框、边框或阴影包袱；按实际渲染像素解码，避免整张 768px 原图驻留纹理内存
     return SizedBox(
       width: size,
       height: size,
@@ -28,6 +29,7 @@ class BrandHeaderBadge extends StatelessWidget {
         'assets/images/splash_logo_transparent.webp',
         width: size,
         height: size,
+        cacheWidth: cachePx > 0 ? cachePx : null,
         fit: BoxFit.contain,
       ),
     );

@@ -21,6 +21,7 @@ import '../widgets/poop_button_icon.dart';
 import '../widgets/pooper_picker.dart';
 import '../widgets/sheet_shell.dart';
 import '../widgets/time_card.dart';
+import 'bristol_selector.dart';
 import 'note_composer.dart';
 import 'pick_datetime.dart';
 import 'record_form_widgets.dart';
@@ -276,6 +277,13 @@ class _BackfillSheetState extends ConsumerState<BackfillSheet> {
             ),
             const SizedBox(height: 18),
 
+            // ---------------- 便便形态（布里斯托七型） ----------------
+            BristolSelector(
+              value: _bristolType,
+              onChanged: (v) => setState(() => _bristolType = v),
+            ),
+            const SizedBox(height: 18),
+
             // ---------------- 便便感受 ----------------
             RecordTopicSection(
               title: '便便感受',
@@ -340,6 +348,9 @@ class _BackfillSheetState extends ConsumerState<BackfillSheet> {
 
   /// 选中的排便主题
   final Set<String> _selectedTopics = {};
+
+  /// 选中的布里斯托分型（可选 1~7）
+  int? _bristolType;
 
   bool get _canSave => _pooperId != null && !_saving;
 
@@ -440,6 +451,7 @@ class _BackfillSheetState extends ConsumerState<BackfillSheet> {
         startedAt: cleanStart,
         endedAt: cleanEnd,
         endUnknown: cleanEnd == null,
+        bristolType: _bristolType,
       );
       // 先写入排便主题（批量插入过程中跳过逐条小组件推流，全部完成后统一推送一次）
       for (final topic in _selectedTopics) {

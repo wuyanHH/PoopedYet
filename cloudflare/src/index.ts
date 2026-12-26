@@ -38,6 +38,7 @@ export interface SyncRecordPayload {
   startedAtMs: number;
   endedAtMs?: number | null;
   endUnknown: boolean;
+  bristolType?: number | null;
   createdAtMs: number;
   updatedAtMs: number;
 }
@@ -279,6 +280,13 @@ function asOptionalInt(v: unknown): number | null {
   return typeof v === 'number' && Number.isFinite(v) ? Math.trunc(v) : null;
 }
 
+/** 规整布里斯托分型：仅接受 1~7 的有限整数，其余一律按 null 处理。 */
+function asOptionalBristolType(v: unknown): number | null {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return null;
+  const n = Math.trunc(v);
+  return n >= 1 && n <= 7 ? n : null;
+}
+
 function asNonEmptyString(v: unknown): string | null {
   return typeof v === 'string' && v.trim().length > 0 ? v : null;
 }
@@ -287,16 +295,17 @@ function asOptionalString(v: unknown): string | null {
   return typeof v === 'string' ? v : null;
 }
 
-/** 兼容存量 D1 数据库：按实例按需安全补齐 poopers.archive_updated_at 列。 */
+/** 兼容存量 D1 数据库：按实例按需安全补齐增量列（各列独立 try/catch 避免前一列已存在时跳过后续列）。 */
 const upgradedDbs = new WeakSet<object>();
 async function ensureSchemaUpgraded(db: D1Database): Promise<void> {
   if (upgradedDbs.has(db as unknown as object)) return;
+  await db
+    .prepare(
+      'CREATE TABLE IF NOT EXISTS sync_inflight (seq INTEGER PRIMARY KEY, created_at INTEGER NOT NULL)',
+    )
+    .run();
+
   try {
-    await db
-      .prepare(
-        'CREATE TABLE IF NOT EXISTS sync_inflight (seq INTEGER PRIMARY KEY, created_at INTEGER NOT NULL)',
-      )
-      .run();
     await db
       .prepare('ALTER TABLE poopers ADD COLUMN archive_updated_at INTEGER NOT NULL DEFAULT 0')
       .run();
@@ -311,6 +320,18 @@ async function ensureSchemaUpgraded(db: D1Database): Promise<void> {
       throw e;
     }
   }
+
+  try {
+    await db
+      .prepare('ALTER TABLE poop_records ADD COLUMN bristol_type INTEGER')
+      .run();
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (!msg.toLowerCase().includes('duplicate column')) {
+      throw e;
+    }
+  }
+
   upgradedDbs.add(db as unknown as object);
 }
 
@@ -391,7 +412,7 @@ async function handlePull(db: D1Database, url: URL): Promise<Response> {
         .bind(effectiveSince, pageMaxSeq),
       db
         .prepare(
-          'SELECT id, pooper_id, started_at, ended_at, end_unknown, created_at, updated_at FROM poop_records WHERE seq > ? AND seq <= ? ORDER BY seq ASC, id ASC',
+          'SELECT id, pooper_id, started_at, ended_at, end_unknown, bristol_type, created_at, updated_at FROM poop_records WHERE seq > ? AND seq <= ? ORDER BY seq ASC, id ASC',
         )
         .bind(effectiveSince, pageMaxSeq),
       db
@@ -431,6 +452,7 @@ async function handlePull(db: D1Database, url: URL): Promise<Response> {
       startedAtMs: Number(r.started_at),
       endedAtMs: r.ended_at == null ? null : Number(r.ended_at),
       endUnknown: Number(r.end_unknown) === 1,
+      bristolType: r.bristol_type == null ? null : asOptionalBristolType(Number(r.bristol_type)),
       createdAtMs: Number(r.created_at),
       updatedAtMs: Number(r.updated_at),
     })),
@@ -713,6 +735,7 @@ async function handlePush(db: D1Database, request: Request): Promise<Response> {
     const startedAtMs = asFiniteInt(raw.startedAtMs, nowMs);
     const endedAtMs = asOptionalInt(raw.endedAtMs);
     const endUnknown = endedAtMs != null ? false : Boolean(raw.endUnknown);
+    const bristolType = asOptionalBristolType(raw.bristolType);
     const createdAtMs = asFiniteInt(raw.createdAtMs, startedAtMs);
     const updatedAtMs = asFiniteInt(raw.updatedAtMs, createdAtMs);
 
@@ -722,9 +745,9 @@ async function handlePush(db: D1Database, request: Request): Promise<Response> {
       db
         .prepare(
           `INSERT INTO poop_records (
-             id, pooper_id, started_at, ended_at, end_unknown, created_at, updated_at, seq
+             id, pooper_id, started_at, ended_at, end_unknown, bristol_type, created_at, updated_at, seq
            )
-           SELECT ?, ?, ?, ?, ?, ?, ?, ?
+           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
            WHERE NOT EXISTS (
              SELECT 1 FROM sync_tombstones t
              WHERE (t.entity_type = 'record' AND t.entity_id = ? AND t.deleted_at >= ?)
@@ -735,6 +758,7 @@ async function handlePush(db: D1Database, request: Request): Promise<Response> {
              started_at = excluded.started_at,
              ended_at = excluded.ended_at,
              end_unknown = excluded.end_unknown,
+             bristol_type = excluded.bristol_type,
              updated_at = excluded.updated_at,
              seq = excluded.seq
            WHERE excluded.updated_at > poop_records.updated_at`,
@@ -745,6 +769,7 @@ async function handlePush(db: D1Database, request: Request): Promise<Response> {
           startedAtMs,
           endedAtMs,
           endUnknown ? 1 : 0,
+          bristolType,
           createdAtMs,
           updatedAtMs,
           batchSeq,

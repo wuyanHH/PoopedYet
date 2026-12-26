@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
-    <!-- 桌面图标背景色已与启动页底色解耦：浅色暖纸 #FAF5EC / 深色深纸 #191614，随 Android 系统深浅色模式切换 -->
-    <solid android:color="@color/ic_launcher_background" />
+    <!-- 桌面图标固定采用品牌暖纸微渐变（左上 #FFFBF4 → 右下 #EFE4D2），日夜统一高辨识度 -->
+    <gradient
+        android:angle="315"
+        android:startColor="#FFFBF4"
+        android:endColor="#EFE4D2"
+        android:type="linear" />
 </shape>

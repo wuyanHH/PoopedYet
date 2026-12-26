@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
+import com.poopedyet.app.service.PoopTileService
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
@@ -63,11 +64,12 @@ object WidgetDataProvider {
         val sp: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         sp.edit().putString(KEY_SNAPSHOT, jsonStr).apply()
 
-        // 异步触发所有已安装小组件的主动刷新，避免主线程同步解码头像 Bitmap 引起掉帧
+        // 异步触发所有已安装小组件与控制中心快捷磁贴的主动刷新，避免主线程同步解码头像 Bitmap 引起掉帧
         val appContext = context.applicationContext
         widgetUpdateExecutor.execute {
             runCatching { triggerUpdateAll(appContext) }
                 .onFailure { Log.e("WidgetDataProvider", "异步刷新小组件失败", it) }
+            runCatching { PoopTileService.requestRefresh(appContext) }
         }
     }
 

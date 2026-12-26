@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:drift/drift.dart';
 
+import '../domain/bristol_scale.dart';
 import '../widget/widget_snapshot_service.dart';
 import 'database.dart';
 import 'tables.dart';
@@ -168,6 +169,37 @@ extension RecordEdits on AppDatabase {
       return const EditOk();
     });
     if (res is EditOk) {
+      unawaited(WidgetSyncManager.sync(this));
+    }
+    return res;
+  }
+
+  /// 更新一条记录的布里斯托分型（传 `null` 或越界值表示清除分型）。
+  ///
+  /// 立即落库并推入 `syncOutbox` 以同步到云端，同时刷新小组件快照。
+  Future<RecordEditResult> updateBristolType(
+    String id,
+    int? bristolType,
+  ) async {
+    final safe = sanitizeBristolType(bristolType);
+    var changed = false;
+    final res = await transaction<RecordEditResult>(() async {
+      final rec = await _find(id);
+      if (rec == null) return const EditOk();
+      if (sanitizeBristolType(rec.bristolType) == safe) return const EditOk();
+
+      final ts = nextUpdatedAtMs(rec.updatedAtMs);
+      await (update(poopRecords)..where((t) => t.id.equals(id))).write(
+        PoopRecordsCompanion(
+          bristolType: Value(safe),
+          updatedAtMs: Value(ts),
+        ),
+      );
+      await markSyncOutbox(SyncEntityTypes.record, id, atMs: ts);
+      changed = true;
+      return const EditOk();
+    });
+    if (changed && res is EditOk) {
       unawaited(WidgetSyncManager.sync(this));
     }
     return res;

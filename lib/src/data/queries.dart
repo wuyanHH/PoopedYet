@@ -227,6 +227,22 @@ extension CalendarQueries on AppDatabase {
     return hydrate(recs);
   }
 
+  /// 不带分页上限的全量筛选查询，专供「统计视图」聚合与「CSV 导出」使用。
+  Future<List<RecordDetail>> searchRecordsAll(HistoryFilter filter) async {
+    final ids = await _matchingRecordIds(filter, limit: null);
+    if (ids.isEmpty) return const [];
+
+    final recs = <PoopRecord>[];
+    await forEachChunk(ids, (chunk) async {
+      recs.addAll(
+        await (select(poopRecords)..where((t) => t.id.isIn(chunk))).get(),
+      );
+    });
+    recs.sort((a, b) => b.startedAt.compareTo(a.startedAt));
+
+    return hydrate(recs);
+  }
+
   /// 当前筛选条件下的**总条数**（用来显示「共 N 条」）。
   ///
   /// 和 [searchRecords] 分开，是因为后者有 limit ——

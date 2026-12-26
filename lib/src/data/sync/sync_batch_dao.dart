@@ -103,6 +103,7 @@ extension _SyncBatchDao on SyncService {
           startedAt: r.startedAt,
           endedAt: drift.Value(endedAt),
           endUnknown: drift.Value(endUnknown),
+          bristolType: drift.Value(sanitizeBristolType(r.bristolType)),
           createdAt: drift.Value(r.createdAt),
           updatedAtMs: drift.Value(r.updatedAtMs),
         ),
@@ -289,18 +290,19 @@ extension _SyncBatchDao on SyncService {
   ) async {
     if (items.isEmpty) return;
     await db.forEachChunk(items, (chunk) async {
-      final ph = List.filled(chunk.length, '(?, ?, ?, ?, ?, ?, ?)').join(',');
+      final ph = List.filled(chunk.length, '(?, ?, ?, ?, ?, ?, ?, ?)').join(',');
       // 严禁使用 INSERT OR REPLACE：SQLite 主键冲突时 INSERT OR REPLACE 等价于 DELETE + INSERT，
       // 在 PRAGMA foreign_keys = ON 且 poop_notes.record_id 为 ON DELETE CASCADE 下会物理删光全部历史备注！
       await db.customInsert(
         'INSERT INTO poop_records '
-        '(id, pooper_id, started_at, ended_at, end_unknown, created_at, updated_at_ms) '
+        '(id, pooper_id, started_at, ended_at, end_unknown, bristol_type, created_at, updated_at_ms) '
         'VALUES $ph '
         'ON CONFLICT(id) DO UPDATE SET '
         'pooper_id = excluded.pooper_id, '
         'started_at = excluded.started_at, '
         'ended_at = excluded.ended_at, '
         'end_unknown = excluded.end_unknown, '
+        'bristol_type = excluded.bristol_type, '
         'created_at = excluded.created_at, '
         'updated_at_ms = excluded.updated_at_ms',
         variables: [
@@ -312,13 +314,16 @@ extension _SyncBatchDao on SyncService {
                 ? const drift.Variable<Object>(null)
                 : drift.Variable.withInt(r.endedAt.value!.millisecondsSinceEpoch ~/ 1000),
             drift.Variable.withBool(r.endUnknown.value),
+            r.bristolType.value == null
+                ? const drift.Variable<Object>(null)
+                : drift.Variable.withInt(r.bristolType.value!),
             drift.Variable.withInt(r.createdAt.value.millisecondsSinceEpoch ~/ 1000),
             drift.Variable.withInt(r.updatedAtMs.value),
           ],
         ],
         updates: {db.poopRecords},
       );
-    }, chunkSize: 120);
+    }, chunkSize: 110);
   }
 
   Future<void> _bulkUpsertNotes(

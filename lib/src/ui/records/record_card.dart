@@ -9,6 +9,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../data/database.dart';
 import '../../data/queries.dart';
+import '../../domain/bristol_scale.dart';
 import '../../domain/record_state.dart';
 import '../../state/calendar_data.dart';
 import '../../theme/tokens.dart';
@@ -18,6 +19,7 @@ import '../widgets/ongoing_poop_badge.dart';
 import '../widgets/poop_button_icon.dart';
 import '../widgets/pooper_avatar.dart';
 import 'active_minute_ticker.dart';
+import 'bristol_selector.dart';
 
 /// 一条记录的卡片。
 ///
@@ -405,19 +407,30 @@ class _RecordCardState extends ConsumerState<RecordCard>
                                 ],
                               ),
                               const SizedBox(height: 2),
-                              // 起止时间主行（跨天记录标注「次日」或「+N天」，避免跨日显示产生误解）
-                              _TimeRow(
-                                start: hhmm(r.startedAt),
-                                end: r.endedAt != null
-                                    ? endLabelWithDayOffset(
-                                        r.startedAt,
-                                        r.endedAt!,
-                                        timeText:
-                                            endLabel(r, now: effectiveNow),
-                                      )
-                                    : endLabel(r, now: effectiveNow),
-                                state: state,
-                                accent: accent,
+                              // 起止时间主行（跨天记录标注「次日」或「+N天」，有分型时跟一颗极简微徽章）
+                              Row(
+                                children: [
+                                  Flexible(
+                                    child: _TimeRow(
+                                      start: hhmm(r.startedAt),
+                                      end: r.endedAt != null
+                                          ? endLabelWithDayOffset(
+                                              r.startedAt,
+                                              r.endedAt!,
+                                              timeText:
+                                                  endLabel(r, now: effectiveNow),
+                                            )
+                                          : endLabel(r, now: effectiveNow),
+                                      state: state,
+                                      accent: accent,
+                                    ),
+                                  ),
+                                  if (sanitizeBristolType(r.bristolType) !=
+                                      null) ...[
+                                    const SizedBox(width: 6),
+                                    BristolMiniBadge(type: r.bristolType!),
+                                  ],
+                                ],
                               ),
                             ],
                           ),
@@ -921,16 +934,21 @@ class _TimeRow extends StatelessWidget {
     }
 
     return Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
         Text(start, style: timeStyle),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 5),
           child: Icon(LucideIcons.arrowRight, size: 12, color: t.ink4),
         ),
-        Text(
-          end,
-          style: timeStyle.copyWith(
-            color: state == RecordState.done ? t.ink2 : accent,
+        Flexible(
+          child: Text(
+            end,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: timeStyle.copyWith(
+              color: state == RecordState.done ? t.ink2 : accent,
+            ),
           ),
         ),
       ],

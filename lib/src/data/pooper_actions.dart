@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:drift/drift.dart';
 
+import '../domain/bristol_scale.dart';
 import '../widget/widget_binding.dart';
 import '../widget/widget_snapshot_service.dart';
 import 'database.dart';
@@ -294,6 +295,7 @@ extension PooperActions on AppDatabase {
             startedAt: Value(r.startedAt),
             endedAt: Value(effectiveEndedAt),
             endUnknown: Value(effectiveEndUnknown),
+            bristolType: Value(sanitizeBristolType(r.bristolType)),
             createdAt: Value(r.createdAt),
             updatedAtMs: Value(recTs),
           ),

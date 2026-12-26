@@ -9,7 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'state/settings.dart';
 import 'state/sync_state.dart';
 import 'theme/tokens.dart';
-import 'ui/splash/splash_screen.dart';
+import 'ui/home_page.dart';
 import 'ui/widgets/smooth_page_route.dart';
 
 /// 应用根组件。
@@ -77,7 +77,7 @@ class PoopedYetApp extends ConsumerWidget {
       theme: _buildTheme(lightTokens, Brightness.light),
       darkTheme: _buildTheme(darkTokens, Brightness.dark),
       themeMode: themeMode.toFlutterThemeMode(),
-      home: const SplashScreen(),
+      home: const HomePage(),
       ),
     );
   }

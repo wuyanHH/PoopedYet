@@ -907,7 +907,7 @@ abstract final class SyncMerger {
       for (final r in snapshot.records)
         'R|${r.id}|${r.pooperId}|${_epochMillis(r.startedAt)}|'
             '${r.endedAt == null ? -1 : _epochMillis(r.endedAt!)}|'
-            '${r.endUnknown ? 1 : 0}|${r.updatedAtMs}',
+            '${r.endUnknown ? 1 : 0}|${r.bristolType ?? 0}|${r.updatedAtMs}',
       for (final n in snapshot.notes)
         'N|${n.id}|${n.recordId}|'
             '${_epochMillis(n.notedAt)}|${n.content}|${n.updatedAtMs}',
@@ -994,9 +994,9 @@ BackupRecord _mergeRecord({
     local.updatedAtMs,
     remote.updatedAtMs,
     localTie:
-        '${local.pooperId}|${_epochSeconds(local.startedAt)}|${local.endedAt == null ? -1 : _epochSeconds(local.endedAt!)}|${local.endUnknown}',
+        '${local.pooperId}|${_epochSeconds(local.startedAt)}|${local.endedAt == null ? -1 : _epochSeconds(local.endedAt!)}|${local.endUnknown}|${local.bristolType ?? 0}',
     remoteTie:
-        '${remote.pooperId}|${_epochSeconds(remote.startedAt)}|${remote.endedAt == null ? -1 : _epochSeconds(remote.endedAt!)}|${remote.endUnknown}',
+        '${remote.pooperId}|${_epochSeconds(remote.startedAt)}|${remote.endedAt == null ? -1 : _epochSeconds(remote.endedAt!)}|${remote.endUnknown}|${remote.bristolType ?? 0}',
   );
   final winner = pickRemote ? remote : local;
 
@@ -1006,6 +1006,7 @@ BackupRecord _mergeRecord({
     startedAt: winner.startedAt,
     endedAt: winner.endedAt,
     endUnknown: winner.endedAt != null ? false : winner.endUnknown,
+    bristolType: winner.bristolType,
     createdAt: local.createdAt.isBefore(remote.createdAt)
         ? local.createdAt
         : remote.createdAt,
@@ -1082,6 +1083,7 @@ bool _sameRecordPayload(BackupRecord a, BackupRecord b) =>
     _epochMillis(a.startedAt) == _epochMillis(b.startedAt) &&
     _epochMillisOrNull(a.endedAt) == _epochMillisOrNull(b.endedAt) &&
     a.endUnknown == b.endUnknown &&
+    a.bristolType == b.bristolType &&
     a.updatedAtMs == b.updatedAtMs;
 
 bool _sameNotePayload(BackupNote a, BackupNote b) =>
@@ -1150,6 +1152,7 @@ BackupRecord _recordWith(
       startedAt: r.startedAt,
       endedAt: clearEndedAt ? null : r.endedAt,
       endUnknown: endUnknown ?? r.endUnknown,
+      bristolType: r.bristolType,
       createdAt: r.createdAt,
       updatedAtMs: updatedAtMs ?? r.updatedAtMs,
     );

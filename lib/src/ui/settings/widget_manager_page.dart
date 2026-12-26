@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -8,6 +11,7 @@ import '../../state/calendar_data.dart';
 import '../../state/settings.dart';
 import '../../theme/tokens.dart';
 import '../../widget/widget_binding.dart';
+import '../../widget/widget_deep_link_handler.dart';
 import '../../widget/widget_snapshot_service.dart';
 import '../widgets/app_notice.dart';
 import '../widgets/pooper_avatar.dart';
@@ -42,6 +46,25 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage>
   bool _refreshing = false;
   bool _isIncognito = false;
 
+  /// 正在发起添加请求的小组件类型（用于防连点与按钮状态反馈）。
+  String? _pinningType;
+
+  /// 是否处于等待系统桌面添加确认回调的状态。
+  bool _awaitingPinResult = false;
+
+  /// 发起添加请求期间是否真正离开过前台（用于区分「弹出系统确认框」与「ROM 静默吞掉请求」）。
+  bool _didLeaveForegroundDuringPin = false;
+
+  /// 发起添加请求前桌面上已有的小组件 ID 集合，回到前台时用于精确核对是否新增成功。
+  Set<int> _widgetIdsBeforePin = const {};
+
+  /// 当前等待系统确认的小组件预设与请求结果（用于返回后未落地时给出精准引导）。
+  _WidgetPreset? _pendingPinPreset;
+  WidgetPinRequestResult? _pendingPinResult;
+
+  /// 静默拦截检测定时器：若 1200ms 内既无回调也无失焦事件，则判定为桌面静默拦截。
+  Timer? _pinInterceptTimer;
+
   @override
   void initState() {
     super.initState();
@@ -53,15 +76,66 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage>
 
   @override
   void dispose() {
+    _pinInterceptTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
+  void _clearPinTracking() {
+    _pinInterceptTimer?.cancel();
+    _pinInterceptTimer = null;
+    _awaitingPinResult = false;
+    _didLeaveForegroundDuringPin = false;
+    _widgetIdsBeforePin = const {};
+    _pendingPinPreset = null;
+    _pendingPinResult = null;
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && mounted) {
-      // 用户从桌面确认添加小组件返回时，自动静默刷新绑定列表
-      _reload(silent: true);
+    if (!mounted) return;
+    if (_awaitingPinResult &&
+        (state == AppLifecycleState.inactive ||
+            state == AppLifecycleState.paused)) {
+      // 真正拉起了系统确认弹窗或切到桌面，取消「静默拦截」检测
+      _didLeaveForegroundDuringPin = true;
+      _pinInterceptTimer?.cancel();
+      _pinInterceptTimer = null;
+      return;
+    }
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_handleResumed());
+    }
+  }
+
+  Future<void> _handleResumed() async {
+    final checkingPin = _awaitingPinResult;
+    final beforeIds = _widgetIdsBeforePin;
+    final pendingPreset = _pendingPinPreset;
+    final pendingResult = _pendingPinResult;
+    await _reload(silent: true);
+    if (!mounted || !checkingPin || !_awaitingPinResult) return;
+
+    final currentBindings = _bindings ?? const <WidgetBinding>[];
+    final hasNewWidget =
+        currentBindings.any((b) => !beforeIds.contains(b.widgetId));
+    _clearPinTracking();
+
+    if (hasNewWidget) {
+      showAppNotice(
+        context,
+        tone: AppNoticeTone.success,
+        title: '小组件已添加到桌面',
+        subtitle: '可在下方列表中随时切换绑定成员',
+        duration: const Duration(seconds: 3),
+      );
+    } else if (pendingPreset != null && pendingResult != null) {
+      // 从系统确认框切回后桌面实际未新增组件（如 vivo OriginOS 未上架原子组件平台或系统拒绝落地）
+      await _showManualPinGuideSheet(
+        pendingPreset,
+        pendingResult,
+        wasSilentlyBlocked: true,
+      );
     }
   }
 
@@ -143,6 +217,20 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage>
 
   @override
   Widget build(BuildContext context) {
+    // 监听原生 WidgetPinReceiver 回传的系统真实添加成功信号
+    ref.listen<int>(widgetPinnedSignalProvider, (prev, next) {
+      if (prev == next || !mounted) return;
+      _clearPinTracking();
+      unawaited(_reload(silent: true));
+      showAppNotice(
+        context,
+        tone: AppNoticeTone.success,
+        title: '小组件已添加到桌面',
+        subtitle: '可在下方列表中随时切换绑定成员',
+        duration: const Duration(seconds: 3),
+      );
+    });
+
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     final bindings = _bindings;
 
@@ -240,6 +328,7 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage>
           for (final preset in _kWidgetPresets)
             _WidgetPreviewCard(
               preset: preset,
+              busy: _pinningType == preset.type,
               onAdd: () => _requestPin(preset),
             ),
 
@@ -333,20 +422,189 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage>
 
   /// 请求把某款小组件钉到桌面。
   Future<void> _requestPin(_WidgetPreset preset) async {
-    final pinned = await _service.requestPin(preset.type);
-    if (!mounted) return;
+    if (_pinningType != null) return;
+    unawaited(HapticFeedback.lightImpact());
+    setState(() => _pinningType = preset.type);
+    _clearPinTracking();
 
-    showAppNotice(
-      context,
-      tone: pinned ? AppNoticeTone.success : AppNoticeTone.info,
-      title: pinned
-          ? '已发出添加请求，请在系统弹窗里确认'
-          : '当前桌面不支持一键添加，请长按桌面空白处 → 小组件 → 选择「屙了么」',
-      duration: const Duration(seconds: 3),
+    try {
+      // 请求前先同步最新快照并记录当前桌面组件 ID，便于回前台精确核对是否真正新增
+      await WidgetSyncManager.sync(ref.read(databaseProvider));
+      final beforeList = await _service.listBindings();
+      if (!mounted) return;
+      _widgetIdsBeforePin = {for (final b in beforeList) b.widgetId};
+
+      final result = await _service.requestPin(preset.type);
+      if (!mounted) return;
+
+      if (!result.supported || !result.requested) {
+        await _showManualPinGuideSheet(
+          preset,
+          result,
+          wasSilentlyBlocked: false,
+        );
+        return;
+      }
+
+      // 部分国产 ROM（vivo OriginOS / 小米 HyperOS 等）会返回 true 但静默拦截弹窗。
+      // 若 1200ms 内既没有收到系统成功回调，也没有任何失焦事件，则判定为被桌面拦截并弹出精准引导。
+      _awaitingPinResult = true;
+      _didLeaveForegroundDuringPin = false;
+      _pendingPinPreset = preset;
+      _pendingPinResult = result;
+      _pinInterceptTimer = Timer(const Duration(milliseconds: 1200), () {
+        if (!mounted || !_awaitingPinResult || _didLeaveForegroundDuringPin) {
+          return;
+        }
+        _clearPinTracking();
+        unawaited(
+          _showManualPinGuideSheet(
+            preset,
+            result,
+            wasSilentlyBlocked: true,
+          ),
+        );
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _pinningType = null);
+      }
+    }
+  }
+
+  /// 当系统桌面不支持一键添加或拒绝落地时，展示清晰的 3 步手动添加指引与「回到桌面去添加」按钮。
+  Future<void> _showManualPinGuideSheet(
+    _WidgetPreset preset,
+    WidgetPinRequestResult result, {
+    required bool wasSilentlyBlocked,
+  }) async {
+    final t = context.tokens;
+    final isVivo = result.isVivoOriginOs;
+    final showShortcutPerm = !isVivo && result.mayNeedShortcutPermission;
+
+    final subtitle = isVivo
+        ? 'OriginOS 系统策略仅允许原子组件库认证应用一键直添，请在桌面手动拖出（开启快捷方式权限也无法绕过）'
+        : wasSilentlyBlocked
+            ? '当前桌面未完成一键添加，请按以下步骤从桌面手动添加'
+            : '当前桌面环境不支持应用内一键添加';
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (ctx) => SheetShell(
+        title: '手动添加「${preset.title}」',
+        subtitle: subtitle,
+        scrollable: true,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _GuideStepRow(
+                step: '1',
+                title: '回到手机桌面',
+                subtitle: isVivo
+                    ? '双指在桌面轻轻向内捏合，或长按桌面空白处'
+                    : '长按桌面空白处，或双指在桌面轻轻向内捏合进入编辑模式',
+              ),
+              const SizedBox(height: 10),
+              _GuideStepRow(
+                step: '2',
+                title: isVivo ? '打开「原子组件」' : '打开组件选择器',
+                subtitle: isVivo
+                    ? '点击底部原子组件 / 小组件入口'
+                    : '点击底部的「小组件 / 原子组件 / 卡片 / 窗口小工具」',
+              ),
+              const SizedBox(height: 10),
+              _GuideStepRow(
+                step: '3',
+                title: '搜索并拖出「屙了么」',
+                subtitle: isVivo
+                    ? '选择对应尺寸拖到桌面即可（放好后可在本页随时换人）'
+                    : '找到「屙了么」并选择对应尺寸拖到桌面空白位置即可生效',
+              ),
+              if (showShortcutPerm) ...[
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: t.brandSoft,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    '提示：部分国产系统（如小米 HyperOS / OPPO ColorOS / 华为）默认限制应用内创建桌面组件，可尝试开启「桌面快捷方式」权限后再试。',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: t.ink2,
+                      height: 1.45,
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: t.brandFill,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  unawaited(_service.goToHomeScreen());
+                },
+                icon: const Icon(LucideIcons.home, size: 16),
+                label: const Text(
+                  '立即回到桌面去添加',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+              if (showShortcutPerm) ...[
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: t.ink,
+                    side: BorderSide(color: t.lineSoft),
+                    padding: const EdgeInsets.symmetric(vertical: 11),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  onPressed: () {
+                    Navigator.of(ctx).pop();
+                    unawaited(_service.openAppDetailsSettings());
+                  },
+                  icon: const Icon(LucideIcons.settings, size: 15),
+                  label: const Text(
+                    '前往系统权限设置',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 8),
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: t.ink,
+                  side: BorderSide(color: t.lineSoft),
+                  padding: const EdgeInsets.symmetric(vertical: 11),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text(
+                  '知道了',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
-
-    // 静默重读列表，避免立刻弹出「已重新同步到桌面」顶掉上一条添加引导通知
-    if (pinned) await _reload(silent: true);
   }
 
   /// 弹出成员选择浮层；选中后立刻写回原生并刷新桌面。
@@ -546,28 +804,33 @@ const _kWidgetPresets = <_WidgetPreset>[
     type: 'small',
     title: '成员打卡 · 2×2',
     subtitle: '头像 + 今日次数 + 一键开屙',
-    asset: 'assets/widget_previews/widget_preview_small.png',
+    asset: 'assets/widget_previews/widget_preview_small.webp',
   ),
   _WidgetPreset(
     type: 'medium',
     title: '行动周历 · 4×2',
     subtitle: '距上次多久 + 7 天打卡周历',
-    asset: 'assets/widget_previews/widget_preview_medium.png',
+    asset: 'assets/widget_previews/widget_preview_medium.webp',
   ),
   _WidgetPreset(
     type: 'large',
     title: '家庭看板 · 4×4',
     subtitle: '全员今日状态 + 最新便签',
-    asset: 'assets/widget_previews/widget_preview_large.png',
+    asset: 'assets/widget_previews/widget_preview_large.webp',
   ),
 ];
 
 /// 一张「预览图 + 名称 + 添加到桌面」卡片。
 class _WidgetPreviewCard extends StatelessWidget {
-  const _WidgetPreviewCard({required this.preset, required this.onAdd});
+  const _WidgetPreviewCard({
+    required this.preset,
+    required this.onAdd,
+    this.busy = false,
+  });
 
   final _WidgetPreset preset;
   final VoidCallback onAdd;
+  final bool busy;
 
   @override
   Widget build(BuildContext context) {
@@ -616,26 +879,93 @@ class _WidgetPreviewCard extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          GestureDetector(
-            onTap: onAdd,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
-              decoration: BoxDecoration(
-                color: t.brandFill,
-                borderRadius: BorderRadius.circular(99),
-              ),
-              child: const Text(
-                '添加',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: Colors.white,
+          Material(
+            color: busy ? t.brandFill.withValues(alpha: 0.65) : t.brandFill,
+            borderRadius: BorderRadius.circular(99),
+            child: InkWell(
+              onTap: busy ? null : onAdd,
+              borderRadius: BorderRadius.circular(99),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+                child: Text(
+                  busy ? '请求中…' : '添加',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                  ),
                 ),
               ),
             ),
           ),
         ],
       ),
+    );
+  }
+}
+
+/// 手动添加小组件的步骤指引行。
+class _GuideStepRow extends StatelessWidget {
+  const _GuideStepRow({
+    required this.step,
+    required this.title,
+    required this.subtitle,
+  });
+
+  final String step;
+  final String title;
+  final String subtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.tokens;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 22,
+          height: 22,
+          margin: const EdgeInsets.only(top: 1),
+          decoration: BoxDecoration(
+            color: t.brandSoft,
+            shape: BoxShape.circle,
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            step,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w800,
+              color: t.brandInk,
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: t.ink,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                subtitle,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: t.ink3,
+                  height: 1.4,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

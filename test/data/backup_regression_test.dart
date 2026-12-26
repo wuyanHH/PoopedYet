@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -220,5 +221,110 @@ void main() {
     expect(restored.updatedAtMs, greaterThan(oldPooper.updatedAtMs));
     expect(restored.archiveUpdatedAtMs, greaterThan(oldPooper.archiveUpdatedAtMs));
     expect(restored.archiveUpdatedAtMs < futureMs, isTrue);
+  });
+
+  test('备份导出与恢复（覆盖/增量）完整往返 bristolType 并兼容旧版缺失字段', () async {
+    final p = await db.createPooper(name: '形态测试成员');
+    final now = DateTime(2026, 12, 20, 9, 0);
+    await db.into(db.poopRecords).insert(
+          PoopRecordsCompanion.insert(
+            id: const Value('rec_b4'),
+            pooperId: p.id,
+            startedAt: now,
+            endedAt: Value(now.add(const Duration(minutes: 10))),
+            bristolType: const Value(4),
+          ),
+        );
+    await db.into(db.poopRecords).insert(
+          PoopRecordsCompanion.insert(
+            id: const Value('rec_bnull'),
+            pooperId: p.id,
+            startedAt: now.add(const Duration(hours: 2)),
+            endedAt: Value(now.add(const Duration(hours: 2, minutes: 8))),
+          ),
+        );
+
+    final exported = await service.createBackupData(
+      db: db,
+      settings: const Settings(),
+    );
+    expect(
+      exported.records.singleWhere((r) => r.id == 'rec_b4').bristolType,
+      4,
+    );
+    expect(
+      exported.records.singleWhere((r) => r.id == 'rec_bnull').bristolType,
+      isNull,
+    );
+
+    // 模拟旧版无 bristolType 字段的 JSON 记录与新版记录混合覆盖还原
+    final legacyRecord = BackupRecord.fromJson({
+      'id': 'rec_legacy',
+      'pooperId': p.id,
+      'startedAt': now.add(const Duration(hours: 4)).toIso8601String(),
+      'endedAt': now.add(const Duration(hours: 4, minutes: 5)).toIso8601String(),
+      'endUnknown': false,
+      'createdAt': now.add(const Duration(hours: 4)).toIso8601String(),
+      'updatedAtMs': now.millisecondsSinceEpoch + 1000,
+    });
+    final mixed = BackupData(
+      metadata: exported.metadata,
+      poopers: exported.poopers,
+      records: [...exported.records, legacyRecord],
+      notes: exported.notes,
+      templates: exported.templates,
+    );
+
+    await service.restoreBackupData(
+      db: db,
+      data: mixed,
+      prefs: prefs,
+      overrideAll: true,
+    );
+
+    final afterOverride = await db.select(db.poopRecords).get();
+    expect(
+      afterOverride.singleWhere((r) => r.id == 'rec_b4').bristolType,
+      4,
+    );
+    expect(
+      afterOverride.singleWhere((r) => r.id == 'rec_bnull').bristolType,
+      isNull,
+    );
+    expect(
+      afterOverride.singleWhere((r) => r.id == 'rec_legacy').bristolType,
+      isNull,
+    );
+
+    // 再验证增量恢复新增一条带 bristolType = 2 的记录
+    final incBackup = BackupData(
+      metadata: exported.metadata,
+      poopers: const [],
+      records: [
+        BackupRecord(
+          id: 'rec_inc_b2',
+          pooperId: p.id,
+          startedAt: now.add(const Duration(hours: 6)),
+          endedAt: now.add(const Duration(hours: 6, minutes: 12)),
+          endUnknown: false,
+          bristolType: 2,
+          createdAt: now.add(const Duration(hours: 6)),
+          updatedAtMs: now.millisecondsSinceEpoch + 2000,
+        ),
+      ],
+      notes: const [],
+      templates: const [],
+    );
+    await service.restoreBackupData(
+      db: db,
+      data: incBackup,
+      prefs: prefs,
+      overrideAll: false,
+    );
+    final afterInc = await db.select(db.poopRecords).get();
+    expect(
+      afterInc.singleWhere((r) => r.id == 'rec_inc_b2').bristolType,
+      2,
+    );
   });
 }

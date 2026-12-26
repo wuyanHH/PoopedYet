@@ -50,16 +50,20 @@ class HomePage extends ConsumerWidget {
     // 挂载桌面小组件 Deep Link 调度器（一键开屙/完成记录/定位日历）
     ref.watch(widgetDeepLinkHandlerProvider);
 
-    // 监听来自桌面小组件的 UI 动作分发（如 4x4 大号组件点击“补录”）
+    // 监听来自桌面小组件 / 快捷磁贴的 UI 动作分发（补录 / 新建开屙）
     ref.listen<WidgetUiAction?>(widgetActionTriggerProvider, (prev, next) {
-      if (next == WidgetUiAction.backfill) {
-        ref.read(widgetActionTriggerProvider.notifier).clear();
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (context.mounted) {
-            showBackfillSheet(context);
-          }
-        });
-      }
+      if (next == null) return;
+      ref.read(widgetActionTriggerProvider.notifier).clear();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!context.mounted) return;
+        if (next == WidgetUiAction.backfill) {
+          showBackfillSheet(context);
+        } else if (next == WidgetUiAction.createNew) {
+          // 确保无论当前处于哪个二级页或旧弹层，都回到主页根路由再拉起新建记录底表
+          Navigator.of(context).popUntil((route) => route.isFirst);
+          showCreateRecordSheet(context);
+        }
+      });
     });
 
     // 启动静默检查更新：延迟几秒、6 小时内最多一次、失败完全无声。

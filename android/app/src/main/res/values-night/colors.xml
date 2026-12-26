@@ -2,8 +2,6 @@
 <resources>
     <!-- 暗色/夜间模式下的系统底色：严格对齐 Flutter 端 t.paper (0xFF191614) 手账深纸色 -->
     <color name="splash_background">#191614</color>
-    <!-- 深色系统模式下的桌面图标背景色（随系统深浅色切换；桌面刷新时机由 Launcher IconCache 决定） -->
-    <color name="ic_launcher_background">#191614</color>
 
     <!-- 桌面小组件 (AppWidget) 暗色现代卡片体系 -->
     <color name="widget_paper">#1C1917</color>

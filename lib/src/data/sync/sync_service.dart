@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../domain/bristol_scale.dart';
 import '../../state/settings.dart';
 import '../../widget/widget_binding.dart';
 import '../../widget/widget_snapshot_service.dart';

@@ -19,6 +19,7 @@ void invalidateAllRecordProviders(dynamic ref, {String? recordId}) {
   ref.invalidate(staleRecordsProvider);
   ref.invalidate(historyRecordsProvider);
   ref.invalidate(historyCountProvider);
+  ref.invalidate(historyStatsRecordsProvider);
   ref.invalidate(activePoopersProvider);
   ref.invalidate(allPoopersProvider);
   ref.invalidate(noteTemplateUsageCountsProvider);

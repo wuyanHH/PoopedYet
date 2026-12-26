@@ -13,8 +13,21 @@ import '../state/data_refresh.dart';
 import '../state/sync_state.dart';
 import 'widget_snapshot_service.dart';
 
-/// 桌面小组件请求主界面执行的 UI 动作
-enum WidgetUiAction { backfill }
+/// 桌面小组件 / 快捷磁贴请求主界面执行的 UI 动作
+enum WidgetUiAction { backfill, createNew }
+
+/// 桌面小组件成功钉到桌面时的递增信号（由原生 `WidgetPinReceiver` 经统一通道派发）。
+class WidgetPinnedSignalNotifier extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void notifyPinned() => state = state + 1;
+}
+
+final widgetPinnedSignalProvider =
+    NotifierProvider<WidgetPinnedSignalNotifier, int>(
+  WidgetPinnedSignalNotifier.new,
+);
 
 /// 桌面小组件 UI 动作分发通知器
 class WidgetActionTriggerNotifier extends Notifier<WidgetUiAction?> {
@@ -101,6 +114,8 @@ class WidgetDeepLinkHandler with WidgetsBindingObserver {
       if (link != null) {
         await handleUri(link);
       }
+    } else if (call.method == 'onWidgetPinned') {
+      _ref.read(widgetPinnedSignalProvider.notifier).notifyPinned();
     }
   }
 
@@ -159,6 +174,12 @@ class WidgetDeepLinkHandler with WidgetsBindingObserver {
               .read(widgetActionTriggerProvider.notifier)
               .trigger(WidgetUiAction.backfill);
           if (kDebugMode) debugPrint('[WIDGET-DEEPLINK] 触发呼起补录便签底表');
+        } else if (uri.path == '/create_new') {
+          // 长按控制中心快捷磁贴：直接呼起「新建记录（开屙）」底表
+          _ref
+              .read(widgetActionTriggerProvider.notifier)
+              .trigger(WidgetUiAction.createNew);
+          if (kDebugMode) debugPrint('[WIDGET-DEEPLINK] 触发呼起新建记录底表');
         }
       } else if (uri.host == 'calendar') {
         // 定位日历某天（支持指定日期与默认今天）

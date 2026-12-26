@@ -9,6 +9,7 @@ import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../domain/bristol_scale.dart';
 import '../../state/settings.dart';
 import '../../widget/widget_snapshot_service.dart';
 import '../database.dart';
@@ -448,6 +449,7 @@ class BackupService {
                   startedAt: r.startedAt,
                   endedAt: drift.Value(item.endUnknown ? null : r.endedAt),
                   endUnknown: drift.Value(item.endUnknown),
+                  bristolType: drift.Value(sanitizeBristolType(r.bristolType)),
                   createdAt: drift.Value(r.createdAt),
                   updatedAtMs: drift.Value(newTs),
                 ),
@@ -689,6 +691,8 @@ class BackupService {
                       startedAt: r.startedAt,
                       endedAt: drift.Value(endUnknown ? null : r.endedAt),
                       endUnknown: drift.Value(endUnknown),
+                      bristolType:
+                          drift.Value(sanitizeBristolType(r.bristolType)),
                       createdAt: drift.Value(r.createdAt),
                       updatedAtMs: drift.Value(r.updatedAtMs),
                     ),

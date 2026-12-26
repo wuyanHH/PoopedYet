@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import '../../domain/bristol_scale.dart';
 import '../database.dart';
 import '../tables.dart';
 
@@ -198,6 +199,7 @@ class BackupRecord {
     required this.startedAt,
     this.endedAt,
     required this.endUnknown,
+    this.bristolType,
     required this.createdAt,
     int? updatedAtMs,
   }) : _customUpdatedMs = updatedAtMs;
@@ -207,6 +209,7 @@ class BackupRecord {
   final DateTime startedAt;
   final DateTime? endedAt;
   final bool endUnknown;
+  final int? bristolType;
   final DateTime createdAt;
   final int? _customUpdatedMs;
 
@@ -224,6 +227,7 @@ class BackupRecord {
         startedAt: r.startedAt,
         endedAt: r.endedAt,
         endUnknown: r.endUnknown,
+        bristolType: sanitizeBristolType(r.bristolType),
         createdAt: r.createdAt,
         updatedAtMs: r.updatedAtMs,
       );
@@ -234,6 +238,7 @@ class BackupRecord {
         'startedAt': startedAt.toIso8601String(),
         'endedAt': endedAt?.toIso8601String(),
         'endUnknown': endUnknown,
+        'bristolType': bristolType,
         'createdAt': createdAt.toIso8601String(),
         'updatedAtMs': updatedAtMs,
       };
@@ -244,6 +249,7 @@ class BackupRecord {
         'startedAtMs': startedAt.toUtc().millisecondsSinceEpoch,
         'endedAtMs': endedAt?.toUtc().millisecondsSinceEpoch,
         'endUnknown': endUnknown,
+        'bristolType': bristolType,
         'createdAtMs': createdAt.toUtc().millisecondsSinceEpoch,
         'updatedAtMs': updatedAtMs,
       };
@@ -258,6 +264,7 @@ class BackupRecord {
       startedAt: startedAt,
       endedAt: endedAt,
       endUnknown: json['endUnknown'] as bool? ?? false,
+      bristolType: sanitizeBristolType((json['bristolType'] as num?)?.toInt()),
       createdAt: createdAt,
       updatedAtMs: _resolveUpdatedAtMs(json, [endedAt, startedAt, createdAt]),
     );

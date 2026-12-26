@@ -7,7 +7,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'src/app.dart';
+import 'src/calendar/calendar_math.dart';
 import 'src/legal/third_party_licenses.dart';
+import 'src/state/calendar_data.dart';
+import 'src/state/calendar_view.dart';
 import 'src/state/settings.dart';
 import 'src/widget/widget_action_entry.dart';
 
@@ -36,23 +39,43 @@ Future<void> main() async {
   // 设置页的「开源许可」才能列出来（OFL 要求随分发附上）。
   registerThirdPartyLicenses();
 
-  // 与 SharedPreferences 并行预热启动页高清插画资产字节，零额外耗时消除首帧空白闪烁
-  final prefsFuture = SharedPreferences.getInstance();
-  await Future.wait([
-    prefsFuture,
-    rootBundle
-        .load('assets/images/splash_logo_transparent.webp')
-        .then<void>((_) {})
-        .catchError((_) {}),
-  ]);
-  final prefs = await prefsFuture;
+  // 同步初始化轻量配置，避免首帧前额外预加载启动页插画资源
+  final prefs = await SharedPreferences.getInstance();
+
+  // 创建根 ProviderContainer 并在首帧前极速并行预热主页本地 SQLite 数据（无启动页且零跳动）
+  final container = ProviderContainer(
+    overrides: [sharedPrefsProvider.overrideWithValue(prefs)],
+  );
+  final today = container.read(todayProvider);
+  final settings = container.read(settingsProvider);
+  // dayRecordsProvider 为 autoDispose，先挂临时保活监听，待首帧 DaySection 接手后再释放
+  final daySub = container.listen(dayRecordsProvider(today), (_, _) {});
+
+  try {
+    final futures = <Future<Object?>>[
+      container.read(bootstrapProvider.future),
+      container.read(activePoopersProvider.future),
+      container.read(allPoopersProvider.future),
+      container.read(holidaysProvider.future),
+      container.read(dayRecordsProvider(today).future),
+      container.read(staleRecordsProvider.future),
+      container.read(monthBadgesProvider(normalizeMonth(today)).future),
+    ];
+    if (settings.defaultCalendarMode == CalendarMode.week) {
+      final weekFirst = weekDaysOf(today, settings.weekStart).first;
+      futures.add(container.read(weekBadgesProvider(weekFirst).future));
+    }
+    await Future.wait(futures).timeout(const Duration(milliseconds: 800));
+  } catch (_) {
+    // 预热超时或异常不阻断启动，首帧进入主页后仍会自然异步刷新
+  }
 
   runApp(
-    // ProviderScope 必须包在最外层：databaseProvider 的生命周期挂在它上面，
-    // ProviderScope 销毁时数据库连接才会跟着关掉。
-    ProviderScope(
-      overrides: [sharedPrefsProvider.overrideWithValue(prefs)],
+    // 使用 UncontrolledProviderScope 复用已预热的根 container，首帧即可直接渲染完整日历与列表
+    UncontrolledProviderScope(
+      container: container,
       child: const PoopedYetApp(),
     ),
   );
+  WidgetsBinding.instance.addPostFrameCallback((_) => daySub.close());
 }

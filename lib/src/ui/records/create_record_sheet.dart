@@ -21,6 +21,7 @@ import '../widgets/app_notice.dart';
 import '../widgets/pooper_picker.dart';
 import '../widgets/sheet_shell.dart';
 import '../widgets/time_card.dart';
+import 'bristol_selector.dart';
 import 'pick_datetime.dart';
 import 'record_form_widgets.dart';
 
@@ -62,6 +63,9 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
 
   /// 选中的便便感受/模板标签
   final Set<String> _selectedTags = {};
+
+  /// 选中的布里斯托分型（可选 1~7）
+  int? _bristolType;
 
   /// 补充自定义备注输入
   late final TextEditingController _noteCtrl = TextEditingController();
@@ -464,6 +468,13 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
             ),
             const SizedBox(height: 18),
 
+            // ---------------- 便便形态（布里斯托七型） ----------------
+            BristolSelector(
+              value: _bristolType,
+              onChanged: (v) => setState(() => _bristolType = v),
+            ),
+            const SizedBox(height: 18),
+
             // ---------------- 便便感受 ----------------
             RecordTopicSection(
               title: '便便感受',
@@ -615,6 +626,7 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
         final res = await db.startPoop(
           pooperId: pooperId,
           at: _start,
+          bristolType: _bristolType,
           autoSettlePrevious: _autoSettlePrevious,
         );
 
@@ -656,6 +668,7 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
           startedAt: cleanStart,
           endedAt: cleanEnd,
           endUnknown: cleanEnd == null,
+          bristolType: _bristolType,
         );
 
         for (final tag in _selectedTags) {

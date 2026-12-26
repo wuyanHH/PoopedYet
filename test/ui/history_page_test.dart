@@ -32,6 +32,7 @@ void main() {
             startedAt: at,
             endedAt: at.add(const Duration(minutes: 10)),
             endUnknown: false,
+            bristolType: null,
             createdAt: at,
             updatedAtMs: 0,
           ),
@@ -254,6 +255,36 @@ void main() {
       // 阿狗没有记录 -> 空状态（注意共享的筛选状态）
       expect(find.text('没有符合条件的记录'), findsOneWidget);
       expect(find.text('清空筛选条件'), findsOneWidget);
+    });
+
+    testWidgets('顶栏切换至「统计」视图并展示布里斯托分布与导出入口', (tester) async {
+      final today = DateTime.now();
+      final r = await db.into(db.poopRecords).insertReturning(
+            PoopRecordsCompanion.insert(
+              pooperId: meId,
+              startedAt: DateTime(today.year, today.month, today.day, 8, 30),
+              endedAt: Value(DateTime(today.year, today.month, today.day, 8, 42)),
+              bristolType: const Value(4),
+            ),
+          );
+      await db.into(db.poopNotes).insert(
+            PoopNotesCompanion.insert(
+              recordId: r.id,
+              content: '很顺畅',
+              notedAt: DateTime(today.year, today.month, today.day, 8, 35),
+            ),
+          );
+      await pump(tester);
+
+      await tester.tap(find.text('统计'));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('historyExportCsvBtn')), findsOneWidget);
+      expect(find.text('总次数'), findsOneWidget);
+      expect(find.text('肠道形态分布'), findsOneWidget);
+      expect(find.text('常去时段分布'), findsOneWidget);
+      expect(find.text('12.0 分钟'), findsOneWidget);
+      expect(find.text('100%'), findsWidgets);
     });
   });
 

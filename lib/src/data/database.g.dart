@@ -751,6 +751,17 @@ class $PoopRecordsTable extends PoopRecords
     ),
     defaultValue: const Constant(false),
   );
+  static const VerificationMeta _bristolTypeMeta = const VerificationMeta(
+    'bristolType',
+  );
+  @override
+  late final GeneratedColumn<int> bristolType = GeneratedColumn<int>(
+    'bristol_type',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _createdAtMeta = const VerificationMeta(
     'createdAt',
   );
@@ -782,6 +793,7 @@ class $PoopRecordsTable extends PoopRecords
     startedAt,
     endedAt,
     endUnknown,
+    bristolType,
     createdAt,
     updatedAtMs,
   ];
@@ -828,6 +840,15 @@ class $PoopRecordsTable extends PoopRecords
         endUnknown.isAcceptableOrUnknown(data['end_unknown']!, _endUnknownMeta),
       );
     }
+    if (data.containsKey('bristol_type')) {
+      context.handle(
+        _bristolTypeMeta,
+        bristolType.isAcceptableOrUnknown(
+          data['bristol_type']!,
+          _bristolTypeMeta,
+        ),
+      );
+    }
     if (data.containsKey('created_at')) {
       context.handle(
         _createdAtMeta,
@@ -872,6 +893,10 @@ class $PoopRecordsTable extends PoopRecords
         DriftSqlType.bool,
         data['${effectivePrefix}end_unknown'],
       )!,
+      bristolType: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}bristol_type'],
+      ),
       createdAt: attachedDatabase.typeMapping.read(
         DriftSqlType.dateTime,
         data['${effectivePrefix}created_at'],
@@ -914,6 +939,12 @@ class PoopRecord extends DataClass implements Insertable<PoopRecord> {
   ///
   /// 不变式：`endedAt != null ⇒ endUnknown == false`。
   final bool endUnknown;
+
+  /// 布里斯托大便分类法分型（可选，`1..7` 或 `NULL`）。
+  ///
+  /// 1~2 偏干 / 3~5 正常理想 / 6~7 偏稀。留空不影响快速打卡体验，
+  /// 旧版备份与未升级的同步端缺省时统一按 `NULL` 兼容处理。
+  final int? bristolType;
   final DateTime createdAt;
 
   /// 最后一次业务修改时间戳（UTC 毫秒），用于 v2 多端增量同步 LWW 裁决。
@@ -924,6 +955,7 @@ class PoopRecord extends DataClass implements Insertable<PoopRecord> {
     required this.startedAt,
     this.endedAt,
     required this.endUnknown,
+    this.bristolType,
     required this.createdAt,
     required this.updatedAtMs,
   });
@@ -937,6 +969,9 @@ class PoopRecord extends DataClass implements Insertable<PoopRecord> {
       map['ended_at'] = Variable<DateTime>(endedAt);
     }
     map['end_unknown'] = Variable<bool>(endUnknown);
+    if (!nullToAbsent || bristolType != null) {
+      map['bristol_type'] = Variable<int>(bristolType);
+    }
     map['created_at'] = Variable<DateTime>(createdAt);
     map['updated_at_ms'] = Variable<int>(updatedAtMs);
     return map;
@@ -951,6 +986,9 @@ class PoopRecord extends DataClass implements Insertable<PoopRecord> {
           ? const Value.absent()
           : Value(endedAt),
       endUnknown: Value(endUnknown),
+      bristolType: bristolType == null && nullToAbsent
+          ? const Value.absent()
+          : Value(bristolType),
       createdAt: Value(createdAt),
       updatedAtMs: Value(updatedAtMs),
     );
@@ -967,6 +1005,7 @@ class PoopRecord extends DataClass implements Insertable<PoopRecord> {
       startedAt: serializer.fromJson<DateTime>(json['startedAt']),
       endedAt: serializer.fromJson<DateTime?>(json['endedAt']),
       endUnknown: serializer.fromJson<bool>(json['endUnknown']),
+      bristolType: serializer.fromJson<int?>(json['bristolType']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
       updatedAtMs: serializer.fromJson<int>(json['updatedAtMs']),
     );
@@ -980,6 +1019,7 @@ class PoopRecord extends DataClass implements Insertable<PoopRecord> {
       'startedAt': serializer.toJson<DateTime>(startedAt),
       'endedAt': serializer.toJson<DateTime?>(endedAt),
       'endUnknown': serializer.toJson<bool>(endUnknown),
+      'bristolType': serializer.toJson<int?>(bristolType),
       'createdAt': serializer.toJson<DateTime>(createdAt),
       'updatedAtMs': serializer.toJson<int>(updatedAtMs),
     };
@@ -991,6 +1031,7 @@ class PoopRecord extends DataClass implements Insertable<PoopRecord> {
     DateTime? startedAt,
     Value<DateTime?> endedAt = const Value.absent(),
     bool? endUnknown,
+    Value<int?> bristolType = const Value.absent(),
     DateTime? createdAt,
     int? updatedAtMs,
   }) => PoopRecord(
@@ -999,6 +1040,7 @@ class PoopRecord extends DataClass implements Insertable<PoopRecord> {
     startedAt: startedAt ?? this.startedAt,
     endedAt: endedAt.present ? endedAt.value : this.endedAt,
     endUnknown: endUnknown ?? this.endUnknown,
+    bristolType: bristolType.present ? bristolType.value : this.bristolType,
     createdAt: createdAt ?? this.createdAt,
     updatedAtMs: updatedAtMs ?? this.updatedAtMs,
   );
@@ -1011,6 +1053,9 @@ class PoopRecord extends DataClass implements Insertable<PoopRecord> {
       endUnknown: data.endUnknown.present
           ? data.endUnknown.value
           : this.endUnknown,
+      bristolType: data.bristolType.present
+          ? data.bristolType.value
+          : this.bristolType,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
       updatedAtMs: data.updatedAtMs.present
           ? data.updatedAtMs.value
@@ -1026,6 +1071,7 @@ class PoopRecord extends DataClass implements Insertable<PoopRecord> {
           ..write('startedAt: $startedAt, ')
           ..write('endedAt: $endedAt, ')
           ..write('endUnknown: $endUnknown, ')
+          ..write('bristolType: $bristolType, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAtMs: $updatedAtMs')
           ..write(')'))
@@ -1039,6 +1085,7 @@ class PoopRecord extends DataClass implements Insertable<PoopRecord> {
     startedAt,
     endedAt,
     endUnknown,
+    bristolType,
     createdAt,
     updatedAtMs,
   );
@@ -1051,6 +1098,7 @@ class PoopRecord extends DataClass implements Insertable<PoopRecord> {
           other.startedAt == this.startedAt &&
           other.endedAt == this.endedAt &&
           other.endUnknown == this.endUnknown &&
+          other.bristolType == this.bristolType &&
           other.createdAt == this.createdAt &&
           other.updatedAtMs == this.updatedAtMs);
 }
@@ -1061,6 +1109,7 @@ class PoopRecordsCompanion extends UpdateCompanion<PoopRecord> {
   final Value<DateTime> startedAt;
   final Value<DateTime?> endedAt;
   final Value<bool> endUnknown;
+  final Value<int?> bristolType;
   final Value<DateTime> createdAt;
   final Value<int> updatedAtMs;
   final Value<int> rowid;
@@ -1070,6 +1119,7 @@ class PoopRecordsCompanion extends UpdateCompanion<PoopRecord> {
     this.startedAt = const Value.absent(),
     this.endedAt = const Value.absent(),
     this.endUnknown = const Value.absent(),
+    this.bristolType = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAtMs = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -1080,6 +1130,7 @@ class PoopRecordsCompanion extends UpdateCompanion<PoopRecord> {
     required DateTime startedAt,
     this.endedAt = const Value.absent(),
     this.endUnknown = const Value.absent(),
+    this.bristolType = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAtMs = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -1091,6 +1142,7 @@ class PoopRecordsCompanion extends UpdateCompanion<PoopRecord> {
     Expression<DateTime>? startedAt,
     Expression<DateTime>? endedAt,
     Expression<bool>? endUnknown,
+    Expression<int>? bristolType,
     Expression<DateTime>? createdAt,
     Expression<int>? updatedAtMs,
     Expression<int>? rowid,
@@ -1101,6 +1153,7 @@ class PoopRecordsCompanion extends UpdateCompanion<PoopRecord> {
       if (startedAt != null) 'started_at': startedAt,
       if (endedAt != null) 'ended_at': endedAt,
       if (endUnknown != null) 'end_unknown': endUnknown,
+      if (bristolType != null) 'bristol_type': bristolType,
       if (createdAt != null) 'created_at': createdAt,
       if (updatedAtMs != null) 'updated_at_ms': updatedAtMs,
       if (rowid != null) 'rowid': rowid,
@@ -1113,6 +1166,7 @@ class PoopRecordsCompanion extends UpdateCompanion<PoopRecord> {
     Value<DateTime>? startedAt,
     Value<DateTime?>? endedAt,
     Value<bool>? endUnknown,
+    Value<int?>? bristolType,
     Value<DateTime>? createdAt,
     Value<int>? updatedAtMs,
     Value<int>? rowid,
@@ -1123,6 +1177,7 @@ class PoopRecordsCompanion extends UpdateCompanion<PoopRecord> {
       startedAt: startedAt ?? this.startedAt,
       endedAt: endedAt ?? this.endedAt,
       endUnknown: endUnknown ?? this.endUnknown,
+      bristolType: bristolType ?? this.bristolType,
       createdAt: createdAt ?? this.createdAt,
       updatedAtMs: updatedAtMs ?? this.updatedAtMs,
       rowid: rowid ?? this.rowid,
@@ -1147,6 +1202,9 @@ class PoopRecordsCompanion extends UpdateCompanion<PoopRecord> {
     if (endUnknown.present) {
       map['end_unknown'] = Variable<bool>(endUnknown.value);
     }
+    if (bristolType.present) {
+      map['bristol_type'] = Variable<int>(bristolType.value);
+    }
     if (createdAt.present) {
       map['created_at'] = Variable<DateTime>(createdAt.value);
     }
@@ -1167,6 +1225,7 @@ class PoopRecordsCompanion extends UpdateCompanion<PoopRecord> {
           ..write('startedAt: $startedAt, ')
           ..write('endedAt: $endedAt, ')
           ..write('endUnknown: $endUnknown, ')
+          ..write('bristolType: $bristolType, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAtMs: $updatedAtMs, ')
           ..write('rowid: $rowid')
@@ -3283,6 +3342,7 @@ typedef $$PoopRecordsTableCreateCompanionBuilder =
       required DateTime startedAt,
       Value<DateTime?> endedAt,
       Value<bool> endUnknown,
+      Value<int?> bristolType,
       Value<DateTime> createdAt,
       Value<int> updatedAtMs,
       Value<int> rowid,
@@ -3294,6 +3354,7 @@ typedef $$PoopRecordsTableUpdateCompanionBuilder =
       Value<DateTime> startedAt,
       Value<DateTime?> endedAt,
       Value<bool> endUnknown,
+      Value<int?> bristolType,
       Value<DateTime> createdAt,
       Value<int> updatedAtMs,
       Value<int> rowid,
@@ -3365,6 +3426,11 @@ class $$PoopRecordsTableFilterComposer
 
   ColumnFilters<bool> get endUnknown => $composableBuilder(
     column: $table.endUnknown,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get bristolType => $composableBuilder(
+    column: $table.bristolType,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -3456,6 +3522,11 @@ class $$PoopRecordsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get bristolType => $composableBuilder(
+    column: $table.bristolType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<DateTime> get createdAt => $composableBuilder(
     column: $table.createdAt,
     builder: (column) => ColumnOrderings(column),
@@ -3510,6 +3581,11 @@ class $$PoopRecordsTableAnnotationComposer
 
   GeneratedColumn<bool> get endUnknown => $composableBuilder(
     column: $table.endUnknown,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get bristolType => $composableBuilder(
+    column: $table.bristolType,
     builder: (column) => column,
   );
 
@@ -3603,6 +3679,7 @@ class $$PoopRecordsTableTableManager
                 Value<DateTime> startedAt = const Value.absent(),
                 Value<DateTime?> endedAt = const Value.absent(),
                 Value<bool> endUnknown = const Value.absent(),
+                Value<int?> bristolType = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<int> updatedAtMs = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
@@ -3612,6 +3689,7 @@ class $$PoopRecordsTableTableManager
                 startedAt: startedAt,
                 endedAt: endedAt,
                 endUnknown: endUnknown,
+                bristolType: bristolType,
                 createdAt: createdAt,
                 updatedAtMs: updatedAtMs,
                 rowid: rowid,
@@ -3623,6 +3701,7 @@ class $$PoopRecordsTableTableManager
                 required DateTime startedAt,
                 Value<DateTime?> endedAt = const Value.absent(),
                 Value<bool> endUnknown = const Value.absent(),
+                Value<int?> bristolType = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<int> updatedAtMs = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
@@ -3632,6 +3711,7 @@ class $$PoopRecordsTableTableManager
                 startedAt: startedAt,
                 endedAt: endedAt,
                 endUnknown: endUnknown,
+                bristolType: bristolType,
                 createdAt: createdAt,
                 updatedAtMs: updatedAtMs,
                 rowid: rowid,

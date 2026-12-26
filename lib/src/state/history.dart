@@ -4,7 +4,72 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../calendar/calendar_math.dart';
 import '../data/queries.dart';
 import '../domain/history_filter.dart';
+import '../domain/poop_stats.dart';
 import '../providers.dart';
+
+/// 历史页顶部双视图切换枚举：明细时间线 / 健康统计。
+enum HistoryTab {
+  timeline('明细'),
+  stats('统计');
+
+  const HistoryTab(this.label);
+
+  final String label;
+}
+
+/// 统计视图当前选中的时间范围。
+class StatsRangeNotifier extends Notifier<StatsRange> {
+  @override
+  StatsRange build() => StatsRange.month;
+
+  void select(StatsRange range) => state = range;
+}
+
+final statsRangeProvider = NotifierProvider<StatsRangeNotifier, StatsRange>(
+  StatsRangeNotifier.new,
+);
+
+/// 统计视图的不可变查询键（实现 `==`/`hashCode` 以稳定 Riverpod Family 缓存）。
+class HistoryStatsQuery {
+  const HistoryStatsQuery({
+    required this.pooperIds,
+    required this.range,
+    required this.weekStart,
+  });
+
+  final Set<String> pooperIds;
+  final StatsRange range;
+  final WeekStart weekStart;
+
+  @override
+  bool operator ==(Object other) =>
+      other is HistoryStatsQuery &&
+      range == other.range &&
+      weekStart == other.weekStart &&
+      pooperIds.length == other.pooperIds.length &&
+      pooperIds.containsAll(other.pooperIds);
+
+  @override
+  int get hashCode => Object.hash(
+        Object.hashAllUnordered(pooperIds),
+        range,
+        weekStart,
+      );
+}
+
+/// 统计视图使用的全量记录（不受明细 500 条分页上限截断）。
+final historyStatsRecordsProvider =
+    FutureProvider.autoDispose.family<List<RecordDetail>, HistoryStatsQuery>(
+  (ref, query) {
+    final bounds = resolveStatsRange(query.range, DateTime.now(), query.weekStart);
+    final filter = HistoryFilter(
+      pooperIds: query.pooperIds,
+      from: bounds.from,
+      to: bounds.to,
+    );
+    return ref.watch(databaseProvider).searchRecordsAll(filter);
+  },
+);
 
 /// 历史页当前的筛选条件。
 ///

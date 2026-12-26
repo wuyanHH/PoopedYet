@@ -366,9 +366,11 @@ extension _CloudflareDeltaApplier on SyncService {
         continue;
       }
 
-      var endedAt = r.endedAt;
+      final endedAt = r.endedAt;
       var endUnknown = endedAt != null ? false : r.endUnknown;
-      final isLive = endedAt == null && !endUnknown;
+      var safeEndedAt = endedAt;
+      final safeBristol = sanitizeBristolType(r.bristolType);
+      final isLive = safeEndedAt == null && !endUnknown;
 
       if (isLive) {
         final holder = liveByPooper[r.pooperId];
@@ -387,12 +389,13 @@ extension _CloudflareDeltaApplier on SyncService {
               startedAt: r.startedAt,
               endedAt: null,
               endUnknown: false,
+              bristolType: safeBristol,
               createdAt: r.createdAt,
               updatedAtMs: r.updatedAtMs,
             );
           } else {
             endUnknown = true;
-            endedAt = null;
+            safeEndedAt = null;
           }
         } else {
           liveByPooper[r.pooperId] = PoopRecord(
@@ -401,6 +404,7 @@ extension _CloudflareDeltaApplier on SyncService {
             startedAt: r.startedAt,
             endedAt: null,
             endUnknown: false,
+            bristolType: safeBristol,
             createdAt: r.createdAt,
             updatedAtMs: r.updatedAtMs,
           );
@@ -414,8 +418,9 @@ extension _CloudflareDeltaApplier on SyncService {
           id: drift.Value(r.id),
           pooperId: r.pooperId,
           startedAt: r.startedAt,
-          endedAt: drift.Value(endedAt),
+          endedAt: drift.Value(safeEndedAt),
           endUnknown: drift.Value(endUnknown),
+          bristolType: drift.Value(safeBristol),
           createdAt: drift.Value(r.createdAt),
           updatedAtMs: drift.Value(r.updatedAtMs),
         ),
@@ -424,8 +429,9 @@ extension _CloudflareDeltaApplier on SyncService {
         id: r.id,
         pooperId: r.pooperId,
         startedAt: r.startedAt,
-        endedAt: endedAt,
+        endedAt: safeEndedAt,
         endUnknown: endUnknown,
+        bristolType: safeBristol,
         createdAt: r.createdAt,
         updatedAtMs: r.updatedAtMs,
       );
@@ -679,6 +685,7 @@ extension _CloudflareDeltaApplier on SyncService {
           startedAt: fromMs(startedMs),
           endedAt: optFromMs(m['endedAtMs']),
           endUnknown: m['endUnknown'] == true,
+          bristolType: sanitizeBristolType((m['bristolType'] as num?)?.toInt()),
           createdAt: fromMs(createdMs),
           updatedAtMs: updatedMs,
         ),

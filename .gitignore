@@ -55,9 +55,9 @@ __pycache__/
 # 成员内置图标的 Android 矢量图（res/drawable/ic_pooper_*.xml）由它从
 # Lucide SVG 生成；小组件绘制成员头像时按 iconKey 查找这些资源。
 !.design/build-widget-avatar-icons.py
-# Android 桌面小组件按钮图标与自适应启动图标，均被上方 ic_*.png 误伤，必须入库
-!android/app/src/main/res/drawable*/ic_widget_action_*.png
-!android/app/src/main/res/mipmap-*/ic_launcher_*.png
+# Android 传统桌面启动图标（PNG）会被上方 ic_*.png 误伤，必须显式保留入库
+!android/app/src/main/res/mipmap-*/ic_launcher.png
+!android/app/src/main/res/mipmap-*/ic_launcher_round.png
 
 # ---- Cloudflare Workers 同步后端本地依赖与临时缓存 ----
 cloudflare/node_modules/

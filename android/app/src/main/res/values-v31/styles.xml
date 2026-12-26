@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Android 12+ (API 31+) 专属全新 SplashScreen 规范主题 -->
+    <!-- Android 12+ (API 31+) 纯底色冷启动主题：隐藏中心占位图标，无缝秒开进入主页 -->
     <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">
         <!-- 启动背景色严格锁定为品牌暖纸色，杜绝系统白屏 -->
         <item name="android:windowSplashScreenBackground">@color/splash_background</item>
-        <!-- 使用 5 套规范密度超清居中图标（288dp 画布内居中 220dp），与 Flutter 启动页首帧像素级原位无缝接力 -->
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_icon</item>
+        <!-- 使用 1dp 全透明占位图彻底隐藏系统中心图标，避免留空时回退展示桌面 ic_launcher -->
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_transparent_icon</item>
         <item name="android:windowSplashScreenAnimationDuration">0</item>
         <item name="android:windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
         <item name="android:windowBackground">@color/splash_background</item>

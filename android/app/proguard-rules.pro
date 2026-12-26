@@ -18,8 +18,10 @@
 -keep class com.poopedyet.app.widget.WidgetFloatConfigActivity { *; }
 -keep class com.poopedyet.app.widget.*WidgetProvider { *; }
 -keep class com.poopedyet.app.widget.WidgetActionReceiver { *; }
+-keep class com.poopedyet.app.widget.WidgetPinReceiver { *; }
 -keep class com.poopedyet.app.widget.MaxHeightScrollView { <init>(...); }
 -keep class com.poopedyet.app.service.PoopLiveService { *; }
+-keep class com.poopedyet.app.service.PoopTileService { *; }
 
 # 常见 JDK / Kotlin / 插件无害缺失引用警告抑制
 -dontwarn java.lang.invoke.**

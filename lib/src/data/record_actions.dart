@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:drift/drift.dart';
 
+import '../domain/bristol_scale.dart';
 import '../widget/widget_snapshot_service.dart';
 import 'database.dart';
 import 'queries.dart';
@@ -38,6 +39,7 @@ extension RecordActions on AppDatabase {
   Future<StartPoopResult> startPoop({
     String? pooperId,
     DateTime? at,
+    int? bristolType,
     bool autoSettlePrevious = true,
     bool syncWidget = true,
   }) async {
@@ -84,6 +86,7 @@ extension RecordActions on AppDatabase {
         PoopRecordsCompanion.insert(
           pooperId: targetId,
           startedAt: now,
+          bristolType: Value(sanitizeBristolType(bristolType)),
           updatedAtMs: Value(ts),
         ),
       );
@@ -166,6 +169,7 @@ extension RecordActions on AppDatabase {
     required DateTime startedAt,
     DateTime? endedAt,
     bool endUnknown = false,
+    int? bristolType,
   }) async {
     if (endedAt != null && endedAt.isBefore(startedAt)) {
       throw ArgumentError.value(
@@ -184,6 +188,7 @@ extension RecordActions on AppDatabase {
           startedAt: startedAt,
           endedAt: Value(endedAt),
           endUnknown: Value(effectiveEndUnknown),
+          bristolType: Value(sanitizeBristolType(bristolType)),
           updatedAtMs: Value(ts),
         ),
       );
@@ -337,6 +342,7 @@ extension RecordActions on AppDatabase {
           startedAt: Value(r.startedAt),
           endedAt: Value(effectiveEndedAt),
           endUnknown: Value(effectiveEndUnknown),
+          bristolType: Value(sanitizeBristolType(r.bristolType)),
           createdAt: Value(r.createdAt),
           updatedAtMs: Value(ts),
         ),

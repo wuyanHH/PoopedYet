@@ -6,9 +6,11 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../data/database.dart';
 import '../../data/queries.dart';
 import '../../domain/history_filter.dart';
+import '../../domain/poop_stats.dart';
 import '../../providers.dart';
 import '../../state/calendar_data.dart';
 import '../../state/history.dart';
+import '../../state/settings.dart';
 import '../../theme/tokens.dart';
 import '../records/record_card.dart';
 import '../records/record_card_actions.dart';
@@ -17,19 +19,63 @@ import '../widgets/manual_sync_helper.dart';
 import '../widgets/settings_widgets.dart';
 import '../widgets/smooth_page_route.dart';
 import 'history_filter_page.dart';
+import 'history_stats_view.dart';
 
-/// 历史记录 · 时间线（视觉稿 ⑥）。
+/// 历史记录 · 时间线与统计合并页（视觉稿 ⑥）。
 ///
-/// 与日历主页的区别：
-///   - 这里**不先定位到某一天再点进去**，而是一路往下滚 ——
-///     找"上周三那次"这种模糊记忆时，翻时间线比先在日历上找日期快
-///   - 顶部按人筛选（最常用的筛选，要一步可达），右上角进完整筛选页
-class HistoryPage extends ConsumerWidget {
+/// 顶部使用 `明细 | 统计` 分段胶囊无缝切换，成员筛选条在双视图间完全共享：
+/// - 明细态：按日分组的时间线，右上角进入筛选页；
+/// - 统计态：多周期健康仪表盘 + 布里斯托分布 + 高峰时段 + 右上角一键导出 CSV。
+class HistoryPage extends ConsumerStatefulWidget {
   const HistoryPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<HistoryPage> createState() => _HistoryPageState();
+}
+
+class _HistoryPageState extends ConsumerState<HistoryPage> {
+  HistoryTab _tab = HistoryTab.timeline;
+  bool _exportingCsv = false;
+
+  Future<void> _exportCsvWithGuard(
+    List<RecordDetail> records,
+    String scopeLabel,
+  ) async {
+    if (_exportingCsv) return;
+    setState(() => _exportingCsv = true);
+    try {
+      await defaultExportRecordsCsv(context, records, scopeLabel);
+    } finally {
+      if (mounted) setState(() => _exportingCsv = false);
+    }
+  }
+
+  Future<void> _exportCurrentStatsCsv() async {
+    if (_exportingCsv) return;
+    final filter = ref.read(historyFilterProvider);
+    final range = ref.read(statsRangeProvider);
+    final weekStart = ref.read(settingsProvider).weekStart;
+    final bounds = resolveStatsRange(range, DateTime.now(), weekStart);
+    final exportFilter = HistoryFilter(
+      pooperIds: filter.pooperIds,
+      from: bounds.from,
+      to: bounds.to,
+    );
+    setState(() => _exportingCsv = true);
+    try {
+      final records =
+          await ref.read(databaseProvider).searchRecordsAll(exportFilter);
+      if (!mounted) return;
+      await defaultExportRecordsCsv(context, records, range.label);
+    } finally {
+      if (mounted) setState(() => _exportingCsv = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final filter = ref.watch(historyFilterProvider);
+    final statsRange = ref.watch(statsRangeProvider);
     final recordsAsync = ref.watch(historyRecordsProvider(filter));
     final totalAsync = ref.watch(historyCountProvider(filter));
 
@@ -43,22 +89,41 @@ class HistoryPage extends ConsumerWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _TopBar(filter: filter),
+            _TopBar(
+              filter: filter,
+              tab: _tab,
+              exportingCsv: _exportingCsv,
+              onTabChanged: (next) {
+                if (_tab != next) setState(() => _tab = next);
+              },
+              onExportCsv: _exportCurrentStatsCsv,
+            ),
             _PooperFilterStrip(filter: filter),
-            if (filter.activeCount > 0) _ActiveSummary(filter: filter),
+            if (_tab == HistoryTab.timeline && filter.activeCount > 0)
+              _ActiveSummary(filter: filter),
             Expanded(
-              child: recordsAsync.isLoading && records.isEmpty
-                  ? const SizedBox.shrink()
-                  : records.isEmpty
-                      ? _EmptyHistory(hasFilter: filter.activeCount > 0)
-                      : _Timeline(
-                          groups: groups,
-                          // 显示的是**总数**而不是已加载条数 ——
-                          // 有 limit 时两者不同，显示成"共 500 条"是错的。
-                          total: totalAsync.value ?? records.length,
-                          onTap: (id) =>
-                              showRecordDetailSheet(context, recordId: id),
-                        ),
+              child: _tab == HistoryTab.timeline
+                  ? (recordsAsync.isLoading && records.isEmpty
+                      ? const SizedBox.shrink()
+                      : records.isEmpty
+                          ? _EmptyHistory(hasFilter: filter.activeCount > 0)
+                          : _Timeline(
+                              groups: groups,
+                              // 显示的是**总数**而不是已加载条数 ——
+                              // 有 limit 时两者不同，显示成"共 500 条"是错的。
+                              total: totalAsync.value ?? records.length,
+                              onTap: (id) =>
+                                  showRecordDetailSheet(context, recordId: id),
+                            ))
+                  : HistoryStatsView(
+                      pooperIds: filter.pooperIds,
+                      range: statsRange,
+                      exporting: _exportingCsv,
+                      onRangeChanged: (next) =>
+                          ref.read(statsRangeProvider.notifier).select(next),
+                      onExportCsv: (list) =>
+                          _exportCsvWithGuard(list, statsRange.label),
+                    ),
             ),
           ],
         ),
@@ -68,9 +133,19 @@ class HistoryPage extends ConsumerWidget {
 }
 
 class _TopBar extends StatelessWidget {
-  const _TopBar({required this.filter});
+  const _TopBar({
+    required this.filter,
+    required this.tab,
+    required this.exportingCsv,
+    required this.onTabChanged,
+    required this.onExportCsv,
+  });
 
   final HistoryFilter filter;
+  final HistoryTab tab;
+  final bool exportingCsv;
+  final ValueChanged<HistoryTab> onTabChanged;
+  final VoidCallback onExportCsv;
 
   @override
   Widget build(BuildContext context) {
@@ -95,54 +170,78 @@ class _TopBar extends StatelessWidget {
               ),
             ),
           ),
-          Text(
-            '历史',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 0.5,
-              color: t.ink,
-            ),
+          const Spacer(),
+          SettingsSegmented<HistoryTab>(
+            key: const ValueKey('historyTabSegmented'),
+            options: const [
+              ('明细', HistoryTab.timeline),
+              ('统计', HistoryTab.stats),
+            ],
+            value: tab,
+            onChanged: onTabChanged,
           ),
           const Spacer(),
-          Tooltip(
-            message: '筛选历史记录',
-            preferBelow: true,
-            verticalOffset: 24,
-            waitDuration: const Duration(milliseconds: 200),
-            triggerMode: TooltipTriggerMode.longPress,
-            child: InkWell(
-              onTap: () => Navigator.of(context).push(
-                smoothPageRoute(const HistoryFilterPage()),
-              ),
-              borderRadius: BorderRadius.circular(11),
-              child: SizedBox(
-                width: 40,
-                height: 40,
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    Icon(LucideIcons.slidersHorizontal, size: 18, color: t.ink2),
-                    // 有筛选条件时点一个小圆点 —— 否则用户会忘了自己筛过，
-                    // 然后以为"记录少了"。
-                    if (filter.activeCount > 0)
-                      Positioned(
-                        right: 8,
-                        top: 8,
-                        child: Container(
-                          width: 7,
-                          height: 7,
-                          decoration: BoxDecoration(
-                            color: t.brandFill,
-                            shape: BoxShape.circle,
+          if (tab == HistoryTab.timeline)
+            Tooltip(
+              message: '筛选历史记录',
+              preferBelow: true,
+              verticalOffset: 24,
+              waitDuration: const Duration(milliseconds: 200),
+              triggerMode: TooltipTriggerMode.longPress,
+              child: InkWell(
+                onTap: () => Navigator.of(context).push(
+                  smoothPageRoute(const HistoryFilterPage()),
+                ),
+                borderRadius: BorderRadius.circular(11),
+                child: SizedBox(
+                  width: 40,
+                  height: 40,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      Icon(LucideIcons.slidersHorizontal,
+                          size: 18, color: t.ink2),
+                      // 有筛选条件时点一个小圆点 —— 否则用户会忘了自己筛过，
+                      // 然后以为"记录少了"。
+                      if (filter.activeCount > 0)
+                        Positioned(
+                          right: 8,
+                          top: 8,
+                          child: Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              color: t.brandFill,
+                              shape: BoxShape.circle,
+                            ),
                           ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
+                ),
+              ),
+            )
+          else
+            Tooltip(
+              message: '导出当前范围 CSV',
+              preferBelow: true,
+              verticalOffset: 24,
+              waitDuration: const Duration(milliseconds: 200),
+              triggerMode: TooltipTriggerMode.longPress,
+              child: InkWell(
+                key: const ValueKey('historyExportCsvBtn'),
+                onTap: exportingCsv ? null : onExportCsv,
+                borderRadius: BorderRadius.circular(11),
+                child: SizedBox(
+                  width: 40,
+                  height: 40,
+                  child: Opacity(
+                    opacity: exportingCsv ? 0.45 : 1.0,
+                    child: Icon(LucideIcons.download, size: 18, color: t.brandInk),
+                  ),
                 ),
               ),
             ),
-          ),
         ],
       ),
     );

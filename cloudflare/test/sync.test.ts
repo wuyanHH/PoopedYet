@@ -918,4 +918,137 @@ describe('Cloudflare Sync Worker D1 增量同步与冲突裁决端到端', () =>
       assert.equal(full.data.changes.templates.length, 3);
     }
   });
+
+  it('bristolType 支持推拉同步、置空同步与越界清洗', async () => {
+    const db = createInMemoryD1();
+    const baseMs = Date.now();
+    const push1 = await callApi(db, '/v2/push', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientId: 'dev-a',
+        changes: {
+          poopers: [
+            {
+              id: 'p_bristol',
+              name: '形态测试',
+              isDefault: false,
+              sortOrder: 0,
+              createdAtMs: baseMs,
+              updatedAtMs: baseMs,
+            },
+          ],
+          records: [
+            {
+              id: 'r_b_valid',
+              pooperId: 'p_bristol',
+              startedAtMs: baseMs,
+              endedAtMs: baseMs + 60000,
+              endUnknown: false,
+              bristolType: 4,
+              createdAtMs: baseMs,
+              updatedAtMs: baseMs + 100,
+            },
+            {
+              id: 'r_b_oob',
+              pooperId: 'p_bristol',
+              startedAtMs: baseMs + 120000,
+              endedAtMs: baseMs + 180000,
+              endUnknown: false,
+              bristolType: 99,
+              createdAtMs: baseMs,
+              updatedAtMs: baseMs + 100,
+            },
+          ],
+        },
+      }),
+    });
+    assert.equal(push1.status, 200);
+
+    let pull = await callApi(db, '/v2/pull?since=0', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const rValid = pull.data.changes.records.find((r: any) => r.id === 'r_b_valid');
+    const rOob = pull.data.changes.records.find((r: any) => r.id === 'r_b_oob');
+    assert.equal(rValid.bristolType, 4);
+    assert.equal(rOob.bristolType, null);
+
+    // 较新更新时间把 bristolType 清空为 null，应正确覆盖
+    const pushClear = await callApi(db, '/v2/push', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientId: 'dev-b',
+        changes: {
+          records: [
+            {
+              id: 'r_b_valid',
+              pooperId: 'p_bristol',
+              startedAtMs: baseMs,
+              endedAtMs: baseMs + 60000,
+              endUnknown: false,
+              bristolType: null,
+              createdAtMs: baseMs,
+              updatedAtMs: baseMs + 500,
+            },
+          ],
+        },
+      }),
+    });
+    assert.equal(pushClear.status, 200);
+
+    pull = await callApi(db, '/v2/pull?since=0', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const rCleared = pull.data.changes.records.find((r: any) => r.id === 'r_b_valid');
+    assert.equal(rCleared.bristolType, null);
+  });
+
+  it('存量老库已有 archive_updated_at 但缺 sync_inflight 与 bristol_type 时自动升级成功', async () => {
+    const legacyDb = createInMemoryD1();
+    // 模拟线上老库：已有 poopers.archive_updated_at，但没有 sync_inflight 表与 poop_records.bristol_type 列
+    await legacyDb.exec('DROP TABLE IF EXISTS sync_inflight;');
+    await legacyDb.exec('ALTER TABLE poop_records DROP COLUMN bristol_type;');
+
+    const baseMs = Date.now();
+    const push = await callApi(legacyDb, '/v2/push', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientId: 'dev-upgrade',
+        changes: {
+          poopers: [
+            {
+              id: 'p_up',
+              name: '老库成员',
+              isDefault: true,
+              sortOrder: 0,
+              createdAtMs: baseMs,
+              updatedAtMs: baseMs,
+            },
+          ],
+          records: [
+            {
+              id: 'r_up',
+              pooperId: 'p_up',
+              startedAtMs: baseMs,
+              endedAtMs: baseMs + 60000,
+              endUnknown: false,
+              bristolType: 3,
+              createdAtMs: baseMs,
+              updatedAtMs: baseMs + 100,
+            },
+          ],
+        },
+      }),
+    });
+    assert.equal(push.status, 200);
+
+    const pull = await callApi(legacyDb, '/v2/pull?since=0', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    assert.equal(pull.status, 200);
+    const rec = pull.data.changes.records.find((r: any) => r.id === 'r_up');
+    assert.equal(rec.bristolType, 3);
+  });
 });

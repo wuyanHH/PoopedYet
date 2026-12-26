@@ -37,6 +37,7 @@ void main() {
     DateTime? startedAt,
     DateTime? endedAt,
     bool endUnknown = false,
+    int? bristolType,
     List<PoopNote> notes = const [],
   }) {
     return RecordDetail(
@@ -46,6 +47,7 @@ void main() {
         startedAt: startedAt ?? DateTime(2026, 2, 11, 9, 12),
         endedAt: endedAt,
         endUnknown: endUnknown,
+        bristolType: bristolType,
         createdAt: DateTime(2026, 2, 11, 9, 12),
         updatedAtMs: 0,
       ),
@@ -188,6 +190,7 @@ void main() {
           startedAt: DateTime(2026, 2, 11, 9, 12),
           endedAt: DateTime(2026, 2, 11, 9, 26),
           endUnknown: false,
+          bristolType: null,
           createdAt: DateTime(2026, 2, 11, 9, 12),
           updatedAtMs: 0,
         ),
@@ -213,6 +216,32 @@ void main() {
       );
       expect(find.text('？'), findsNothing, reason: '不该和待确认撞脸');
       expect(find.text('未记结束'), findsOneWidget);
+    });
+  });
+
+  group('布里斯托微徽章', () {
+    testWidgets('有分型时渲染极简徽章，为空时不渲染', (tester) async {
+      await pump(
+        tester,
+        detail(
+          startedAt: DateTime(2026, 2, 11, 9, 12),
+          endedAt: DateTime(2026, 2, 11, 9, 22),
+          bristolType: 4,
+        ),
+      );
+      expect(find.text('4型 理想'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await pump(
+        tester,
+        detail(
+          startedAt: DateTime(2026, 2, 11, 9, 12),
+          endedAt: DateTime(2026, 2, 11, 9, 22),
+          bristolType: null,
+        ),
+      );
+      expect(find.text('4型 理想'), findsNothing);
+      expect(tester.takeException(), isNull);
     });
   });
 
@@ -244,6 +273,7 @@ PoopRecord _rec({
     startedAt: startedAt ?? DateTime(2026, 2, 11, 9, 12),
     endedAt: endedAt,
     endUnknown: endUnknown,
+    bristolType: null,
     createdAt: DateTime(2026, 2, 11, 9, 12),
     updatedAtMs: 0,
   );

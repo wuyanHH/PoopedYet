@@ -18,6 +18,7 @@ PoopRecord _rec({
     startedAt: startedAt ?? DateTime(2026, 2, 11, 9, 12),
     endedAt: endedAt,
     endUnknown: endUnknown,
+    bristolType: null,
     createdAt: DateTime(2026, 2, 11, 9, 12),
     updatedAtMs: 0,
   );

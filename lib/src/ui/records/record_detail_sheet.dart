@@ -23,6 +23,7 @@ import '../widgets/settings_widgets.dart';
 import '../widgets/sheet_shell.dart';
 import '../widgets/time_card.dart';
 import 'active_minute_ticker.dart';
+import 'bristol_selector.dart';
 import 'note_composer.dart';
 import 'pick_datetime.dart';
 import 'record_form_widgets.dart';
@@ -336,6 +337,19 @@ class _Body extends ConsumerWidget {
                   ],
                 ],
               ),
+            ),
+            const SizedBox(height: 14),
+
+            // ---------------- 便便形态（布里斯托七型） ----------------
+            BristolSelector(
+              value: r.bristolType,
+              onChanged: (next) async {
+                final res = await ref
+                    .read(databaseProvider)
+                    .updateBristolType(r.id, next);
+                if (!context.mounted) return;
+                _handle(context, res, ref);
+              },
             ),
             const SizedBox(height: 14),
 

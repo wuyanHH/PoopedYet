@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pooped_yet/src/data/database.dart';
@@ -87,6 +88,7 @@ void main() {
 
     expect(records.single.id, 'r_v1');
     expect(records.single.updatedAtMs, (unixSec + 600) * 1000);
+    expect(records.single.bristolType, isNull);
 
     expect(notes.single.content, '历史备注');
     expect(notes.single.updatedAtMs, (unixSec + 120) * 1000);
@@ -117,5 +119,92 @@ void main() {
       ),
       isTrue,
     );
+  });
+
+  test('Schema v3 升级到 v4 自动新增 bristol_type 可空列且不丢失存量数据', () async {
+    const unixSec = 1770000000;
+    final executor = NativeDatabase.memory(
+      setup: (rawDb) {
+        final currentVer =
+            rawDb.select('PRAGMA user_version;').first['user_version'] as int;
+        if (currentVer != 0) return;
+
+        rawDb.execute('''
+          CREATE TABLE poopers (
+            id TEXT NOT NULL PRIMARY KEY,
+            name TEXT NOT NULL,
+            icon_key TEXT,
+            avatar_blob BLOB,
+            remark TEXT,
+            is_default INTEGER NOT NULL DEFAULT 0,
+            archived_at INTEGER,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL,
+            updated_at_ms INTEGER NOT NULL DEFAULT 0,
+            archive_updated_at_ms INTEGER NOT NULL DEFAULT 0
+          );
+          CREATE TABLE poop_records (
+            id TEXT NOT NULL PRIMARY KEY,
+            pooper_id TEXT NOT NULL REFERENCES poopers(id) ON DELETE RESTRICT,
+            started_at INTEGER NOT NULL,
+            ended_at INTEGER,
+            end_unknown INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL,
+            updated_at_ms INTEGER NOT NULL DEFAULT 0
+          );
+          CREATE TABLE poop_notes (
+            id TEXT NOT NULL PRIMARY KEY,
+            record_id TEXT NOT NULL REFERENCES poop_records(id) ON DELETE CASCADE,
+            content TEXT NOT NULL,
+            noted_at INTEGER NOT NULL,
+            created_at INTEGER NOT NULL,
+            updated_at_ms INTEGER NOT NULL DEFAULT 0
+          );
+          CREATE TABLE note_templates (
+            id TEXT NOT NULL PRIMARY KEY,
+            content TEXT NOT NULL,
+            use_count INTEGER NOT NULL DEFAULT 0,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL,
+            updated_at_ms INTEGER NOT NULL DEFAULT 0
+          );
+          CREATE TABLE holidays (
+            date TEXT NOT NULL PRIMARY KEY,
+            name TEXT,
+            is_off_day INTEGER NOT NULL
+          );
+          CREATE TABLE sync_tombstones (
+            entity_type TEXT NOT NULL,
+            entity_id TEXT NOT NULL,
+            deleted_at_ms INTEGER NOT NULL,
+            PRIMARY KEY (entity_type, entity_id)
+          );
+          CREATE TABLE sync_outbox (
+            entity_type TEXT NOT NULL,
+            entity_id TEXT NOT NULL,
+            updated_at_ms INTEGER NOT NULL,
+            PRIMARY KEY (entity_type, entity_id)
+          );
+          INSERT INTO poopers (id, name, is_default, sort_order, created_at, updated_at_ms)
+          VALUES ('p_v3', '老成员', 1, 0, $unixSec, ${unixSec * 1000});
+          INSERT INTO poop_records (id, pooper_id, started_at, ended_at, end_unknown, created_at, updated_at_ms)
+          VALUES ('r_v3', 'p_v3', $unixSec, ${unixSec + 300}, 0, $unixSec, ${unixSec * 1000});
+          PRAGMA user_version = 3;
+        ''');
+      },
+    );
+
+    final db = AppDatabase.forTesting(executor);
+    addTearDown(db.close);
+
+    final before = await db.select(db.poopRecords).get();
+    expect(before.single.id, 'r_v3');
+    expect(before.single.bristolType, isNull);
+
+    await (db.update(db.poopRecords)..where((t) => t.id.equals('r_v3'))).write(
+      const PoopRecordsCompanion(bristolType: Value(4)),
+    );
+    final after = await db.select(db.poopRecords).get();
+    expect(after.single.bristolType, 4);
   });
 }

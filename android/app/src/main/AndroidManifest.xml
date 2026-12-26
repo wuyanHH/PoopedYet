@@ -64,6 +64,10 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="poopedyet" />
             </intent-filter>
+            <!-- 长按控制中心快捷磁贴时直达应用内「新建记录（开屙）」界面 -->
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
+            </intent-filter>
         </activity>
 
         <!-- 桌面小组件「选择屙屎人」配置向导。
@@ -153,6 +157,11 @@
             android:name=".widget.WidgetActionReceiver"
             android:exported="false" />
 
+        <!-- 应用内一键添加小组件（requestPinAppWidget）的系统成功回执接收端 -->
+        <receiver
+            android:name=".widget.WidgetPinReceiver"
+            android:exported="false" />
+
         <!-- 实时如厕状态栏灵动胶囊 & 锁屏前台计时服务 -->
         <service
             android:name=".service.PoopLiveService"
@@ -161,6 +170,18 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="poop_live_timer" />
+        </service>
+
+        <!-- 下拉控制中心快捷磁贴（一键开屙 / 结束打卡） -->
+        <service
+            android:name=".service.PoopTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_live_notification"
+            android:label="@string/qs_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
         </service>
 
         <!-- 本地备份文件安全共享 FileProvider -->
@@ -196,6 +217,11 @@
         <intent>
             <action android:name="android.intent.action.VIEW"/>
             <data android:mimeType="application/vnd.android.package-archive"/>
+        </intent>
+        <!-- 查询当前默认桌面包名，用于识别对一键添加小组件存在权限限制的国产 ROM 并给出精准引导 -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
         </intent>
     </queries>
 </manifest>

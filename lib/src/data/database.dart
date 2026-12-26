@@ -34,7 +34,7 @@ class AppDatabase extends _$AppDatabase {
   final bool enableWidgetSync;
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -141,6 +141,12 @@ class AppDatabase extends _$AppDatabase {
         );
         await customStatement(
           'UPDATE poopers SET archive_updated_at_ms = updated_at_ms WHERE archived_at IS NOT NULL',
+        );
+      }
+      if (from < 4) {
+        // v4：为 poop_records 增加可空的布里斯托分型列（1..7 或 NULL），存量数据自动无损保留。
+        await customStatement(
+          'ALTER TABLE poop_records ADD COLUMN bristol_type INTEGER',
         );
       }
     },

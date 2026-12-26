@@ -398,6 +398,7 @@ void main() {
           startedAt: base,
           endedAt: endedAt,
           endUnknown: mode == 2 || mode == 3,
+          bristolType: null,
           createdAt: base,
           updatedAtMs: base.millisecondsSinceEpoch,
         );
