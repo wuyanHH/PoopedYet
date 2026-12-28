@@ -64,8 +64,8 @@ class PoopedYetApp extends ConsumerWidget {
       title: '屙了么',
       debugShowCheckedModeBanner: false,
 
-      // 不配这一段的话，Material 的日期/时间选择器会突然冒出英文界面 ——
-      // 补录页要用到 showDatePicker / showTimePicker。
+      // 保留 zh_CN 本地化委托，保障系统文本选区工具栏与基础菜单为中文；
+      // 业务日期/区间/时间弹窗已统一收口至自定义手帐风 SheetShell 组件。
       localizationsDelegates: const [
         GlobalMaterialLocalizations.delegate,
         GlobalWidgetsLocalizations.delegate,
@@ -99,9 +99,11 @@ class PoopedYetApp extends ConsumerWidget {
       extensions: [t],
 
       // 各平台页面转场配置：
-      // Android 采用专属 PoopPageTransitionsBuilder：常规进出为丝滑手账视差横滑，
-      // 系统启用预测性返回手势时自动呈现 24dp 圆角 + 暖调投影 + 底页压暗浮卡预览；
-      // iOS / macOS 保留原汁原味的 Cupertino 水平推入过渡；桌面端使用 FadeForwards。
+      // Android 采用自研 PoopPageTransitionsBuilder：进出场统一为手账视差横滑；
+      // 系统若提供预测性返回进度则跟手预览（圆角浮卡 + 底页显露）。
+      // 注意：部分厂商 ROM（如 vivo）只发手势开始/结束、进度恒为 0，此时没有预览可做，
+      // builder 会改用缓动曲线播放提交后的返回动画，与按钮返回观感一致。
+      // iOS / macOS 保留 Cupertino 水平推入过渡；桌面端使用 FadeForwards。
       pageTransitionsTheme: const PageTransitionsTheme(
         builders: {
           TargetPlatform.android: PoopPageTransitionsBuilder(),

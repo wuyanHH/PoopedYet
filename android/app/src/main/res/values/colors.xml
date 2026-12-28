@@ -37,6 +37,8 @@
 
     <!-- 状态色 -->
     <color name="widget_live">#2F7A4F</color>
+    <!-- 小组件「完成打卡」按钮背景色（与 widget_live 及通知栏完成按钮统一为翡翠绿，日夜间均配纯白字） -->
+    <color name="widget_btn_finish_bg">#2F7A4F</color>
 
     <!-- 换人抽屉的半透明遮罩色，挂在布局内部 scrim View 上由属性动画控制平滑淡入淡出。 -->
     <color name="widget_scrim">#6614100D</color>

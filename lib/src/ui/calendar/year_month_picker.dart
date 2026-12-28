@@ -19,11 +19,8 @@ Future<DateTime?> showYearMonthPickerSheet(
   BuildContext context, {
   required DateTime current,
 }) {
-  return showModalBottomSheet<DateTime>(
-    context: context,
-    backgroundColor: Colors.transparent,
-    isScrollControlled: true,
-    useSafeArea: true,
+  return showPoopSheet<DateTime>(
+    context,
     builder: (_) => _YearMonthPickerSheet(current: current),
   );
 }
@@ -33,11 +30,8 @@ Future<WeekRange?> showWeekPickerSheet(
   BuildContext context, {
   required DateTime current,
 }) {
-  return showModalBottomSheet<WeekRange>(
-    context: context,
-    backgroundColor: Colors.transparent,
-    isScrollControlled: true,
-    useSafeArea: true,
+  return showPoopSheet<WeekRange>(
+    context,
     builder: (_) => _WeekPickerSheet(current: current),
   );
 }

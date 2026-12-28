@@ -10,6 +10,7 @@ import 'package:pooped_yet/src/providers.dart';
 import 'package:pooped_yet/src/state/calendar_data.dart';
 import 'package:pooped_yet/src/state/history.dart';
 import 'package:pooped_yet/src/state/settings.dart';
+import 'package:pooped_yet/src/ui/history/history_filter_page.dart';
 import 'package:pooped_yet/src/ui/history/history_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -22,6 +23,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// 抽成函数是因为屙屎人名字在**记录卡上也会出现** ——
 /// 单靠 `find.text('阿狗')` 会同时命中 chip 和卡片，finder 歧义。
 ValueKey<String> _chipKey(String pooperId) => ValueKey('historyChip:$pooperId');
+
+/// 「共 N 条」已改用 [RollingNumberText] 分槽滚轮，通过外层 Semantics 读取完整文本。
+Finder _findTotal(int count) => find.byWidgetPredicate(
+      (w) => w is Semantics && w.properties.label == '共 $count 条',
+    );
 
 void main() {
   group('groupByDay', () {
@@ -170,7 +176,7 @@ void main() {
       expect(find.text('10月11日 周日'), findsOneWidget);
       expect(find.text('2 次'), findsOneWidget, reason: '12 号有两条');
       expect(find.text('1 次'), findsOneWidget);
-      expect(find.text('共 3 条'), findsOneWidget);
+      expect(_findTotal(3), findsOneWidget);
     });
 
     testWidgets('顶部按人筛选：点「阿狗」只剩他的', (tester) async {
@@ -178,12 +184,12 @@ void main() {
       await rec(dogId, DateTime(2026, 10, 11, 9));
       await pump(tester);
 
-      expect(find.text('共 2 条'), findsOneWidget);
+      expect(_findTotal(2), findsOneWidget);
 
       await tester.tap(find.byKey(_chipKey(dogId)));
       await tester.pumpAndSettle();
 
-      expect(find.text('共 1 条'), findsOneWidget);
+      expect(_findTotal(1), findsOneWidget);
     });
 
     testWidgets('「全部」清掉人员筛选', (tester) async {
@@ -193,11 +199,11 @@ void main() {
 
       await tester.tap(find.byKey(_chipKey(dogId)));
       await tester.pumpAndSettle();
-      expect(find.text('共 1 条'), findsOneWidget);
+      expect(_findTotal(1), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('historyChip:all')));
       await tester.pumpAndSettle();
-      expect(find.text('共 2 条'), findsOneWidget);
+      expect(_findTotal(2), findsOneWidget);
     });
 
     testWidgets('筛选后出现条件摘要和「清空」', (tester) async {
@@ -230,12 +236,12 @@ void main() {
       );
       container.read(historyFilterProvider.notifier).setKeyword('火锅');
       await tester.pumpAndSettle();
-      expect(find.text('共 1 条'), findsOneWidget);
+      expect(_findTotal(1), findsOneWidget);
 
       await tester.tap(find.text('清空'));
       await tester.pumpAndSettle();
 
-      expect(find.text('共 2 条'), findsOneWidget);
+      expect(_findTotal(2), findsOneWidget);
       expect(find.text('清空'), findsNothing);
     });
 
@@ -283,8 +289,202 @@ void main() {
       expect(find.text('总次数'), findsOneWidget);
       expect(find.text('肠道形态分布'), findsOneWidget);
       expect(find.text('常去时段分布'), findsOneWidget);
-      expect(find.text('12.0 分钟'), findsOneWidget);
-      expect(find.text('100%'), findsWidgets);
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is Semantics && w.properties.label == '12.0 分钟',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is Semantics && w.properties.label == '100%',
+        ),
+        findsWidgets,
+      );
+    });
+
+    testWidgets('多选成员时不弹出多余的筛选摘要条与清空按钮', (tester) async {
+      await rec(meId, DateTime(2026, 10, 12, 9));
+      await rec(dogId, DateTime(2026, 10, 11, 9));
+      await pump(tester);
+
+      await tester.tap(find.byKey(_chipKey(meId)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(_chipKey(dogId)));
+      await tester.pumpAndSettle();
+
+      expect(find.text('清空'), findsNothing);
+      expect(_findTotal(2), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('统计页切换周期与人员筛选时卡片骨架平滑过渡不崩溃', (tester) async {
+      final today = DateTime.now();
+      await rec(meId, DateTime(today.year, today.month, today.day, 8, 30));
+      await rec(dogId, DateTime(today.year, today.month, today.day, 14, 0));
+      await pump(tester);
+
+      await tester.tap(find.text('统计'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is Semantics && w.properties.label == '2 次',
+        ),
+        findsWidgets,
+      );
+
+      // 切换至单个成员，数值应翻页为 1 次且不闪白报错
+      await tester.tap(find.byKey(_chipKey(meId)));
+      await tester.pump();
+      expect(find.text('总次数'), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is Semantics && w.properties.label == '1 次',
+        ),
+        findsWidgets,
+      );
+
+      // 切换周期至「全部」
+      await tester.tap(find.byKey(const ValueKey('statsRange:all')));
+      await tester.pump();
+      expect(find.text('总次数'), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('支持左右滑动在「明细」与「统计」之间切换并可切换统计周期', (tester) async {
+      final today = DateTime.now();
+      await rec(meId, DateTime(today.year, today.month, today.day, 9, 0));
+      await pump(tester);
+
+      expect(_findTotal(1), findsOneWidget);
+
+      // 向左滑切换到「统计」页
+      await tester.drag(find.byType(PageView), const Offset(-400, 0));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('historyExportCsvBtn')), findsOneWidget);
+      expect(find.text('总次数'), findsOneWidget);
+
+      // 切换周期 Tab（「本月」->「全部」）
+      await tester.tap(find.byKey(const ValueKey('statsRange:all')));
+      await tester.pumpAndSettle();
+      expect(find.text('总次数'), findsOneWidget);
+
+      // 向右滑切回「明细」页
+      await tester.drag(find.byType(PageView), const Offset(400, 0));
+      await tester.pumpAndSettle();
+
+      expect(_findTotal(1), findsOneWidget);
+    });
+
+    testWidgets('仅 1 位成员时隐藏顶部人员筛选条', (tester) async {
+      await (db.delete(db.poopers)..where((t) => t.id.equals(dogId))).go();
+      await rec(meId, DateTime(2026, 10, 12, 9));
+      await pump(tester);
+
+      expect(find.byKey(const ValueKey('historyChip:all')), findsNothing);
+      expect(_findTotal(1), findsOneWidget);
+    });
+
+    testWidgets('高级筛选条件胶囊支持单项点 × 移除', (tester) async {
+      await rec(meId, DateTime(2026, 10, 12, 9), note: '火锅');
+      await rec(dogId, DateTime(2026, 10, 11, 9), note: '正常');
+      await pump(tester);
+
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(HistoryPage)),
+      );
+      container.read(historyFilterProvider.notifier).setKeyword('火锅');
+      await tester.pumpAndSettle();
+      expect(_findTotal(1), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('historyActiveChip:kw')));
+      await tester.pumpAndSettle();
+
+      expect(_findTotal(2), findsOneWidget);
+      expect(find.text('清空'), findsNothing);
+    });
+
+    testWidgets('统计页可打开布里斯托七型说明，轻点 24h 时段柱展示对应次数', (tester) async {
+      final today = DateTime.now();
+      await rec(meId, DateTime(today.year, today.month, today.day, 8, 30));
+      await pump(tester);
+
+      await tester.tap(find.text('统计'));
+      await tester.pumpAndSettle();
+
+      // 轻点 8 时柱子，右上角应显示「8时 · 1 次」
+      await tester.tap(find.byKey(const ValueKey('statsHourBar:8')));
+      await tester.pumpAndSettle();
+      expect(find.text('8时 · 1 次'), findsOneWidget);
+
+      // 点击布里斯托 ? 图标弹出七型说明
+      await tester.tap(find.byKey(const ValueKey('statsBristolGuideBtn')));
+      await tester.pumpAndSettle();
+      expect(find.text('布里斯托七型说明'), findsOneWidget);
+    });
+
+    testWidgets('筛选页日期区间合并为单行卡片，支持快捷区间与一键清空', (tester) async {
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 2.625;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            sharedPrefsProvider.overrideWithValue(prefs),
+            databaseProvider.overrideWithValue(db),
+            holidaysProvider
+                .overrideWith((ref) async => const <String, Holiday>{}),
+          ],
+          child: const MaterialApp(home: HistoryFilterPage()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('日期区间'), findsOneWidget);
+      expect(find.text('不限时间'), findsOneWidget);
+      expect(find.text('从'), findsNothing);
+      expect(find.text('到'), findsNothing);
+
+      // 点选「最近 7 天」，验证区间摘要正确更新且含「共 7 天」
+      await tester.tap(find.byKey(const ValueKey('filterQuickRange:最近 7 天')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('共 7 天'), findsOneWidget);
+
+      // 点击一键清空恢复「不限时间」
+      await tester.tap(find.byKey(const ValueKey('filterClearDateRange')));
+      await tester.pumpAndSettle();
+      expect(find.text('不限时间'), findsOneWidget);
+    });
+
+    testWidgets('统计页从有数据切换至无数据周期时，空态卡片顶部对齐无异常', (tester) async {
+      final today = DateTime.now();
+      // 插入一条 40 天前的记录：「全部」有数据，「本周」无数据
+      await rec(meId, today.subtract(const Duration(days: 40)));
+      await pump(tester);
+
+      await tester.tap(find.text('统计'));
+      await tester.pumpAndSettle();
+      // 默认选中「本月」
+      expect(find.text('本月暂无统计数据'), findsOneWidget);
+      final emptyTopBefore = tester.getTopLeft(find.text('本月暂无统计数据')).dy;
+
+      // 切至「全部」加载数据，再切回「本周」空态
+      await tester.tap(find.byKey(const ValueKey('statsRange:all')));
+      await tester.pumpAndSettle();
+      expect(find.text('总次数'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('statsRange:week')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('本周暂无统计数据'), findsOneWidget);
+      final emptyTopMid = tester.getTopLeft(find.text('本周暂无统计数据')).dy;
+      expect(emptyTopMid, closeTo(emptyTopBefore, 4.0));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
     });
   });
 

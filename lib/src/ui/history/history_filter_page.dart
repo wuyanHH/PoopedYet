@@ -9,6 +9,7 @@ import '../../state/calendar_data.dart';
 import '../../state/history.dart';
 import '../../state/settings.dart';
 import '../../theme/tokens.dart';
+import '../widgets/poop_date_picker_sheet.dart';
 import '../widgets/pooper_avatar.dart';
 import '../widgets/settings_widgets.dart';
 
@@ -149,27 +150,29 @@ class _HistoryFilterPageState extends ConsumerState<HistoryFilterPage> {
             ),
           ),
 
-          // ---------------- 时间范围 ----------------
+          // ---------------- 时间范围（单一区间选择器，从根源杜绝开始晚于结束） ----------------
           SettingsSectionLabel(
             '时间范围${_from != null || _to != null ? ' · 含首尾两天' : ''}',
           ),
           SettingsCard(
             children: [
-              _DateRow(
-                label: '从',
-                value: _from,
-                onPick: (d) => setState(() => _from = d),
-                onClear: () => setState(() => _from = null),
-              ),
-              _DateRow(
-                label: '到',
-                value: _to,
-                onPick: (d) => setState(() => _to = d),
-                onClear: () => setState(() => _to = null),
+              _DateRangeRow(
+                from: _from,
+                to: _to,
+                onPickRange: (range) => setState(() {
+                  _from = range.start;
+                  _to = range.end;
+                }),
+                onClear: () => setState(() {
+                  _from = null;
+                  _to = null;
+                }),
               ),
             ],
           ),
           _QuickRanges(
+            from: _from,
+            to: _to,
             onPick: (from, to) => setState(() {
               _from = from;
               _to = to;
@@ -228,16 +231,25 @@ class _HistoryFilterPageState extends ConsumerState<HistoryFilterPage> {
       );
 }
 
-/// 快捷时间范围：今天 / 最近 7 天 / 本周 / 本月。
+/// 快捷时间范围：今天 / 最近 7 天 / 本周 / 本月 / 不限。
 ///
-/// 大多数筛选都是这四个之一，点一下比开两次日期选择器快得多。
-///
-/// 用回调而不是伸手去改父组件的 state —— 那种写法看着省事，
-/// 但父子耦合在一起，父组件改个字段名子组件就悄悄坏了。
+/// 大多数筛选都是这几个区间，点一下比打开日历快得多，且自动高亮当前命中的选项。
 class _QuickRanges extends ConsumerWidget {
-  const _QuickRanges({required this.onPick});
+  const _QuickRanges({
+    required this.from,
+    required this.to,
+    required this.onPick,
+  });
 
+  final DateTime? from;
+  final DateTime? to;
   final void Function(DateTime? from, DateTime? to) onPick;
+
+  bool _sameRange(DateTime? a1, DateTime? a2, DateTime? b1, DateTime? b2) {
+    if (a1 == null && a2 == null) return b1 == null && b2 == null;
+    if (a1 == null || a2 == null || b1 == null || b2 == null) return false;
+    return isSameDay(a1, b1) && isSameDay(a2, b2);
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -260,10 +272,12 @@ class _QuickRanges extends ConsumerWidget {
         spacing: 8,
         runSpacing: 8,
         children: [
-          for (final (label, from, to) in options)
+          for (final (label, f, t) in options)
             _QuickRangeChip(
+              key: ValueKey('filterQuickRange:$label'),
               label: label,
-              onTap: () => onPick(from, to),
+              selected: _sameRange(from, to, f, t),
+              onTap: () => onPick(f, t),
             ),
         ],
       ),
@@ -273,11 +287,14 @@ class _QuickRanges extends ConsumerWidget {
 
 class _QuickRangeChip extends StatelessWidget {
   const _QuickRangeChip({
+    super.key,
     required this.label,
+    required this.selected,
     required this.onTap,
   });
 
   final String label;
+  final bool selected;
   final VoidCallback onTap;
 
   @override
@@ -286,79 +303,97 @@ class _QuickRangeChip extends StatelessWidget {
     return PressScaleTap(
       onTap: onTap,
       scale: 0.94,
-      child: Container(
+      child: AnimatedContainer(
+        duration: PoopMotions.colorDuration,
+        curve: PoopMotions.colorCurve,
         padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
         decoration: BoxDecoration(
-          color: t.paperDeep,
+          color: selected ? t.brandSoft : t.paperDeep,
           borderRadius: BorderRadius.circular(PoopRadii.pill),
+          border: Border.all(
+            color: selected ? t.brandInk : Colors.transparent,
+            width: 1.2,
+          ),
         ),
-        child: Text(
-          label,
+        child: AnimatedDefaultTextStyle(
+          duration: PoopMotions.colorDuration,
+          curve: PoopMotions.colorCurve,
           style: TextStyle(
             fontSize: 12,
             fontWeight: FontWeight.w700,
-            color: t.ink2,
+            color: selected ? t.brandInk : t.ink2,
           ),
+          child: Text(label),
         ),
       ),
     );
   }
 }
 
-class _DateRow extends StatelessWidget {
-  const _DateRow({
-    required this.label,
-    required this.value,
-    required this.onPick,
+/// 单行合并的日期区间选择器：使用统一手帐风 `showPoopDateRangePickerSheet` 确保 start <= end。
+class _DateRangeRow extends StatelessWidget {
+  const _DateRangeRow({
+    required this.from,
+    required this.to,
+    required this.onPickRange,
     required this.onClear,
   });
 
-  final String label;
-  final DateTime? value;
-  final ValueChanged<DateTime> onPick;
+  final DateTime? from;
+  final DateTime? to;
+  final ValueChanged<DateTimeRange> onPickRange;
   final VoidCallback onClear;
 
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
+    final hasValue = from != null || to != null;
     return SettingsRow(
-      leading: LucideIcons.calendarDays,
-      title: label,
-      subtitle: value == null
-          ? '不限'
-          : '${value!.year}年${value!.month}月${value!.day}日',
-      trailing: value == null
+      leading: LucideIcons.calendarRange,
+      title: '日期区间',
+      subtitle: formatPoopDateRangeSummary(from, to),
+      trailing: !hasValue
           ? const SettingsChevron()
           : Tooltip(
-              message: '清空此日期限制',
+              message: '清空日期区间',
               preferBelow: false,
               verticalOffset: 20,
               waitDuration: const Duration(milliseconds: 200),
               triggerMode: TooltipTriggerMode.longPress,
-              child: GestureDetector(
+              child: InkResponse(
+                key: const ValueKey('filterClearDateRange'),
                 onTap: onClear,
-                child: Icon(LucideIcons.x, size: 16, color: t.ink3),
+                radius: 20,
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: Icon(LucideIcons.x, size: 16, color: t.ink3),
+                ),
               ),
             ),
       onTap: () async {
         final now = DateTime.now();
-        final first = DateTime(now.year - 10);
-        final last = now;
-        final rawInitial = value ?? now;
-        // 钳制 initialDate 防止历史超界日期触发 showDatePicker AssertionError
-        final clampedInitial = rawInitial.isBefore(first)
-            ? first
-            : (rawInitial.isAfter(last) ? last : rawInitial);
-        final picked = await showDatePicker(
-          context: context,
-          initialDate: clampedInitial,
+        final today = startOfDay(now);
+        final first = DateTime(today.year - 10);
+        final last = today;
+
+        DateTimeRange? initialRange;
+        if (from != null && to != null) {
+          initialRange = DateTimeRange(start: from!, end: to!);
+        } else if (from != null) {
+          initialRange = DateTimeRange(start: from!, end: last);
+        } else if (to != null) {
+          initialRange = DateTimeRange(start: to!, end: to!);
+        }
+
+        final picked = await showPoopDateRangePickerSheet(
+          context,
+          initialRange: initialRange,
           firstDate: first,
           lastDate: last,
-          helpText: label == '从' ? '从哪一天起' : '到哪一天止',
-          cancelText: '取消',
-          confirmText: '确定',
+          title: '选择日期区间',
+          onClear: hasValue ? onClear : null,
         );
-        if (picked != null && context.mounted) onPick(picked);
+        if (picked != null && context.mounted) onPickRange(picked);
       },
     );
   }

@@ -280,7 +280,7 @@ class _DaySectionState extends ConsumerState<DaySection> {
                                 backgroundColor: t.surface,
                                 onRefresh: () =>
                                     triggerManualRefreshAndSync(context, ref),
-                                child: ListView.separated(
+                                child: ListView.builder(
                                   key: ValueKey(
                                     'list_${day.year}_${day.month}_${day.day}',
                                   ),
@@ -293,12 +293,11 @@ class _DaySectionState extends ConsumerState<DaySection> {
                                   14,
                                   0,
                                   14,
-                                  96 + MediaQuery.paddingOf(context).bottom,
+                                  // 每张卡片已自带 10px bottomSpacing，此处相应减少 10px 保持底部总留白不变
+                                  86 + MediaQuery.paddingOf(context).bottom,
                                 ),
                                 itemCount: records.length,
                                 addRepaintBoundaries: false,
-                                separatorBuilder: (_, _) =>
-                                    const SizedBox(height: 10),
                                 itemBuilder: (_, i) {
                                   final item = records[i];
                                   final r = item.record;
@@ -309,6 +308,7 @@ class _DaySectionState extends ConsumerState<DaySection> {
                                       detail: item,
                                       now: renderNow,
                                       liveTick: true,
+                                      bottomSpacing: 10.0,
                                       onTap: () => widget.onTapRecord(r.id),
                                       onAddNote: () => widget.onTapRecord(r.id),
                                       onQuickEnd: (r.endedAt == null &&

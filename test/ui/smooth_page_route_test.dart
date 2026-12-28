@@ -196,7 +196,7 @@ void main() {
     }
   });
 
-  testWidgets('应用内从左半屏向右滑动可实时预览上一页并支持回弹取消与提交返回', (tester) async {
+  testWidgets('应用内从左半屏向右滑动不会触发返回，避免干扰页内横向交互', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     final navKey = GlobalKey<NavigatorState>();
     try {
@@ -205,37 +205,21 @@ void main() {
       await tester.pumpAndSettle();
 
       final size = tester.getSize(find.byType(Scaffold).last);
-      final rectBefore = tester.getRect(find.byType(Scaffold).last);
 
-      // 1. 从左侧起手分步向右拖 22%，断言底页已真实唤醒且前景页向右跟随偏移；松手回弹取消
-      final cancelGesture = await tester.startGesture(Offset(40, size.height / 2));
-      await cancelGesture.moveBy(const Offset(24, 0));
+      // 从左半屏起手向右拖动超过 50% 松手，应完全停留在当前页面，不劫持页内手势
+      final gesture = await tester.startGesture(Offset(40, size.height / 2));
+      await gesture.moveBy(const Offset(24, 0));
       await tester.pump();
-      await cancelGesture.moveBy(Offset(size.width * 0.20, 0));
+      await gesture.moveBy(Offset(size.width * 0.50, 0));
       await tester.pump();
 
-      expect(find.text('OpenSecond'), findsOneWidget,
-          reason: '拖动期间底页应从 Offstage 唤醒并可见');
-      final rectMid = tester.getRect(find.byType(Scaffold).last);
-      expect(rectMid.left, greaterThan(rectBefore.left));
-      expect(navKey.currentState!.userGestureInProgress, isTrue);
-
-      await cancelGesture.up();
-      await tester.pumpAndSettle();
       expect(find.text('SecondPage'), findsOneWidget);
       expect(navKey.currentState!.userGestureInProgress, isFalse);
 
-      // 2. 再次从左侧分步向右拖 52% 松手，断言成功返回首页
-      final commitGesture = await tester.startGesture(Offset(40, size.height / 2));
-      await commitGesture.moveBy(const Offset(24, 0));
-      await tester.pump();
-      await commitGesture.moveBy(Offset(size.width * 0.50, 0));
-      await tester.pump();
-      await commitGesture.up();
+      await gesture.up();
       await tester.pumpAndSettle();
 
-      expect(find.text('SecondPage'), findsNothing);
-      expect(find.text('OpenSecond'), findsOneWidget);
+      expect(find.text('SecondPage'), findsOneWidget);
       expect(navKey.currentState!.userGestureInProgress, isFalse);
     } finally {
       debugDefaultTargetPlatformOverride = null;

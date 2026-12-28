@@ -34,8 +34,9 @@ object WidgetChannelHandler {
                     result.error("INVALID_ARG", "snapshotJson is null", null)
                     return true
                 }
-                WidgetDataProvider.saveSnapshot(context, jsonStr)
-                syncLiveService(context, jsonStr)
+                // 复用 saveSnapshot 的解析结果，主线程上少解析一遍整份快照（含 base64 头像）
+                val parsed = WidgetDataProvider.saveSnapshot(context, jsonStr)
+                if (parsed != null) syncLiveService(context, parsed)
                 result.success(true)
                 return true
             }
@@ -72,9 +73,8 @@ object WidgetChannelHandler {
      * 名字取的是**实际开屙的那位**，不是默认成员 —— 家里两个人都可能开着计时，
      * 通知栏显示成默认成员会让人以为记错了人。
      */
-    private fun syncLiveService(context: Context, jsonStr: String) {
+    private fun syncLiveService(context: Context, json: JSONObject) {
         try {
-            val json = JSONObject(jsonStr)
             val liveSession = json.optJSONObject("liveSession")
             val isLive = liveSession?.optBoolean("isLive", false) ?: false
 

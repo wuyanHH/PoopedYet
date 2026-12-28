@@ -50,11 +50,8 @@ Future<void> showRecordDetailSheet(
   // 这是设备端自动化验证"弹层到底开没开"的唯一观察窗口。
   if (kDebugMode) debugPrint('[SHEET] open record=$recordId');
 
-  return showModalBottomSheet<void>(
-    context: context,
-    backgroundColor: Colors.transparent,
-    isScrollControlled: true,
-    useSafeArea: true,
+  return showPoopSheet<void>(
+    context,
     builder: (_) => RecordDetailSheet(recordId: recordId),
   );
 }
@@ -592,7 +589,6 @@ class _Body extends ConsumerWidget {
     final backupDetail = detail;
     await db.deleteRecord(recordId);
     if (!context.mounted) return;
-    _refresh(ref);
     showUndoSnackBar(
       context,
       tone: AppNoticeTone.destructive,
@@ -611,6 +607,10 @@ class _Body extends ConsumerWidget {
       },
     );
     Navigator.of(context).pop();
+    // 错开退场触发帧再批量失效缓存，消除抽屉关闭瞬间撞车底层列表重绘
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      invalidateAllRecordProviders(container, recordId: recordId);
+    });
   }
 
   /// 把这条进行中的记录就地结束掉 —— 底部「完成打卡」按钮的真正动作。
@@ -634,7 +634,6 @@ class _Body extends ConsumerWidget {
     }
 
     if (context.mounted) {
-      _refresh(ref);
       showUndoSnackBar(
         context,
         tone: AppNoticeTone.success,
@@ -653,6 +652,9 @@ class _Body extends ConsumerWidget {
       );
     }
     if (navigator.mounted) navigator.pop();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      invalidateAllRecordProviders(container, recordId: recordId);
+    });
   }
 }
 

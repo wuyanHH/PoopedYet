@@ -136,10 +136,12 @@ internal object WidgetRenderHelper {
         recordId: String,
         widgetId: Int,
         slot: Int,
+        pooperId: String = "",
     ): PendingIntent {
         val intent = Intent(context, WidgetActionReceiver::class.java).apply {
             action = WidgetActionReceiver.ACTION_FINISH
             putExtra(WidgetActionReceiver.EXTRA_RECORD_ID, recordId)
+            putExtra(WidgetActionReceiver.EXTRA_POOPER_ID, pooperId)
         }
         return PendingIntent.getBroadcast(
             context,

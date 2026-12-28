@@ -427,11 +427,22 @@ class SettingsSwitch extends StatelessWidget {
   }
 }
 
-/// 一排分段选项（每周起始日、日历字号、统计范围）。
+/// 分段控件滑块视觉层级：
+/// - [brand]：主导航/核心切换，焦糖渐变滑块配白字；
+/// - [surface]：次级筛选（如统计页周期条），白玉滑块配焦糖字，与顶栏主导航拉开层次。
+enum SettingsSegmentedTone {
+  brand,
+  surface,
+}
+
+/// 一排分段选项（每周起始日、日历字号、统计范围、明细/统计）。
 ///
 /// 视觉与交互规范统一：
 /// - 采用统一的 [PoopMotions] 动效令牌（滑块平移 240ms easeOutCubic、文字过渡 180ms easeOutCubic）
-/// - 底层为平滑物理平移的焦糖渐变滑块与柔和暖调阴影，消除突兀生硬的生切感
+/// - 底层为平滑物理平移的胶囊滑块与柔和暖调阴影，消除突兀生硬的生切感
+/// - 支持 [tone] 切换主/次级视觉层级
+/// - 支持 [expanded] 全宽等分模式（如统计页 5 档周期选择器）
+/// - 支持 [indicatorProgress] 外部连续进度驱动（如 `PageView` 左右滑动时 1:1 跟手）
 /// - 支持按压微缩放手感反馈，与全应用标杆控件对齐
 class SettingsSegmented<T> extends StatelessWidget {
   const SettingsSegmented({
@@ -439,6 +450,11 @@ class SettingsSegmented<T> extends StatelessWidget {
     required this.options,
     required this.value,
     required this.onChanged,
+    this.tone = SettingsSegmentedTone.brand,
+    this.expanded = false,
+    this.itemHeight = 26.0,
+    this.indicatorProgress,
+    this.itemKeyBuilder,
   });
 
   /// 显示文案 -> 值。
@@ -446,7 +462,22 @@ class SettingsSegmented<T> extends StatelessWidget {
   final T value;
   final ValueChanged<T> onChanged;
 
-  static const double _itemHeight = 26.0;
+  /// 滑块视觉层级，默认使用主品牌渐变 [SettingsSegmentedTone.brand]。
+  final SettingsSegmentedTone tone;
+
+  /// 为 true 时撑满父容器宽度，各选项等宽分布。
+  final bool expanded;
+
+  /// 单个选项槽高度，默认 26px。
+  final double itemHeight;
+
+  /// 可选外部连续滑块进度（取值 `0.0 ~ options.length - 1`）。
+  /// 传入后滑块使用普通 [Align] 实时跟手定位，不与 [AnimatedAlign] 叠动画。
+  final double? indicatorProgress;
+
+  /// 可选为每个选项分配自定义 Key（便于定位与测试）。
+  final Key? Function(T value)? itemKeyBuilder;
+
   static const double _padding = 2.5;
 
   @override
@@ -456,19 +487,75 @@ class SettingsSegmented<T> extends StatelessWidget {
     final selectedIndex = options.indexWhere((e) => e.$2 == value);
     final validIndex = selectedIndex >= 0 ? selectedIndex : 0;
 
-    // 根据最长字符长度自适应单个 tab 槽宽，确保 3 字及以上文案也绝不换行
+    final double alignmentX;
+    if (n <= 1) {
+      alignmentX = 0.0;
+    } else if (indicatorProgress != null) {
+      final clamped = indicatorProgress!.clamp(0.0, (n - 1).toDouble());
+      alignmentX = -1.0 + (2.0 * clamped / (n - 1));
+    } else {
+      alignmentX = -1.0 + (2.0 * validIndex / (n - 1));
+    }
+
+    // 根据最长字符长度自适应单个 tab 槽宽（非全宽模式下使用），确保 3 字及以上文案也绝不换行
     final maxChars = options.fold<int>(
       0,
       (max, e) => e.$1.length > max ? e.$1.length : max,
     );
-    final itemWidth = maxChars <= 1
+    final fixedItemWidth = maxChars <= 1
         ? 36.0
         : (maxChars == 2 ? 44.0 : (maxChars * 15.0 + 18.0));
-    final alignmentX = n <= 1 ? 0.0 : -1.0 + (2.0 * validIndex / (n - 1));
+
+    final isSurfaceTone = tone == SettingsSegmentedTone.surface;
+    final selectedTextColor = isSurfaceTone ? t.brandInk : Colors.white;
+    final sliderDecoration = isSurfaceTone
+        ? BoxDecoration(
+            color: t.surface,
+            borderRadius: BorderRadius.circular(PoopRadii.pill),
+            border: Border.all(color: t.lineSoft, width: 0.8),
+            boxShadow: [
+              BoxShadow(
+                color: t.isDark
+                    ? const Color(0x28000000)
+                    : const Color(0x102D1B0D),
+                blurRadius: 4,
+                offset: const Offset(0, 1),
+              ),
+            ],
+          )
+        : BoxDecoration(
+            gradient: t.brandGradient,
+            borderRadius: BorderRadius.circular(PoopRadii.pill),
+            boxShadow: t.brandShadow,
+          );
+
+    final Widget indicatorChild = expanded
+        ? FractionallySizedBox(
+            widthFactor: n > 0 ? 1.0 / n : 1.0,
+            heightFactor: 1.0,
+            child: DecoratedBox(decoration: sliderDecoration),
+          )
+        : Container(
+            width: fixedItemWidth,
+            height: itemHeight,
+            decoration: sliderDecoration,
+          );
+
+    final Widget slider = indicatorProgress != null
+        ? Align(
+            alignment: Alignment(alignmentX, 0),
+            child: indicatorChild,
+          )
+        : AnimatedAlign(
+            duration: PoopMotions.switchDuration,
+            curve: PoopMotions.switchCurve,
+            alignment: Alignment(alignmentX, 0),
+            child: indicatorChild,
+          );
 
     return Container(
-      width: itemWidth * n + _padding * 2,
-      height: _itemHeight + _padding * 2,
+      width: expanded ? double.infinity : fixedItemWidth * n + _padding * 2,
+      height: itemHeight + _padding * 2,
       padding: const EdgeInsets.all(_padding),
       decoration: BoxDecoration(
         color: t.paperDeep,
@@ -476,33 +563,52 @@ class SettingsSegmented<T> extends StatelessWidget {
       ),
       child: Stack(
         children: [
-          // 统一的平移胶囊滑块
-          AnimatedAlign(
-            duration: PoopMotions.switchDuration,
-            curve: PoopMotions.switchCurve,
-            alignment: Alignment(alignmentX, 0),
-            child: Container(
-              width: itemWidth,
-              height: _itemHeight,
-              decoration: BoxDecoration(
-                gradient: t.brandGradient,
-                borderRadius: BorderRadius.circular(PoopRadii.pill),
-                boxShadow: t.brandShadow,
-              ),
-            ),
-          ),
+          slider,
           // 上层点击与文字层
           Row(
-            mainAxisSize: MainAxisSize.min,
+            mainAxisSize: expanded ? MainAxisSize.max : MainAxisSize.min,
             children: [
               for (var i = 0; i < n; i++)
-                _SettingsSegmentedItem(
-                  label: options[i].$1,
-                  selected: i == validIndex,
-                  width: itemWidth,
-                  height: _itemHeight,
-                  onTap: () => onChanged(options[i].$2),
-                ),
+                if (expanded)
+                  Expanded(
+                    child: _SettingsSegmentedItem(
+                      key: itemKeyBuilder?.call(options[i].$2),
+                      label: options[i].$1,
+                      selected: i == validIndex,
+                      selectedTextColor: selectedTextColor,
+                      textColorOverride: indicatorProgress != null
+                          ? Color.lerp(
+                              t.ink3,
+                              selectedTextColor,
+                              (1.0 - (indicatorProgress! - i).abs())
+                                  .clamp(0.0, 1.0),
+                            )
+                          : null,
+                      scaleDownLabel: true,
+                      width: null,
+                      height: itemHeight,
+                      onTap: () => onChanged(options[i].$2),
+                    ),
+                  )
+                else
+                  _SettingsSegmentedItem(
+                    key: itemKeyBuilder?.call(options[i].$2),
+                    label: options[i].$1,
+                    selected: i == validIndex,
+                    selectedTextColor: selectedTextColor,
+                    textColorOverride: indicatorProgress != null
+                        ? Color.lerp(
+                            t.ink3,
+                            selectedTextColor,
+                            (1.0 - (indicatorProgress! - i).abs())
+                                .clamp(0.0, 1.0),
+                          )
+                        : null,
+                    scaleDownLabel: false,
+                    width: fixedItemWidth,
+                    height: itemHeight,
+                    onTap: () => onChanged(options[i].$2),
+                  ),
             ],
           ),
         ],
@@ -513,8 +619,12 @@ class SettingsSegmented<T> extends StatelessWidget {
 
 class _SettingsSegmentedItem extends StatelessWidget {
   const _SettingsSegmentedItem({
+    super.key,
     required this.label,
     required this.selected,
+    required this.selectedTextColor,
+    required this.textColorOverride,
+    required this.scaleDownLabel,
     required this.width,
     required this.height,
     required this.onTap,
@@ -522,35 +632,59 @@ class _SettingsSegmentedItem extends StatelessWidget {
 
   final String label;
   final bool selected;
-  final double width;
+  final Color selectedTextColor;
+
+  /// 当由外部连续进度驱动时直接传入实时插值色，确保文字与滑块 1:1 同步渐变。
+  final Color? textColorOverride;
+
+  /// 全宽模式下允许文字等比微缩，防止系统超大字号下裁切。
+  final bool scaleDownLabel;
+
+  final double? width;
   final double height;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
+    const baseStyle = TextStyle(
+      fontSize: 12,
+      fontWeight: FontWeight.w700,
+      letterSpacing: 0.3,
+    );
+
+    final rawText = Text(
+      label,
+      maxLines: 1,
+      softWrap: false,
+    );
+    final labelWidget = scaleDownLabel
+        ? Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: FittedBox(fit: BoxFit.scaleDown, child: rawText),
+          )
+        : rawText;
+
     return PressScaleTap(
       onTap: onTap,
-      scale: 0.92,
+      scale: 0.94,
       child: SizedBox(
         width: width,
         height: height,
         child: Center(
-          child: AnimatedDefaultTextStyle(
-            duration: PoopMotions.colorDuration,
-            curve: PoopMotions.colorCurve,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: selected ? FontWeight.w800 : FontWeight.w700,
-              letterSpacing: 0.5,
-              color: selected ? Colors.white : t.ink3,
-            ),
-            child: Text(
-              label,
-              maxLines: 1,
-              softWrap: false,
-            ),
-          ),
+          child: textColorOverride != null
+              ? DefaultTextStyle(
+                  style: baseStyle.copyWith(color: textColorOverride),
+                  child: labelWidget,
+                )
+              : AnimatedDefaultTextStyle(
+                  duration: PoopMotions.colorDuration,
+                  curve: PoopMotions.colorCurve,
+                  style: baseStyle.copyWith(
+                    color: selected ? selectedTextColor : t.ink3,
+                  ),
+                  child: labelWidget,
+                ),
         ),
       ),
     );

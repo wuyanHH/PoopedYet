@@ -253,6 +253,39 @@ class _RecordTopicSectionState extends State<RecordTopicSection> {
   bool _expanded = false;
   List<String>? _lockedOrderIds;
 
+  // 标签宽度测量缓存：避免抽屉刷新或退场重建时反复创建 TextPainter 执行同步 layout()
+  String? _cachedLabelsKey;
+  TextScaler? _cachedTextScaler;
+  TextDirection? _cachedTextDirection;
+  List<double> _cachedWidths = const [];
+
+  List<double> _resolveChipWidths(
+    List<NoteTemplate> items, {
+    required TextScaler textScaler,
+    required TextDirection textDirection,
+  }) {
+    final labelsKey = items.map((e) => e.content).join('\u0000');
+    if (_cachedLabelsKey == labelsKey &&
+        _cachedTextScaler == textScaler &&
+        _cachedTextDirection == textDirection &&
+        _cachedWidths.length == items.length) {
+      return _cachedWidths;
+    }
+    final widths = [
+      for (final item in items)
+        _measureChipWidth(
+          item.content,
+          textScaler: textScaler,
+          textDirection: textDirection,
+        ),
+    ];
+    _cachedLabelsKey = labelsKey;
+    _cachedTextScaler = textScaler;
+    _cachedTextDirection = textDirection;
+    _cachedWidths = widths;
+    return widths;
+  }
+
   /// 解析当前会话内展示用的稳定有序列表：锁定已有 ID 顺序，新加标签顺滑追加末尾。
   List<NoteTemplate> _resolveSessionOrder(List<NoteTemplate> incoming) {
     if (!widget.lockOrderDuringSession || incoming.isEmpty) {
@@ -334,14 +367,11 @@ class _RecordTopicSectionState extends State<RecordTopicSection> {
             : MediaQuery.sizeOf(context).width - 40.0;
         final maxRows = widget.maxCollapsedRows.clamp(1, 10);
 
-        final widths = [
-          for (final item in items)
-            _measureChipWidth(
-              item.content,
-              textScaler: textScaler,
-              textDirection: textDirection,
-            ),
-        ];
+        final widths = _resolveChipWidths(
+          items,
+          textScaler: textScaler,
+          textDirection: textDirection,
+        );
 
         final (totalRows, fullLastRowUsedX) = _layoutStats(widths, maxWidth);
         final canCollapse = totalRows > maxRows;
@@ -615,3 +645,27 @@ Future<String?> promptNewNoteTopicDialog(BuildContext context) =>
       confirmLabel: '添加并选用',
       maxLength: 20,
     );
+
+/// 将记录的起止时间平移到新选中的日期 [pickedDay]，同时保留原本的时分与跨天持续时长。
+///
+/// 供「新建记录」与「补录历史」共用，避免跨天记录（如 23:55 -> 次日 00:05）
+/// 在更改日期后被错误拍平到同一天。
+({DateTime day, DateTime start, DateTime? end}) rebaseRecordTimesToDay({
+  required DateTime pickedDay,
+  required DateTime start,
+  required DateTime? end,
+}) {
+  final normalizedDay = DateTime(pickedDay.year, pickedDay.month, pickedDay.day);
+  final duration = end?.difference(start);
+  final newStart = DateTime(
+    normalizedDay.year,
+    normalizedDay.month,
+    normalizedDay.day,
+    start.hour,
+    start.minute,
+  );
+  final newEnd = (duration != null && !duration.isNegative)
+      ? newStart.add(duration)
+      : end;
+  return (day: normalizedDay, start: newStart, end: newEnd);
+}

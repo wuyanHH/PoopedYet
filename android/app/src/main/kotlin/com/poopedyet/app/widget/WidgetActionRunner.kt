@@ -4,7 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
+import com.poopedyet.app.service.PoopLiveService
 import io.flutter.FlutterInjector
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.dart.DartExecutor
@@ -68,8 +70,12 @@ object WidgetActionRunner {
     // 收紧看门狗至 9s（低于 Android 10s 前台广播 ANR 红线），防止弱网同步拖垮广播接收器
     private const val WATCHDOG_MS = 9_000L
 
+    /** 同一动作的防连点冷却窗口（毫秒），防止桌面连续点击重复入队。 */
+    private const val DEBOUNCE_MS = 3_000L
+
     private val lock = Any()
     private val queue = ArrayDeque<QueuedAction>()
+    private val recentAcceptedAt = HashMap<String, Long>()
     private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile
@@ -86,31 +92,87 @@ object WidgetActionRunner {
      * 当成已完成而悄悄吞掉。
      */
     private var roundToken = 0
+    private var roundStartSnapshotVersion = 0L
+
+    /** 当前队首动作是否已被 Dart 确认完成（actionDone）；用于区分「正常收尾」与「超时/异常收尾」。 */
+    private var currentAcked = false
 
     private var watchdog: Runnable? = null
+
+    /** 当前后台引擎的动作通道；用于在引擎忙碌时通知 Dart「又来新点击了，别再等云同步」。 */
+    @Volatile
+    private var actionChannel: MethodChannel? = null
+
+    /** 生成动作唯一签名键，将默认成员空 ID 归一化为快照真实 UUID，防止绕过去重。 */
+    private fun actionKeyOf(context: Context, action: PendingWidgetAction): String = when (action) {
+        is PendingWidgetAction.Start -> {
+            val resolvedId = action.pooperId.ifEmpty {
+                WidgetDataProvider.getSnapshot(context)
+                    ?.optJSONObject("defaultPooper")
+                    ?.optString("id", "")
+                    .orEmpty()
+            }
+            "start:$resolvedId"
+        }
+        is PendingWidgetAction.Finish ->
+            "finish:${action.recordId.ifEmpty { "p:" + action.pooperId }}"
+    }
+
+    /** 当前队列中是否还有尚未执行的后续动作（用于避免旧动作的云同步快照覆盖新动作的乐观 UI）。 */
+    fun hasQueuedFollowUpAction(): Boolean =
+        synchronized(lock) { queue.size > (if (currentAcked) 0 else 1) }
 
     /** 队列里的一格：动作本身 + 执行完毕后要通知的回调（receiver 用它结束 goAsync）。 */
     private class QueuedAction(
         val action: PendingWidgetAction,
+        val key: String,
         val onDone: (() -> Unit)?,
     )
 
     /**
      * 入队一个动作；如果当前没有引擎在跑，顺手拉起一个。
      *
+     * 内置队列去重与 3 秒冷却防抖：同一成员的重复点击直接忽略并释放 PendingResult；
+     * 通过校验的动作会先应用内存乐观状态立即刷新桌面，消除等待 Dart 引擎期间的延迟感。
+     *
      * [onDone] 会在这一格动作**确定收尾**（成功、失败或超时）后于主线程回调一次，
      * [WidgetActionReceiver] 用它来 `PendingResult.finish()`。
      */
     fun enqueue(context: Context, action: PendingWidgetAction, onDone: (() -> Unit)? = null) {
         val appContext = context.applicationContext
+        val key = actionKeyOf(appContext, action)
+        val now = SystemClock.elapsedRealtime()
         val shouldBoot: Boolean
         synchronized(lock) {
-            queue.addLast(QueuedAction(action, onDone))
+            val duplicateInQueue = queue.any { it.key == key }
+            val lastAt = recentAcceptedAt[key]
+            if (duplicateInQueue || (lastAt != null && now - lastAt < DEBOUNCE_MS)) {
+                Log.i(TAG, "忽略重复或过快的小组件动作: $key")
+                mainHandler.post { runCatching { onDone?.invoke() } }
+                return
+            }
+            // 清理过期条目避免 map 只增不减；结束动作被接受意味着该成员的上一轮开屙已闭环，
+            // 此时放行紧随其后的新一次「开屙」，不再被 3 秒冷却吞掉（否则表现为点了没反应）。
+            recentAcceptedAt.entries.removeAll { now - it.value > DEBOUNCE_MS }
+            if (action is PendingWidgetAction.Finish) {
+                recentAcceptedAt.keys.removeAll { it.startsWith("start:") }
+            }
+            recentAcceptedAt[key] = now
+            queue.addLast(QueuedAction(action, key, onDone))
             shouldBoot = !running
             if (shouldBoot) running = true
         }
-        if (!shouldBoot) return
-        mainHandler.post { bootEngine(appContext) }
+        // 立即应用乐观 UI 状态刷新桌面，避免用户误以为没点到而连续点击
+        runCatching { WidgetDataProvider.applyOptimisticAction(appContext, action) }
+        if (!shouldBoot) {
+            // 引擎正忙（常见于正在等慢云同步）：通知 Dart 侧立刻让出引擎，后续动作不必干等。
+            mainHandler.post {
+                runCatching { actionChannel?.invokeMethod("followUpArrived", null) }
+            }
+            return
+        }
+        // 让出约 1 帧（16ms）给桌面 Binder 与乐观刷新线程先发出更新，避免主线程立刻冷启动引擎把即时反馈堵住
+        mainHandler.postDelayed({ bootEngine(appContext) }, 16L)
     }
 
     /**
@@ -118,6 +180,8 @@ object WidgetActionRunner {
      */
     private fun bootEngine(context: Context) {
         val token = ++roundToken
+        synchronized(lock) { currentAcked = false }
+        roundStartSnapshotVersion = WidgetDataProvider.snapshotVersion()
         try {
             // 顺序不能颠倒：先 startInitialization 拿到 ApplicationInfo，
             // 再 ensureInitializationComplete 才能真正把 native 库与 Dart 快照挂上去。
@@ -143,10 +207,27 @@ object WidgetActionRunner {
 
     private fun registerChannels(context: Context, flutterEngine: FlutterEngine, token: Int) {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
+            .also { actionChannel = it }
             .setMethodCallHandler { call, result ->
                 when (call.method) {
-                    // Dart 侧主动来取要干什么（拉取式握手，避开时序问题）
-                    "getPendingAction" -> result.success(nextAction())
+                    // Dart 侧主动来取要干什么（拉取式握手，避开时序问题）。
+                    // 取走新动作 = 进入「处理中」，重置看门狗，并清除上一个动作的「已确认」标记。
+                    "getPendingAction" -> {
+                        if (token != roundToken) {
+                            result.success(null)
+                        } else {
+                            synchronized(lock) { currentAcked = false }
+                            armWatchdog(context, token)
+                            result.success(nextAction())
+                        }
+                    }
+                    // 队列里是否还有尚未处理的后续动作
+                    "hasPendingAction" ->
+                        result.success(token == roundToken && hasQueuedFollowUpAction())
+                    // 当前动作已写库并推回快照：出队、释放 goAsync，**引擎保持存活**，
+                    // 返回值告知 Dart 是否还有后续动作（有则直接复用引擎，省掉一次冷启动）。
+                    "actionDone" -> result.success(completeAction(context, token))
+                    // Dart 侧已无事可做：销毁引擎（若恰好又有新动作入队，会立刻重启）。
                     "finished" -> {
                         result.success(true)
                         finish(context, token)
@@ -174,11 +255,49 @@ object WidgetActionRunner {
             is PendingWidgetAction.Finish -> mapOf(
                 "action" to "finish",
                 "recordId" to pending.recordId,
+                "pooperId" to pending.pooperId,
             )
         }
     }
 
-    /** 一个动作执行完毕（或超时）：出队、销毁引擎、刷新桌面、通知接收端；还有排队就再来一轮。 */
+    /**
+     * 一个动作已落库并回推快照（不销毁引擎）：出队、通知接收端结束 goAsync、刷新主界面。
+     *
+     * @return 队列里是否还有后续动作
+     */
+    private fun completeAction(context: Context, token: Int): Boolean {
+        if (token != roundToken) return false
+
+        val onDone: (() -> Unit)?
+        val hasMore: Boolean
+        synchronized(lock) {
+            onDone = if (currentAcked) null else queue.removeFirstOrNull()?.onDone
+            currentAcked = true
+            hasMore = queue.isNotEmpty()
+        }
+        // 接下来可能是下一个动作，也可能是（可被打断的）云同步，各给一个完整的看门狗窗口。
+        armWatchdog(context, token)
+
+        // 先放接收端走：它攥着 goAsync 的 PendingResult，系统广播时限不会等我们。
+        runCatching { onDone?.invoke() }
+
+        // 快照版本号没推进说明这个动作没成功回推：回滚乐观状态。
+        // 还有后续动作时不回滚，免得抹掉后续动作的乐观 UI。
+        val version = WidgetDataProvider.snapshotVersion()
+        if (!hasMore && version <= roundStartSnapshotVersion) {
+            runCatching { WidgetDataProvider.rollbackOptimisticSnapshot(context) }
+        }
+        roundStartSnapshotVersion = version
+
+        runCatching {
+            context.sendBroadcast(
+                Intent(ACTION_WIDGET_DATA_CHANGED).setPackage(context.packageName),
+            )
+        }
+        return hasMore
+    }
+
+    /** 引擎收尾（Dart 报告 finished、超时或启动失败）：销毁引擎；若还有排队动作就再起一轮。 */
     private fun finish(context: Context, token: Int) {
         if (token != roundToken) {
             // 上一轮的迟到回调，本轮已经不由它负责了。
@@ -188,11 +307,16 @@ object WidgetActionRunner {
         // 立即使当前 token 失效，防止超时收尾后旧引擎迟到回调误删后续入队动作
         roundToken++
         cancelWatchdog()
+        actionChannel = null
 
         val onDone: (() -> Unit)?
         val hasMore: Boolean
+        val wasAcked: Boolean
         synchronized(lock) {
-            onDone = queue.removeFirstOrNull()?.onDone
+            wasAcked = currentAcked
+            // 正常路径下队首早已在 completeAction 出队；仍未确认说明是超时/异常收尾，在此补出队。
+            onDone = if (wasAcked) null else queue.removeFirstOrNull()?.onDone
+            currentAcked = false
             hasMore = queue.isNotEmpty()
             if (!hasMore) running = false
         }
@@ -209,13 +333,13 @@ object WidgetActionRunner {
             mainHandler.post { runCatching { dying.destroy() } }
         }
 
-        // 先放接收端走：冷启动场景下它攥着 goAsync 的 PendingResult，
-        // 而系统的广播时限不会等我们把桌面刷完。
         runCatching { onDone?.invoke() }
 
-        // Dart 侧 WidgetSyncManager.sync -> WidgetDataProvider.saveSnapshot 已异步触发过一次 triggerUpdateAll，
-        // 此处不再在主线程重复同步刷新所有小组件，消除每次点击双闪与主线程阻塞。
-        // 通知存活的主界面（例如用户在前台下拉通知栏点击完成打卡）立即刷新数据流
+        if (!wasAcked && !hasMore &&
+            WidgetDataProvider.snapshotVersion() <= roundStartSnapshotVersion
+        ) {
+            runCatching { WidgetDataProvider.rollbackOptimisticSnapshot(context) }
+        }
         runCatching {
             context.sendBroadcast(
                 Intent(ACTION_WIDGET_DATA_CHANGED).setPackage(context.packageName),

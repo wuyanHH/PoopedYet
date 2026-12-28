@@ -12,6 +12,7 @@ import '../../state/calendar_view.dart';
 import '../../state/settings.dart';
 import '../../theme/tokens.dart';
 import '../records/backfill_sheet.dart';
+import '../widgets/rolling_number_text.dart';
 import 'calendar_grid.dart';
 import 'year_month_picker.dart';
 
@@ -757,14 +758,14 @@ class _MonthRollingTitle extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        _RollingNumberText(
-          value: year,
+        RollingNumberText(
+          value: '$year',
           direction: direction,
           style: style,
         ),
         Text('年', style: style),
-        _RollingNumberText(
-          value: month,
+        RollingNumberText(
+          value: '$month',
           direction: direction,
           style: style,
         ),
@@ -803,196 +804,39 @@ class _WeekRollingTitle extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Text('第 ', style: style),
-          _RollingNumberText(
-            value: weekNum,
+          RollingNumberText(
+            value: '$weekNum',
             direction: direction,
             style: style,
           ),
           Text(' 周 · ', style: style),
-          _RollingNumberText(
-            value: first.month,
+          RollingNumberText(
+            value: '${first.month}',
             direction: direction,
             style: style,
           ),
           Text('月', style: style),
-          _RollingNumberText(
-            value: first.day,
+          RollingNumberText(
+            value: '${first.day}',
             direction: direction,
             style: style,
           ),
           Text('日–', style: style),
           if (crossMonth) ...[
-            _RollingNumberText(
-              value: last.month,
+            RollingNumberText(
+              value: '${last.month}',
               direction: direction,
               style: style,
             ),
             Text('月', style: style),
           ],
-          _RollingNumberText(
-            value: last.day,
+          RollingNumberText(
+            value: '${last.day}',
             direction: direction,
             style: style,
           ),
           Text('日', style: style),
         ],
-      ),
-    );
-  }
-}
-
-/// 机械翻页计数器组件（Odometer Counter 质感）：
-///
-/// - 将数字按字符拆分为独立的等宽数字槽位（[_RollingDigitSlot]），
-///   翻页时仅变化的数位垂直同步滚入/滚出，未变化的数位与汉字静态锚定；
-/// - 彻底去除 `AnimatedSize` 导致的整行左右微晃与 `FittedBox` 缩放抖动；
-/// - `direction > 0`（下一月/下一周）：新数字从下方顶入，旧数字同步向上滑出；
-/// - `direction < 0`（上一月/上一周）：新数字从上方压入，旧数字同步向下滑出。
-class _RollingNumberText extends StatelessWidget {
-  const _RollingNumberText({
-    required this.value,
-    required this.direction,
-    required this.style,
-  });
-
-  final int value;
-  final int direction;
-  final TextStyle style;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = '$value';
-    final dir = direction == 0 ? 1 : direction;
-    // 基于字体字号与当前系统文字缩放倍率动态估算单数字等宽槽位宽度，防止大字号下 ClipRect 裁切数字两侧
-    final fontSize = style.fontSize ?? 16.0;
-    final scaledSize = MediaQuery.textScalerOf(context).scale(fontSize);
-    final digitWidth = scaledSize * 0.62;
-
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        for (var i = 0; i < text.length; i++)
-          _RollingDigitSlot(
-            // 从右向左绑定数位索引（个位=0、十位=1...），位数变化时十/个位依然精准对应
-            key: ValueKey('digit_pos_${text.length - 1 - i}'),
-            char: text[i],
-            direction: dir,
-            width: digitWidth,
-            style: style,
-          ),
-      ],
-    );
-  }
-}
-
-/// 单个数位独立垂直翻页槽位：使用单一正向 [AnimationController] 同步驱动新旧字符，
-/// 消除 [AnimatedSwitcher] 反向曲线不对称带来的跳变与闪动。
-class _RollingDigitSlot extends StatefulWidget {
-  const _RollingDigitSlot({
-    super.key,
-    required this.char,
-    required this.direction,
-    required this.width,
-    required this.style,
-  });
-
-  final String char;
-  final int direction;
-  final double width;
-  final TextStyle style;
-
-  @override
-  State<_RollingDigitSlot> createState() => _RollingDigitSlotState();
-}
-
-class _RollingDigitSlotState extends State<_RollingDigitSlot>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 240),
-  );
-  late final Animation<double> _curved = CurvedAnimation(
-    parent: _controller,
-    curve: const Cubic(0.22, 1.0, 0.36, 1.0),
-  );
-
-  late String _currentChar;
-  String? _previousChar;
-  int _animDir = 1;
-
-  @override
-  void initState() {
-    super.initState();
-    _currentChar = widget.char;
-    _animDir = widget.direction;
-    _controller.value = 1.0;
-  }
-
-  @override
-  void didUpdateWidget(covariant _RollingDigitSlot oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.char != _currentChar) {
-      _previousChar = _currentChar;
-      _currentChar = widget.char;
-      _animDir = widget.direction == 0 ? 1 : widget.direction;
-      _controller.forward(from: 0.0);
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return ClipRect(
-      child: SizedBox(
-        width: widget.width,
-        child: AnimatedBuilder(
-          animation: _curved,
-          builder: (context, _) {
-            final t = _curved.value;
-            final showPrev = _previousChar != null && t < 0.999;
-
-            return Stack(
-              alignment: Alignment.center,
-              children: [
-                if (showPrev)
-                  FractionalTranslation(
-                    translation: Offset(0, -_animDir * t),
-                    child: Opacity(
-                      opacity: (1.0 - t * 1.15).clamp(0.0, 1.0),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 2),
-                        child: Text(
-                          _previousChar!,
-                          style: widget.style,
-                          textAlign: TextAlign.center,
-                        ),
-                      ),
-                    ),
-                  ),
-                FractionalTranslation(
-                  translation: Offset(0, _animDir * (1.0 - t)),
-                  child: Opacity(
-                    opacity: showPrev ? (t * 1.25).clamp(0.0, 1.0) : 1.0,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 2),
-                      child: Text(
-                        _currentChar,
-                        style: widget.style,
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            );
-          },
-        ),
       ),
     );
   }

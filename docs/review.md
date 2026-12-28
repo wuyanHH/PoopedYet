@@ -180,13 +180,9 @@ Android 上把系统字体调到 130%~200% 很常见。
 **两条线索（颜色 + 形状）都不可靠时，需要第三条**：建议把"非本月"以外的头像
 统一加一圈深色描边、或在日历格里改用**姓名首字**（中文单字在 9px 下的区分度远高于线条图标）。
 
-### P1-4 本地化没配
+### P1-4 本地化没配（已解决并升级）
 
-Flutter 的 Material 日期/时间选择器**默认是英文**。补录页要用到
-`showDatePicker` / `showTimePicker`，不配的话会突然冒出一个英文弹窗。
-
-需要：`flutter_localizations` 依赖 + `localizationsDelegates` +
-`supportedLocales: [Locale('zh','CN')]`。
+Flutter 的 Material 日期/时间选择器**默认是英文**。当前业务层的 `showDatePicker` / `showDateRangePicker` / `showTimePicker` 已全量替换为自定义手帐风 `SheetShell` 弹层，但仍保留 `flutter_localizations` + `localizationsDelegates` + `supportedLocales: [Locale('zh','CN')]`，确保系统文本选区工具栏与基础菜单为中文。
 
 ### P1-5 时区
 

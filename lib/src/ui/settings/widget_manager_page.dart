@@ -488,10 +488,8 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage>
             ? '当前桌面未完成一键添加，请按以下步骤从桌面手动添加'
             : '当前桌面环境不支持应用内一键添加';
 
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
+    await showPoopSheet<void>(
+      context,
       builder: (ctx) => SheetShell(
         title: '手动添加「${preset.title}」',
         subtitle: subtitle,
@@ -612,10 +610,8 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage>
     final poopers = ref.read(activePoopersProvider).value ?? const <Pooper>[];
     final defaultPooper = _defaultPooper(poopers);
 
-    final picked = await showModalBottomSheet<_PickResult>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
+    final picked = await showPoopSheet<_PickResult>(
+      context,
       builder: (ctx) => SheetShell(
         title: '谁的小组件',
         subtitle: binding.typeLabel,

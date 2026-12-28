@@ -164,10 +164,22 @@ class WeekdayHeader extends StatelessWidget {
     super.key,
     required this.weekStart,
     required this.weekendBrandColor,
+    this.showWeekNumberColumn = true,
+    this.horizontalPadding = 4.0,
+    this.columnSpacing = 3.0,
   });
 
   final WeekStart weekStart;
   final bool weekendBrandColor;
+
+  /// 是否显示左侧 18px 的周次列头（'W'）。弹窗日期选择器等紧凑日历场景可设为 false。
+  final bool showWeekNumberColumn;
+
+  /// 星期栏左右外边距，默认与主日历网格对齐。
+  final double horizontalPadding;
+
+  /// 列间距，默认与主日历网格对齐；日期区间弹窗设 0 以确保色带无缝连贯。
+  final double columnSpacing;
 
   @override
   Widget build(BuildContext context) {
@@ -184,24 +196,25 @@ class WeekdayHeader extends StatelessWidget {
     // ⚠ 周末判断要看**标签本身**，不能看顺序下标 ——
     //   周日作首列时"六"跑到最后一列、"日"在第一列，按下标判断会染错两个。
     return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 0, 4, 5),
+      padding: EdgeInsets.fromLTRB(horizontalPadding, 0, horizontalPadding, 5),
       child: Row(
-        spacing: 3,
+        spacing: columnSpacing,
         children: [
           // 与下方周次序号对齐的微型周数列头（宽度必须与 _WeekNumBadge 保持一致）
-          SizedBox(
-            width: 18,
-            child: Text(
-              'W',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 9.5,
-                fontWeight: FontWeight.w700,
-                color: t.ink4.withValues(alpha: 0.7),
-                letterSpacing: 0.2,
+          if (showWeekNumberColumn)
+            SizedBox(
+              width: 18,
+              child: Text(
+                'W',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w700,
+                  color: t.ink4.withValues(alpha: 0.7),
+                  letterSpacing: 0.2,
+                ),
               ),
             ),
-          ),
           for (final label in ordered)
             Expanded(
               child: Text(

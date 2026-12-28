@@ -184,7 +184,30 @@
 `11.5/700`，药丸，白底 + 米色描边；"＋ 自定义"用焦糖虚线描边 + 透明底。点击即插入并记下当时时刻。
 
 **底部弹层**
-顶部 28px 圆角 + 36×4 grabber；字段标签 `11/800` + 字距 .1em（全大写感的中文用法）；时间选择用两张并排小卡，未结束的那张显示"未结束 / 点此补填"而不是留空。
+顶部圆角 + 38×4 grabber；所有底部弹层必须通过 `showPoopSheet` + `SheetShell` 弹出，禁止裸调 `showModalBottomSheet`；字段标签 `12.5/800` + 字距 .6；时间选择用两张并排小卡，未结束的那张显示"未结束 / 点此补填"而不是留空。
+
+### 6a. 全应用弹窗与日期/时间选择器统一规范（硬性铁律）
+
+为保证视觉风格高度一致并彻底杜绝重复造轮子，后续所有功能开发与缺陷修复必须遵守以下规则：
+
+1. **禁止使用系统原生弹窗与选择器**：
+   - 严禁在业务代码中新增系统原生 `showDatePicker`、`showDateRangePicker`、`showTimePicker` 或裸 `AlertDialog`。
+   - 严禁在业务页面直接裸调 `showModalBottomSheet` 重复编写 `backgroundColor: Colors.transparent`、`isScrollControlled`、`useSafeArea`、`sheetAnimationStyle` 等样板参数。
+2. **全应用唯一标准弹窗入口速查**：
+
+| 场景 | 唯一标准入口 | 所在文件 |
+|---|---|---|
+| 任意底部弹层 | `showPoopSheet<T>` + `SheetShell` | `lib/src/ui/widgets/sheet_shell.dart` |
+| 二次确认弹窗 | `showPoopConfirmDialog` | `lib/src/ui/widgets/sheet_shell.dart` |
+| 单日选择 | `showPoopDatePickerSheet` | `lib/src/ui/widgets/poop_date_picker_sheet.dart` |
+| 日期区间选择 | `showPoopDateRangePickerSheet` | `lib/src/ui/widgets/poop_date_picker_sheet.dart` |
+| 日期区间摘要文案 | `formatPoopDateRangeSummary` | `lib/src/ui/widgets/poop_date_picker_sheet.dart` |
+| 时分双滚轮时间选择 | `pickDateTime` | `lib/src/ui/records/pick_datetime.dart` |
+| 年月 / 周次快速跳转 | `showYearMonthPickerSheet` / `showWeekPickerSheet` | `lib/src/ui/calendar/year_month_picker.dart` |
+
+3. **公共组件单一来源与防重复编写准则**：
+   - 新增页面或弹层前，必须先检索 `lib/src/ui/widgets/` 与 `lib/src/ui/calendar/` 复用已有能力：`SheetShell`、`WeekdayHeader`（支持 `showWeekNumberColumn: false` 复用）、`RollingNumberText`、`SettingsSegmented`、`PrimaryButton`、`SheetGhostButton`、`PressScaleTap` 以及 `record_form_widgets.dart` 中的 `rebaseRecordTimesToDay` 等纯函数。
+   - 若现有组件仅差少量配置即可满足新场景，应向后兼容地扩展可选参数，禁止复制一份近似组件另起炉灶。
 
 **FAB**
 焦糖渐变药丸，`＋ 现在开屙`。这是首页唯一的高饱和元素，视觉权重必须压过一切。
@@ -476,6 +499,7 @@ CREATE UNIQUE INDEX ux_default ON poopers(is_default) WHERE is_default = 1;
 - **记录状态名**：「正在屙」（不用"进行中"）、「未记结束」、「时长不详」。
 - **命名**：中文「屙了么」+ 英文 PoopedYet，包名 `com.poopedyet.app`。见 [naming.md](naming.md)。
 - **深色模式**：已落地（跟随系统 / 浅色 / 深色三档，五套主题色均通过 WCAG 2.1 AA 对比度测试守卫）。
+- **弹窗与选择器统一铁律**：全应用底部弹层、日期/区间/时间选择器与二次确认框均统一收口至 `showPoopSheet` + `SheetShell` 及单一来源公共组件（详见 §6a），禁止新增原生 `showDatePicker` / `showDateRangePicker` / `showTimePicker`。
 
 **后续演进观察项**
 

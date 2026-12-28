@@ -17,6 +17,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import com.poopedyet.app.R
 import com.poopedyet.app.widget.WidgetDataProvider
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 屙了么 · 如厕实时灵动胶囊 & 前台计时通知服务。
@@ -50,6 +52,26 @@ class PoopLiveService : Service() {
 
         private val activeMemberNotifIds = mutableSetOf<Int>()
         private val activeShortcutIds = mutableSetOf<String>()
+
+        /**
+         * 是否可能还残留实时通知/动态捷径。初始为 true（进程重启后可能有遗留，需清一次）；
+         * stop 后置 false，重复的 stop 因此不再重复做 Binder 对账。
+         */
+        private val liveMayBeActive = AtomicBoolean(true)
+
+        /** 通知/捷径对账走独立后台线程：getDynamicShortcuts 等 Binder 调用在部分 ROM 上可达数百毫秒，不能占主线程。 */
+        private val cleanupExecutor = Executors.newSingleThreadExecutor()
+
+        /** 幂等地异步清理残留通知与捷径；期间若又启动了新会话则放弃，避免误删刚发出的通知。 */
+        private fun requestCleanup(context: Context) {
+            if (!liveMayBeActive.getAndSet(false)) return
+            val app = context.applicationContext
+            cleanupExecutor.execute {
+                if (!liveMayBeActive.get()) {
+                    runCatching { clearAllTrackedState(app) }
+                }
+            }
+        }
 
         private fun clearAllTrackedState(context: Context) {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -109,6 +131,7 @@ class PoopLiveService : Service() {
                 stop(context)
                 return
             }
+            liveMayBeActive.set(true)
 
             val signature = LiveSessionResolver.computeSignature(
                 notifStyle = WidgetDataProvider.getLiveNotificationStyle(context),
@@ -218,10 +241,11 @@ class PoopLiveService : Service() {
         fun stop(context: Context) {
             isServiceRunning = false
             lastNotificationSignature = null
-            clearAllTrackedState(context)
+            // 先停服务（主通知随之消失），再把耗时的通知/捷径对账丢到后台
             runCatching {
                 context.stopService(Intent(context, PoopLiveService::class.java))
             }
+            requestCleanup(context)
         }
 
         fun createNotificationChannel(context: Context) {
@@ -362,14 +386,14 @@ class PoopLiveService : Service() {
     override fun onDestroy() {
         isServiceRunning = false
         lastNotificationSignature = null
-        clearAllTrackedState(this)
+        requestCleanup(this)
         super.onDestroy()
     }
 
     private fun shutdownService() {
         isServiceRunning = false
         lastNotificationSignature = null
-        clearAllTrackedState(this)
+        requestCleanup(this)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }

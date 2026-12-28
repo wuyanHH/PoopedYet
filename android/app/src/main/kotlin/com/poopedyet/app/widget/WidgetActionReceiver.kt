@@ -35,12 +35,14 @@ class WidgetActionReceiver : BroadcastReceiver() {
 
             ACTION_FINISH -> {
                 val recordId = intent.getStringExtra(EXTRA_RECORD_ID).orEmpty()
-                if (recordId.isEmpty()) {
+                // 开屙刚点下、recordId 还没回推时，用 pooperId 定位该成员进行中的记录
+                val pooperId = intent.getStringExtra(EXTRA_POOPER_ID).orEmpty()
+                if (recordId.isEmpty() && pooperId.isEmpty()) {
                     // 没有记录 id 就无从结束；打一条日志，别静默地什么都不做。
                     Log.w(TAG, "完成动作缺少 recordId，已忽略")
                     return
                 }
-                PendingWidgetAction.Finish(recordId)
+                PendingWidgetAction.Finish(recordId, pooperId)
             }
 
             else -> return
@@ -67,5 +69,5 @@ class WidgetActionReceiver : BroadcastReceiver() {
 /** 排队等后台引擎执行的小组件动作。 */
 sealed interface PendingWidgetAction {
     data class Start(val pooperId: String) : PendingWidgetAction
-    data class Finish(val recordId: String) : PendingWidgetAction
+    data class Finish(val recordId: String, val pooperId: String = "") : PendingWidgetAction
 }

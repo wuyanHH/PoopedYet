@@ -29,6 +29,7 @@ import 'widgets/first_run_hint.dart';
 import 'widgets/manual_sync_helper.dart';
 import 'widgets/ongoing_poop_badge.dart';
 import 'widgets/poop_button_icon.dart';
+import 'widgets/sheet_shell.dart';
 import 'widgets/smooth_page_route.dart';
 import 'widgets/update_dialog.dart';
 import 'widgets/update_download_banner.dart';
@@ -327,9 +328,8 @@ class _AppBar extends ConsumerWidget {
   }
 
   Future<void> _devMenu(BuildContext context, WidgetRef ref) async {
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.transparent,
+    await showPoopSheet<void>(
+      context,
       builder: (sheetCtx) {
         final t = sheetCtx.tokens;
         final bottomInset = MediaQuery.paddingOf(sheetCtx).bottom;

@@ -3,6 +3,31 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../theme/tokens.dart';
 
+/// 统一的手帐风底部弹层展示入口（单一来源）。
+///
+/// 集中收敛透明背景、全高可控、安全区避让与统一进退场动效时长（240ms / 200ms），
+/// 禁止在业务页面直接裸调 `showModalBottomSheet` 重复编写参数样板。
+Future<T?> showPoopSheet<T>(
+  BuildContext context, {
+  required WidgetBuilder builder,
+  bool isDismissible = true,
+  bool enableDrag = true,
+}) {
+  return showModalBottomSheet<T>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    isScrollControlled: true,
+    useSafeArea: true,
+    isDismissible: isDismissible,
+    enableDrag: enableDrag,
+    sheetAnimationStyle: const AnimationStyle(
+      duration: Duration(milliseconds: 240),
+      reverseDuration: Duration(milliseconds: 200),
+    ),
+    builder: builder,
+  );
+}
+
 /// 所有底部弹层的统一外壳：拖拽把手 + 标题 + 关闭按钮 + 圆角顶。
 ///
 /// 抽出来是因为年月选择器、周选择器、记录详情、记一次都要这一套。
@@ -40,53 +65,54 @@ class SheetShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
-    final mediaQuery = MediaQuery.of(context);
-    final bottomPadding = mediaQuery.padding.bottom;
-    final viewInsetsBottom = mediaQuery.viewInsets.bottom;
-    final screenHeight = mediaQuery.size.height;
+    // 细粒度订阅 MediaQuery，避免无关配置变化引发整棵表单重建
+    final bottomPadding = MediaQuery.paddingOf(context).bottom;
+    final topPadding = MediaQuery.paddingOf(context).top;
+    final viewInsetsBottom = MediaQuery.viewInsetsOf(context).bottom;
+    final screenHeight = MediaQuery.sizeOf(context).height;
 
     // 计算弹层的最大允许高度（扣除键盘与顶部安全区，防超出屏幕顶部）
-    final availableHeight = (screenHeight - mediaQuery.padding.top - viewInsetsBottom).clamp(180.0, screenHeight);
-    final maxSheetHeight = (availableHeight * maxHeightFactor).clamp(180.0, availableHeight);
+    final availableHeight =
+        (screenHeight - topPadding - viewInsetsBottom).clamp(180.0, screenHeight);
+    final maxSheetHeight =
+        (availableHeight * maxHeightFactor).clamp(180.0, availableHeight);
 
     // 底部安全间距：键盘弹起时由外层 padding 统一避让，键盘未弹起时给系统手势横条留出舒适间距
     final effectiveBottomSpacing = bottomBar == null
         ? (bottomPadding > 0 ? bottomPadding + 12.0 : 16.0)
         : 0.0;
 
-    return AnimatedPadding(
+    // 直接使用 Padding 跟随系统键盘逐帧避让，消除叠加 AnimatedPadding 引起的退出掉帧
+    return Padding(
       padding: EdgeInsets.only(bottom: viewInsetsBottom),
-      duration: const Duration(milliseconds: 180),
-      curve: Curves.easeOutCubic,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: maxSheetHeight,
-          minHeight: 180.0, // 兜底最小高度，彻底根除虚拟机/模拟器环境下内容高度塌陷为0导致变灰不见的严重bug
-        ),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            borderRadius: const BorderRadius.vertical(
-              top: Radius.circular(PoopRadii.sheet),
-            ),
-            // 底部弹层仅向顶部投射柔和环境阴影，避免 Material(elevation) 向下投射在键盘/底部切出异常横条阴影
-            boxShadow: [
-              BoxShadow(
-                color: t.isDark
-                    ? Colors.black.withValues(alpha: 0.45)
-                    : const Color(0x1E5E422A),
-                blurRadius: 32,
-                offset: const Offset(0, -8),
-              ),
-            ],
+      child: RepaintBoundary(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: maxSheetHeight,
+            minHeight: 180.0, // 兜底最小高度，彻底根除虚拟机/模拟器环境下内容高度塌陷为0导致变灰不见的严重bug
           ),
-          child: Material(
-            color: t.paper,
+          // 去除全屏面积 32px 高斯模糊投影，改用前景层均匀 1px 圆角描边与 hardEdge 裁剪，
+          // 配合 RepaintBoundary 让 Impeller 退场下滑直接复用 GPU 缓存纹理，且描边不被 t.paper 遮盖。
+          child: ClipRRect(
             borderRadius: const BorderRadius.vertical(
               top: Radius.circular(PoopRadii.sheet),
             ),
-            elevation: 0,
-            clipBehavior: Clip.antiAlias,
-            child: Column(
+            clipBehavior: Clip.hardEdge,
+            child: Material(
+              color: t.paper,
+              elevation: 0,
+              child: DecoratedBox(
+                position: DecorationPosition.foreground,
+                decoration: BoxDecoration(
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(PoopRadii.sheet),
+                  ),
+                  border: Border.all(
+                    color: t.isDark ? t.line : t.lineSoft,
+                    width: 1.0,
+                  ),
+                ),
+                child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -179,6 +205,8 @@ class SheetShell extends StatelessWidget {
           ),
         ),
         ),
+        ),
+      ),
       ),
     );
   }

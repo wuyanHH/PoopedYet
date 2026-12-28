@@ -196,13 +196,25 @@ class LargeWidgetProvider : BasePoopWidgetProvider() {
                     views.setViewVisibility(chronoIds[i], View.VISIBLE)
                     views.setTextColor(chronoIds[i], liveColor)
                     views.setChronometer(chronoIds[i], chronoBase, chronoFormat, true)
-                    views.setTextViewText(buttonIds[i], if (isIncognito) "结束" else "完成")
-
-                    val finishIntent = WidgetRenderHelper.buildFinishPendingIntent(
-                        context, memberLive.recordId, widgetId, 10 + i,
+                    val isRowStarting = memberLive.recordId.isEmpty()
+                    views.setTextViewText(
+                        buttonIds[i],
+                        when {
+                            isRowStarting -> "开启中"
+                            isIncognito -> "结束"
+                            else -> "完成"
+                        },
                     )
-                    views.setOnClickPendingIntent(rowIds[i], finishIntent)
-                    views.setOnClickPendingIntent(buttonIds[i], finishIntent)
+
+                    val rowActionIntent = if (isRowStarting) {
+                        WidgetRenderHelper.buildFinishPendingIntent(context, "", widgetId, 10 + i, id)
+                    } else {
+                        WidgetRenderHelper.buildFinishPendingIntent(
+                            context, memberLive.recordId, widgetId, 10 + i,
+                        )
+                    }
+                    views.setOnClickPendingIntent(rowIds[i], rowActionIntent)
+                    views.setOnClickPendingIntent(buttonIds[i], rowActionIntent)
                 } else {
                     views.setChronometer(chronoIds[i], SystemClock.elapsedRealtime(), null, false)
                     views.setViewVisibility(chronoIds[i], View.GONE)
@@ -292,19 +304,31 @@ class LargeWidgetProvider : BasePoopWidgetProvider() {
             // 其余成员各自的进度已经显示在各自那一行上；大按钮不该被
             // 「随便谁在屙」牵着走，否则用户点「完成打卡」结束的是别人的计时。
             if (primaryLive.isLive) {
+                val isPrimaryStarting = primaryLive.recordId.isEmpty()
                 views.setTextViewText(
                     R.id.tv_btn_large_start_text,
-                    if (isIncognito) "放空达成" else "完成打卡",
+                    when {
+                        isPrimaryStarting -> "开启中…"
+                        isIncognito -> "放空达成"
+                        else -> "完成打卡"
+                    },
                 )
                 views.setImageViewResource(R.id.iv_btn_large_start_icon, R.drawable.ic_widget_action_finish)
                 views.setInt(R.id.btn_large_start, "setBackgroundResource", R.drawable.bg_btn_live)
 
-                views.setOnClickPendingIntent(
-                    R.id.btn_large_start,
-                    WidgetRenderHelper.buildFinishPendingIntent(
-                        context, primaryLive.recordId, widgetId, 2,
-                    ),
-                )
+                if (isPrimaryStarting) {
+                    views.setOnClickPendingIntent(
+                        R.id.btn_large_start,
+                        WidgetRenderHelper.buildFinishPendingIntent(context, "", widgetId, 2, primaryId),
+                    )
+                } else {
+                    views.setOnClickPendingIntent(
+                        R.id.btn_large_start,
+                        WidgetRenderHelper.buildFinishPendingIntent(
+                            context, primaryLive.recordId, widgetId, 2,
+                        ),
+                    )
+                }
             } else {
                 views.setTextViewText(
                     R.id.tv_btn_large_start_text,

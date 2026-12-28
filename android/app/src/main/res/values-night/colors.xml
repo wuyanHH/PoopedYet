@@ -22,6 +22,8 @@
     <color name="widget_on_brand">#FFFFFF</color>
 
     <color name="widget_live">#5CB37E</color>
+    <!-- 小组件「完成打卡」按钮背景色（深色下保持高对比度翡翠绿配纯白字，修复复用 widget_ink 导致白底白字不可读问题） -->
+    <color name="widget_btn_finish_bg">#358858</color>
 
     <!-- 暗色下遮罩要更重一点，否则白卡片在深色桌面上"浮"不起来 -->
     <color name="widget_scrim">#8A000000</color>

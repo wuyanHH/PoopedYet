@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../calendar/calendar_math.dart';
 import '../../theme/tokens.dart';
+import '../widgets/poop_date_picker_sheet.dart';
 import '../widgets/sheet_shell.dart';
 
 /// 弹出符合暖奶油手账焦糖美学的高颜值一体化时间选择器。
@@ -17,10 +18,8 @@ Future<DateTime?> pickDateTime(
   DateTime? baseStartTime,
   VoidCallback? onClear,
 }) {
-  return showModalBottomSheet<DateTime>(
-    context: context,
-    backgroundColor: Colors.transparent,
-    isScrollControlled: true,
+  return showPoopSheet<DateTime>(
+    context,
     builder: (_) => _CustomDateTimePickerSheet(
       initial: initial,
       firstDate: firstDate,
@@ -139,18 +138,12 @@ class _CustomDateTimePickerSheetState
     final now = DateTime.now();
     final first = widget.firstDate ?? DateTime(now.year - 5);
     final last = widget.lastDate ?? DateTime(now.year + 2, 12, 31);
-    final clampedInitial = _selectedDay.isBefore(first)
-        ? first
-        : (_selectedDay.isAfter(last) ? last : _selectedDay);
-
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: clampedInitial,
+    final picked = await showPoopDatePickerSheet(
+      context,
+      initialDate: _selectedDay,
       firstDate: first,
       lastDate: last,
-      helpText: '选择记录所属日期',
-      cancelText: '取消',
-      confirmText: '确定',
+      title: '选择记录所属日期',
     );
     if (picked != null && mounted) {
       setState(() {

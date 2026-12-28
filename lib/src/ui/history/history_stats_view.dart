@@ -11,24 +11,31 @@ import '../../state/calendar_view.dart';
 import '../../state/history.dart';
 import '../../state/settings.dart';
 import '../../theme/tokens.dart';
+import '../records/bristol_selector.dart';
 import '../widgets/app_notice.dart';
 import '../widgets/manual_sync_helper.dart';
 import '../widgets/pooper_avatar.dart';
+import '../widgets/rolling_number_text.dart';
 import '../widgets/settings_widgets.dart';
+
+/// 统计图表统一物理补间时长与曲线（丝滑不拖沓）。
+const Duration _kChartAnimDuration = Duration(milliseconds: 320);
+const Curve _kChartAnimCurve = Cubic(0.22, 1.0, 0.36, 1.0);
 
 /// 历史页合并的「统计视图」。
 ///
 /// 设计风格与手帐纸面语言一脉相承：
 /// - 扁平一体分区 + `1px` 细描边，无重阴影、无 Emoji；
-/// - 复用顶部成员筛选条，自带时间周期快捷胶囊（本周/本月/近90天/今年/全部）；
-/// - 涵盖核心指标、布里斯托形态分布、24h 高峰时段、频次趋势、高频标签 Top 5、
-///   多成员对比以及底部 CSV 导出入口。
-class HistoryStatsView extends ConsumerWidget {
+/// - 复用顶部成员筛选条，自带时间周期滑块（本周/本月/近90天/今年/全部）；
+/// - 切换成员或周期时保持旧值骨架原地渲染，所有核心数字复用 [RollingNumberText] 机械翻页，
+///   五大图表全部接入 320ms 物理补间动画，彻底消除整屏闪烁与突兀跳变。
+class HistoryStatsView extends ConsumerStatefulWidget {
   const HistoryStatsView({
     super.key,
     required this.pooperIds,
     required this.range,
     required this.onRangeChanged,
+    this.scrollController,
     this.onExportCsv,
     this.exporting = false,
   });
@@ -36,112 +43,145 @@ class HistoryStatsView extends ConsumerWidget {
   final Set<String> pooperIds;
   final StatsRange range;
   final ValueChanged<StatsRange> onRangeChanged;
+  final ScrollController? scrollController;
   final Future<void> Function(List<RecordDetail> records)? onExportCsv;
   final bool exporting;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<HistoryStatsView> createState() => _HistoryStatsViewState();
+}
+
+class _HistoryStatsViewState extends ConsumerState<HistoryStatsView> {
+  // 旧值缓存：切换人员/周期期间保持整屏卡片稳定，数据到达后原地翻页与补间过渡
+  List<RecordDetail>? _cachedRecords;
+  bool _wasEmpty = false;
+
+  @override
+  Widget build(BuildContext context) {
     final t = context.tokens;
     final weekStart = ref.watch(settingsProvider.select((s) => s.weekStart));
     final query = HistoryStatsQuery(
-      pooperIds: pooperIds,
-      range: range,
+      pooperIds: widget.pooperIds,
+      range: widget.range,
       weekStart: weekStart,
     );
     final recordsAsync = ref.watch(historyStatsRecordsProvider(query));
-    final records = recordsAsync.value ?? const <RecordDetail>[];
+    if (recordsAsync.hasValue) {
+      _cachedRecords = recordsAsync.value;
+    }
+    final records =
+        recordsAsync.value ?? _cachedRecords ?? const <RecordDetail>[];
+    final isInitialLoading = _cachedRecords == null && recordsAsync.isLoading;
     final today = ref.watch(todayProvider);
     final summary = computePoopStats(
       records,
-      range: range,
+      range: widget.range,
       now: today,
       weekStart: weekStart,
     );
     final bottomInset = MediaQuery.paddingOf(context).bottom;
 
-    return RefreshIndicator(
-      color: t.brandFill,
-      backgroundColor: t.surface,
-      onRefresh: () => triggerManualRefreshAndSync(context, ref),
-      child: ListView(
-        physics: const AlwaysScrollableScrollPhysics(
-          parent: BouncingScrollPhysics(),
-        ),
-        padding: EdgeInsets.fromLTRB(16, 4, 16, 32 + bottomInset),
+    // 从有数据切换至无数据周期时自动滚回顶部，确保空态卡片立即稳稳出现在视口上方
+    if (!isInitialLoading && summary.isEmpty && !_wasEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final ctrl = widget.scrollController;
+        if (ctrl != null && ctrl.hasClients && ctrl.offset > 0) {
+          ctrl.jumpTo(0);
+        }
+      });
+    }
+    _wasEmpty = summary.isEmpty;
+
+    final Widget bodyContent;
+    if (isInitialLoading) {
+      bodyContent = const Padding(
+        key: ValueKey('stats_body_loading'),
+        padding: EdgeInsets.symmetric(vertical: 64),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    } else if (summary.isEmpty) {
+      bodyContent = _EmptyStatsCard(
+        key: const ValueKey('stats_body_empty'),
+        rangeLabel: widget.range.label,
+      );
+    } else {
+      bodyContent = Column(
+        key: const ValueKey('stats_body_data'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _RangeSelectorStrip(range: range, onChanged: onRangeChanged),
+          _CoreMetricsGrid(range: widget.range, summary: summary),
           const SizedBox(height: 14),
-          if (recordsAsync.isLoading && records.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 64),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (summary.isEmpty)
-            _EmptyStatsCard(rangeLabel: range.label)
-          else ...[
-            _CoreMetricsGrid(range: range, summary: summary),
+          _BristolDistributionCard(summary: summary),
+          const SizedBox(height: 14),
+          _HourlyDistributionCard(summary: summary),
+          const SizedBox(height: 14),
+          _TrendBarCard(range: widget.range, summary: summary),
+          if (summary.topNotes.isNotEmpty) ...[
             const SizedBox(height: 14),
-            _BristolDistributionCard(summary: summary),
+            _TopNotesCard(summary: summary),
+          ],
+          if (widget.pooperIds.length != 1 &&
+              summary.memberBreakdown.length >= 2) ...[
             const SizedBox(height: 14),
-            _HourlyDistributionCard(summary: summary),
-            const SizedBox(height: 14),
-            _TrendBarCard(range: range, summary: summary),
-            if (summary.topNotes.isNotEmpty) ...[
-              const SizedBox(height: 14),
-              _TopNotesCard(summary: summary),
-            ],
-            if (pooperIds.length != 1 && summary.memberBreakdown.length >= 2) ...[
-              const SizedBox(height: 14),
-              _MemberBreakdownCard(summary: summary),
-            ],
-            const SizedBox(height: 18),
-            PressScaleTap(
-              scale: 0.97,
-              onTap: exporting
-                  ? null
-                  : () async {
-                      if (onExportCsv != null) {
-                        await onExportCsv!(records);
-                      } else {
-                        await defaultExportRecordsCsv(
-                          context,
-                          records,
-                          range.label,
-                        );
-                      }
-                    },
-              child: Opacity(
-                opacity: exporting ? 0.6 : 1.0,
-                child: Container(
-                  height: 46,
-                  decoration: BoxDecoration(
-                    color: t.surface,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: t.line),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(LucideIcons.download, size: 16, color: t.brandInk),
-                      const SizedBox(width: 8),
-                      Text(
-                        exporting
-                            ? '正在导出 CSV…'
-                            : '导出当前范围 CSV（${summary.totalCount} 条）',
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                          color: t.brandInk,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+            _MemberBreakdownCard(summary: summary),
           ],
         ],
-      ),
+      );
+    }
+
+    // 时间区间筛选栏置顶固定在统计页顶部，向下查看趋势/分布图表时随时切换对比；
+    // 导出入口统一收拢至顶栏右上角，避免底部重复按钮。
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+          decoration: BoxDecoration(
+            color: t.paper,
+            border: Border(
+              bottom: BorderSide(color: t.lineSoft, width: 0.8),
+            ),
+          ),
+          child: _RangeSelectorStrip(
+            range: widget.range,
+            onChanged: widget.onRangeChanged,
+          ),
+        ),
+        Expanded(
+          child: RefreshIndicator(
+            color: t.brandFill,
+            backgroundColor: t.surface,
+            onRefresh: () => triggerManualRefreshAndSync(context, ref),
+            child: ListView(
+              controller: widget.scrollController,
+              physics: const AlwaysScrollableScrollPhysics(
+                parent: BouncingScrollPhysics(),
+              ),
+              padding: EdgeInsets.fromLTRB(16, 12, 16, 32 + bottomInset),
+              children: [
+                AnimatedSwitcher(
+                  duration: PoopMotions.switchDuration,
+                  reverseDuration: const Duration(milliseconds: 140),
+                  switchInCurve: PoopMotions.switchCurve,
+                  switchOutCurve: Curves.easeInCubic,
+                  // 强制顶部对齐：彻底消除从长数据列表切到矮空态卡片时，
+                  // 空态卡片先在中部/偏底部淡入、旧列表卸载后又闪现到顶部的跳动问题。
+                  layoutBuilder: (currentChild, previousChildren) => Stack(
+                    alignment: Alignment.topCenter,
+                    children: [
+                      for (final prev in previousChildren)
+                        IgnorePointer(child: prev),
+                      ?currentChild,
+                    ],
+                  ),
+                  child: bodyContent,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -187,52 +227,21 @@ class _RangeSelectorStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = context.tokens;
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: t.paperDeep,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: [
-          for (final item in StatsRange.values)
-            Expanded(
-              child: GestureDetector(
-                key: ValueKey('statsRange:${item.name}'),
-                onTap: () {
-                  HapticFeedback.selectionClick();
-                  onChanged(item);
-                },
-                behavior: HitTestBehavior.opaque,
-                child: AnimatedContainer(
-                  duration: PoopMotions.colorDuration,
-                  curve: PoopMotions.colorCurve,
-                  height: 30,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: range == item ? t.surface : Colors.transparent,
-                    borderRadius: BorderRadius.circular(9),
-                    border: Border.all(
-                      color: range == item ? t.lineSoft : Colors.transparent,
-                      width: 0.8,
-                    ),
-                  ),
-                  child: Text(
-                    item.label,
-                    maxLines: 1,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight:
-                          range == item ? FontWeight.w800 : FontWeight.w600,
-                      color: range == item ? t.brandInk : t.ink3,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
+    // 使用次级白玉滑块风格，与顶栏焦糖渐变主导航拉开清晰视觉层级
+    return SettingsSegmented<StatsRange>(
+      tone: SettingsSegmentedTone.surface,
+      expanded: true,
+      itemHeight: 30.0,
+      options: [
+        for (final item in StatsRange.values) (item.label, item),
+      ],
+      value: range,
+      itemKeyBuilder: (item) => ValueKey('statsRange:${item.name}'),
+      onChanged: (next) {
+        if (next == range) return;
+        HapticFeedback.selectionClick();
+        onChanged(next);
+      },
     );
   }
 }
@@ -240,11 +249,13 @@ class _RangeSelectorStrip extends StatelessWidget {
 class _StatsCard extends StatelessWidget {
   const _StatsCard({
     required this.title,
+    this.titleTrailing,
     this.trailing,
     required this.child,
   });
 
   final String title;
+  final Widget? titleTrailing;
   final Widget? trailing;
   final Widget child;
 
@@ -271,6 +282,10 @@ class _StatsCard extends StatelessWidget {
                   color: t.ink,
                 ),
               ),
+              if (titleTrailing != null) ...[
+                const SizedBox(width: 6),
+                titleTrailing!,
+              ],
               const Spacer(),
               ?trailing,
             ],
@@ -291,12 +306,8 @@ class _CoreMetricsGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final intervalText = summary.avgIntervalDays == null
-        ? '--'
-        : '${summary.avgIntervalDays!.toStringAsFixed(1)} 天';
-    final durationText = summary.avgDurationMinutes == null
-        ? '--'
-        : '${summary.avgDurationMinutes!.toStringAsFixed(1)} 分钟';
+    final intervalNum = summary.avgIntervalDays;
+    final durationNum = summary.avgDurationMinutes;
     final streakHint = summary.currentStreakDays > 0
         ? (range == StatsRange.all
             ? '当前已连 ${summary.currentStreakDays} 天'
@@ -311,7 +322,9 @@ class _CoreMetricsGrid extends StatelessWidget {
               child: _MetricTile(
                 icon: LucideIcons.hash,
                 label: '总次数',
-                value: '${summary.totalCount} 次',
+                valueText: '${summary.totalCount}',
+                numericValue: summary.totalCount,
+                suffix: ' 次',
                 hint: '活跃 ${summary.activeDays} 天',
               ),
             ),
@@ -320,8 +333,11 @@ class _CoreMetricsGrid extends StatelessWidget {
               child: _MetricTile(
                 icon: LucideIcons.calendarRange,
                 label: '平均间隔',
-                value: intervalText,
-                hint: summary.avgIntervalDays == null ? '至少 2 条计算' : '相邻记录均值',
+                valueText:
+                    intervalNum == null ? '--' : intervalNum.toStringAsFixed(1),
+                numericValue: intervalNum,
+                suffix: intervalNum == null ? null : ' 天',
+                hint: intervalNum == null ? '至少 2 条计算' : '相邻记录均值',
               ),
             ),
           ],
@@ -333,7 +349,10 @@ class _CoreMetricsGrid extends StatelessWidget {
               child: _MetricTile(
                 icon: LucideIcons.timer,
                 label: '平均耗时',
-                value: durationText,
+                valueText:
+                    durationNum == null ? '--' : durationNum.toStringAsFixed(1),
+                numericValue: durationNum,
+                suffix: durationNum == null ? null : ' 分钟',
                 hint: summary.durationSampleCount > 0
                     ? '基于 ${summary.durationSampleCount} 次完整计时'
                     : '暂无完整计时',
@@ -344,7 +363,9 @@ class _CoreMetricsGrid extends StatelessWidget {
               child: _MetricTile(
                 icon: LucideIcons.flame,
                 label: '最长连续',
-                value: '${summary.longestStreakDays} 天',
+                valueText: '${summary.longestStreakDays}',
+                numericValue: summary.longestStreakDays,
+                suffix: ' 天',
                 hint: streakHint,
               ),
             ),
@@ -359,18 +380,25 @@ class _MetricTile extends StatelessWidget {
   const _MetricTile({
     required this.icon,
     required this.label,
-    required this.value,
+    required this.valueText,
+    required this.numericValue,
+    required this.suffix,
     required this.hint,
   });
 
   final IconData icon;
   final String label;
-  final String value;
+  final String valueText;
+  final num? numericValue;
+  final String? suffix;
   final String hint;
 
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
+    final numStyle = displayStyle(size: 20, color: t.ink).copyWith(
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       decoration: BoxDecoration(
@@ -396,18 +424,31 @@ class _MetricTile extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 6),
-          Text(
-            value,
-            style: displayStyle(size: 20, color: t.ink).copyWith(
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
+          RollingNumberText(
+            value: valueText,
+            numericValue: numericValue,
+            suffix: suffix,
+            style: numStyle,
           ),
           const SizedBox(height: 2),
-          Text(
-            hint,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 10.5, color: t.ink3),
+          AnimatedSwitcher(
+            duration: PoopMotions.colorDuration,
+            switchInCurve: PoopMotions.colorCurve,
+            switchOutCurve: PoopMotions.colorCurve,
+            layoutBuilder: (currentChild, previousChildren) => Stack(
+              alignment: Alignment.centerLeft,
+              children: [
+                ...previousChildren,
+                ?currentChild,
+              ],
+            ),
+            child: Text(
+              hint,
+              key: ValueKey(hint),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 10.5, color: t.ink3),
+            ),
           ),
         ],
       ),
@@ -428,9 +469,31 @@ class _BristolDistributionCard extends StatelessWidget {
     final idealColors = bristolColorsOf(t, 4);
     final looseColors = bristolColorsOf(t, 6);
 
+    final guideButton = Semantics(
+      button: true,
+      label: '查看布里斯托七型说明',
+      child: PressScaleTap(
+        key: const ValueKey('statsBristolGuideBtn'),
+        scale: 0.90,
+        onTap: () => showBristolGuideSheet(context),
+        child: Container(
+          width: 20,
+          height: 20,
+          decoration: BoxDecoration(
+            color: t.paperDeep,
+            shape: BoxShape.circle,
+            border: Border.all(color: t.line, width: 0.8),
+          ),
+          alignment: Alignment.center,
+          child: Icon(LucideIcons.helpCircle, size: 12, color: t.ink3),
+        ),
+      ),
+    );
+
     if (tagged == 0) {
       return _StatsCard(
         title: '肠道形态分布',
+        titleTrailing: guideButton,
         trailing: Text(
           '布里斯托七型',
           style: TextStyle(fontSize: 11, color: t.ink3),
@@ -450,6 +513,7 @@ class _BristolDistributionCard extends StatelessWidget {
 
     return _StatsCard(
       title: '肠道形态分布',
+      titleTrailing: guideButton,
       trailing: Text(
         '已记录 $tagged / ${summary.totalCount} 次',
         style: TextStyle(fontSize: 11, color: t.ink3),
@@ -457,31 +521,15 @@ class _BristolDistributionCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 三段平滑占比条（偏干 / 理想 / 偏稀）
-          ClipRRect(
-            borderRadius: BorderRadius.circular(99),
-            child: SizedBox(
-              height: 10,
-              child: Row(
-                children: [
-                  if (summary.dryCount > 0)
-                    Expanded(
-                      flex: summary.dryCount,
-                      child: Container(color: dryColors.fg),
-                    ),
-                  if (summary.idealCount > 0)
-                    Expanded(
-                      flex: summary.idealCount,
-                      child: Container(color: idealColors.fg),
-                    ),
-                  if (summary.looseCount > 0)
-                    Expanded(
-                      flex: summary.looseCount,
-                      child: Container(color: looseColors.fg),
-                    ),
-                ],
-              ),
-            ),
+          // 三段平滑占比条（偏干 / 理想 / 偏稀），支持任意段 0 <-> >0 无级补间伸缩
+          _AnimatedStackedRatioBar(
+            dryRatio: tagged > 0 ? summary.dryCount / tagged : 0.0,
+            idealRatio: tagged > 0 ? summary.idealCount / tagged : 0.0,
+            looseRatio: tagged > 0 ? summary.looseCount / tagged : 0.0,
+            dryColor: dryColors.fg,
+            idealColor: idealColors.fg,
+            looseColor: looseColors.fg,
+            trackColor: t.paperDeep,
           ),
           const SizedBox(height: 10),
           Wrap(
@@ -492,24 +540,24 @@ class _BristolDistributionCard extends StatelessWidget {
               _LegendItem(
                 color: dryColors.fg,
                 label: '偏干(1–2)',
-                value: '${pct(summary.dryCount)}%',
+                percent: pct(summary.dryCount),
               ),
               _LegendItem(
                 color: idealColors.fg,
                 label: '理想(3–5)',
-                value: '${pct(summary.idealCount)}%',
+                percent: pct(summary.idealCount),
               ),
               _LegendItem(
                 color: looseColors.fg,
                 label: '偏稀(6–7)',
-                value: '${pct(summary.looseCount)}%',
+                percent: pct(summary.looseCount),
               ),
             ],
           ),
           const SizedBox(height: 14),
-          // 1~7 型紧凑柱图
+          // 1~7 型紧凑柱图（预留数字滚轮垂直呼吸空间防溢出）
           SizedBox(
-            height: 68,
+            height: 76,
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
@@ -533,16 +581,176 @@ class _BristolDistributionCard extends StatelessWidget {
   }
 }
 
+class _AnimatedStackedRatioBar extends StatefulWidget {
+  const _AnimatedStackedRatioBar({
+    required this.dryRatio,
+    required this.idealRatio,
+    required this.looseRatio,
+    required this.dryColor,
+    required this.idealColor,
+    required this.looseColor,
+    required this.trackColor,
+  });
+
+  final double dryRatio;
+  final double idealRatio;
+  final double looseRatio;
+  final Color dryColor;
+  final Color idealColor;
+  final Color looseColor;
+  final Color trackColor;
+
+  @override
+  State<_AnimatedStackedRatioBar> createState() =>
+      _AnimatedStackedRatioBarState();
+}
+
+class _AnimatedStackedRatioBarState extends State<_AnimatedStackedRatioBar>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: _kChartAnimDuration,
+  );
+  late final Animation<double> _curved = CurvedAnimation(
+    parent: _controller,
+    curve: _kChartAnimCurve,
+  );
+
+  double _fromDry = 0.0;
+  double _fromIdeal = 0.0;
+  double _fromLoose = 0.0;
+  double _toDry = 0.0;
+  double _toIdeal = 0.0;
+  double _toLoose = 0.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _toDry = widget.dryRatio;
+    _toIdeal = widget.idealRatio;
+    _toLoose = widget.looseRatio;
+    _controller.forward(from: 0.0);
+  }
+
+  @override
+  void didUpdateWidget(covariant _AnimatedStackedRatioBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.dryRatio != _toDry ||
+        widget.idealRatio != _toIdeal ||
+        widget.looseRatio != _toLoose) {
+      final t = _curved.value;
+      _fromDry = _fromDry + (_toDry - _fromDry) * t;
+      _fromIdeal = _fromIdeal + (_toIdeal - _fromIdeal) * t;
+      _fromLoose = _fromLoose + (_toLoose - _fromLoose) * t;
+      _toDry = widget.dryRatio;
+      _toIdeal = widget.idealRatio;
+      _toLoose = widget.looseRatio;
+      _controller.forward(from: 0.0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 10,
+      width: double.infinity,
+      child: AnimatedBuilder(
+        animation: _curved,
+        builder: (context, _) {
+          final t = _curved.value;
+          return CustomPaint(
+            painter: _StackedRatioPainter(
+              dry: (_fromDry + (_toDry - _fromDry) * t).clamp(0.0, 1.0),
+              ideal: (_fromIdeal + (_toIdeal - _fromIdeal) * t).clamp(0.0, 1.0),
+              loose: (_fromLoose + (_toLoose - _fromLoose) * t).clamp(0.0, 1.0),
+              dryColor: widget.dryColor,
+              idealColor: widget.idealColor,
+              looseColor: widget.looseColor,
+              trackColor: widget.trackColor,
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _StackedRatioPainter extends CustomPainter {
+  const _StackedRatioPainter({
+    required this.dry,
+    required this.ideal,
+    required this.loose,
+    required this.dryColor,
+    required this.idealColor,
+    required this.looseColor,
+    required this.trackColor,
+  });
+
+  final double dry;
+  final double ideal;
+  final double loose;
+  final Color dryColor;
+  final Color idealColor;
+  final Color looseColor;
+  final Color trackColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final fullRect = RRect.fromRectAndRadius(
+      Offset.zero & size,
+      const Radius.circular(99),
+    );
+    canvas.save();
+    canvas.clipRRect(fullRect);
+    canvas.drawRect(Offset.zero & size, Paint()..color = trackColor);
+
+    final total = dry + ideal + loose;
+    if (total > 0.0001) {
+      var x = 0.0;
+      void drawSeg(double ratio, Color color) {
+        if (ratio <= 0.0001) return;
+        final w = size.width * (ratio / total);
+        canvas.drawRect(
+          Rect.fromLTWH(x, 0, w + 0.5, size.height),
+          Paint()..color = color,
+        );
+        x += w;
+      }
+
+      drawSeg(dry, dryColor);
+      drawSeg(ideal, idealColor);
+      drawSeg(loose, looseColor);
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _StackedRatioPainter old) =>
+      old.dry != dry ||
+      old.ideal != ideal ||
+      old.loose != loose ||
+      old.dryColor != dryColor ||
+      old.idealColor != idealColor ||
+      old.looseColor != looseColor ||
+      old.trackColor != trackColor;
+}
+
 class _LegendItem extends StatelessWidget {
   const _LegendItem({
     required this.color,
     required this.label,
-    required this.value,
+    required this.percent,
   });
 
   final Color color;
   final String label;
-  final String value;
+  final int percent;
 
   @override
   Widget build(BuildContext context) {
@@ -561,8 +769,10 @@ class _LegendItem extends StatelessWidget {
           style: TextStyle(fontSize: 11, color: t.ink3),
         ),
         const SizedBox(width: 3),
-        Text(
-          value,
+        RollingNumberText(
+          value: '$percent',
+          numericValue: percent,
+          suffix: '%',
           style: TextStyle(
             fontSize: 11,
             fontWeight: FontWeight.w800,
@@ -595,9 +805,12 @@ class _MiniVerticalBar extends StatelessWidget {
     return Column(
       mainAxisAlignment: MainAxisAlignment.end,
       children: [
-        if (count > 0)
-          Text(
-            '$count',
+        AnimatedOpacity(
+          duration: PoopMotions.colorDuration,
+          opacity: count > 0 ? 1.0 : 0.0,
+          child: RollingNumberText(
+            value: '$count',
+            numericValue: count,
             style: TextStyle(
               fontSize: 9.5,
               fontWeight: FontWeight.w700,
@@ -605,8 +818,11 @@ class _MiniVerticalBar extends StatelessWidget {
               fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
+        ),
         const SizedBox(height: 3),
-        Container(
+        AnimatedContainer(
+          duration: _kChartAnimDuration,
+          curve: _kChartAnimCurve,
           height: count == 0 ? 3 : (32 * ratio).clamp(5.0, 32.0),
           decoration: BoxDecoration(
             color: count == 0 ? t.paperDeep : color.withValues(alpha: 0.85),
@@ -623,19 +839,40 @@ class _MiniVerticalBar extends StatelessWidget {
   }
 }
 
-class _HourlyDistributionCard extends StatelessWidget {
+class _HourlyDistributionCard extends StatefulWidget {
   const _HourlyDistributionCard({required this.summary});
 
   final PoopStatsSummary summary;
 
   @override
+  State<_HourlyDistributionCard> createState() =>
+      _HourlyDistributionCardState();
+}
+
+class _HourlyDistributionCardState extends State<_HourlyDistributionCard> {
+  int? _selectedHour;
+
+  @override
+  void didUpdateWidget(covariant _HourlyDistributionCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.summary != widget.summary && _selectedHour != null) {
+      _selectedHour = null;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final t = context.tokens;
+    final summary = widget.summary;
     final maxHour = summary.hourlyCounts.fold<int>(
       1,
       (m, v) => v > m ? v : m,
     );
     const periodNames = ['凌晨', '上午', '下午', '晚间'];
+    final selected = _selectedHour;
+    final trailingText = selected != null
+        ? '$selected时 · ${summary.hourlyCounts[selected]} 次'
+        : '高峰 ${summary.peakWindowLabel}';
 
     return _StatsCard(
       title: '常去时段分布',
@@ -645,13 +882,17 @@ class _HourlyDistributionCard extends StatelessWidget {
           color: t.brandSoft,
           borderRadius: BorderRadius.circular(99),
         ),
-        child: Text(
-          '高峰 ${summary.peakWindowLabel}',
-          style: TextStyle(
-            fontSize: 10.5,
-            fontWeight: FontWeight.w700,
-            color: t.brandInk,
-            fontFeatures: const [FontFeature.tabularFigures()],
+        child: AnimatedSwitcher(
+          duration: PoopMotions.colorDuration,
+          child: Text(
+            trailingText,
+            key: ValueKey('hour_trailing_$trailingText'),
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              color: t.brandInk,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
           ),
         ),
       ),
@@ -660,23 +901,42 @@ class _HourlyDistributionCard extends StatelessWidget {
           SizedBox(
             height: 60,
             child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 for (var h = 0; h < 24; h++) ...[
                   if (h > 0) const SizedBox(width: 2.5),
                   Expanded(
-                    child: Container(
-                      height: summary.hourlyCounts[h] == 0
-                          ? 3
-                          : (52 * (summary.hourlyCounts[h] / maxHour))
-                              .clamp(5.0, 52.0),
-                      decoration: BoxDecoration(
-                        color: summary.hourlyCounts[h] == 0
-                            ? t.paperDeep
-                            : (summary.hourlyCounts[h] == maxHour
+                    child: GestureDetector(
+                      key: ValueKey('statsHourBar:$h'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        setState(
+                          () => _selectedHour = _selectedHour == h ? null : h,
+                        );
+                      },
+                      child: Align(
+                        alignment: Alignment.bottomCenter,
+                        child: AnimatedContainer(
+                          duration: _kChartAnimDuration,
+                          curve: _kChartAnimCurve,
+                          height: summary.hourlyCounts[h] == 0
+                              ? 3
+                              : (52 * (summary.hourlyCounts[h] / maxHour))
+                                  .clamp(5.0, 52.0),
+                          decoration: BoxDecoration(
+                            color: selected == h
                                 ? t.brandFill
-                                : t.brand.withValues(alpha: 0.45)),
-                        borderRadius: BorderRadius.circular(2.5),
+                                : summary.hourlyCounts[h] == 0
+                                    ? t.paperDeep
+                                    : selected != null
+                                        ? t.brand.withValues(alpha: 0.25)
+                                        : (summary.hourlyCounts[h] == maxHour
+                                            ? t.brandFill
+                                            : t.brand.withValues(alpha: 0.45)),
+                            borderRadius: BorderRadius.circular(2.5),
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -711,8 +971,10 @@ class _HourlyDistributionCard extends StatelessWidget {
                           style: TextStyle(fontSize: 10.5, color: t.ink3),
                         ),
                         const SizedBox(height: 2),
-                        Text(
-                          '${summary.periodCounts[i]} 次',
+                        RollingNumberText(
+                          value: '${summary.periodCounts[i]}',
+                          numericValue: summary.periodCounts[i],
+                          suffix: ' 次',
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w800,
@@ -733,80 +995,155 @@ class _HourlyDistributionCard extends StatelessWidget {
   }
 }
 
-class _TrendBarCard extends StatelessWidget {
+class _TrendBarCard extends StatefulWidget {
   const _TrendBarCard({required this.range, required this.summary});
 
   final StatsRange range;
   final PoopStatsSummary summary;
 
   @override
+  State<_TrendBarCard> createState() => _TrendBarCardState();
+}
+
+class _TrendBarCardState extends State<_TrendBarCard> {
+  int? _selectedIndex;
+
+  @override
+  void didUpdateWidget(covariant _TrendBarCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.range != widget.range ||
+        oldWidget.summary != widget.summary) {
+      _selectedIndex = null;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final t = context.tokens;
-    final buckets = summary.trendBuckets;
+    final buckets = widget.summary.trendBuckets;
     if (buckets.isEmpty) return const SizedBox.shrink();
 
     final maxVal = buckets.fold<int>(1, (m, b) => b.count > m ? b.count : m);
+    final selected = (_selectedIndex != null && _selectedIndex! < buckets.length)
+        ? _selectedIndex
+        : null;
+
+    final Widget trailingWidget = selected != null
+        ? Container(
+            key: ValueKey('trend_sel_${selected}_${buckets[selected].count}'),
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+            decoration: BoxDecoration(
+              color: t.brandSoft,
+              borderRadius: BorderRadius.circular(99),
+            ),
+            child: Text(
+              '${buckets[selected].label} · ${buckets[selected].count} 次',
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                color: t.brandInk,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          )
+        : Text(
+            widget.range.label,
+            key: ValueKey('trend_range_${widget.range.name}'),
+            style: TextStyle(fontSize: 11, color: t.ink3),
+          );
 
     return _StatsCard(
       title: '频次趋势',
-      trailing: Text(
-        range.label,
-        style: TextStyle(fontSize: 11, color: t.ink3),
+      trailing: AnimatedSwitcher(
+        duration: PoopMotions.colorDuration,
+        child: trailingWidget,
       ),
       child: SizedBox(
-        height: 82,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            for (var i = 0; i < buckets.length; i++) ...[
-              if (i > 0) const SizedBox(width: 4),
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    if (buckets[i].count > 0 && buckets.length <= 13)
-                      Text(
-                        '${buckets[i].count}',
-                        style: TextStyle(
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w700,
-                          color: buckets[i].isCurrent ? t.brandInk : t.ink3,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                    const SizedBox(height: 3),
-                    Container(
-                      height: buckets[i].count == 0
-                          ? 3
-                          : (44 * (buckets[i].count / maxVal))
-                              .clamp(5.0, 44.0),
-                      decoration: BoxDecoration(
-                        color: buckets[i].count == 0
-                            ? t.paperDeep
-                            : (buckets[i].isCurrent
+        height: 90,
+        child: AnimatedSwitcher(
+          duration: PoopMotions.switchDuration,
+          switchInCurve: PoopMotions.switchCurve,
+          switchOutCurve: Curves.easeInCubic,
+          child: Row(
+            key: ValueKey('trend_buckets_${buckets.length}'),
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var i = 0; i < buckets.length; i++) ...[
+                if (i > 0) const SizedBox(width: 4),
+                Expanded(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      setState(
+                        () => _selectedIndex = _selectedIndex == i ? null : i,
+                      );
+                    },
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        if (buckets.length <= 13)
+                          AnimatedOpacity(
+                            duration: PoopMotions.colorDuration,
+                            opacity: buckets[i].count > 0 ? 1.0 : 0.0,
+                            child: RollingNumberText(
+                              value: '${buckets[i].count}',
+                              numericValue: buckets[i].count,
+                              style: TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w700,
+                                color: (selected == i || buckets[i].isCurrent)
+                                    ? t.brandInk
+                                    : t.ink3,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ),
+                        const SizedBox(height: 3),
+                        AnimatedContainer(
+                          duration: _kChartAnimDuration,
+                          curve: _kChartAnimCurve,
+                          height: buckets[i].count == 0
+                              ? 3
+                              : (44 * (buckets[i].count / maxVal))
+                                  .clamp(5.0, 44.0),
+                          decoration: BoxDecoration(
+                            color: selected == i
                                 ? t.brandFill
-                                : t.brand.withValues(alpha: 0.50)),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
+                                : buckets[i].count == 0
+                                    ? t.paperDeep
+                                    : selected != null
+                                        ? t.brand.withValues(alpha: 0.25)
+                                        : (buckets[i].isCurrent
+                                            ? t.brandFill
+                                            : t.brand.withValues(alpha: 0.50)),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          buckets[i].label,
+                          maxLines: 1,
+                          overflow: TextOverflow.clip,
+                          style: TextStyle(
+                            fontSize: 9.5,
+                            fontWeight: (selected == i || buckets[i].isCurrent)
+                                ? FontWeight.w800
+                                : FontWeight.w500,
+                            color: (selected == i || buckets[i].isCurrent)
+                                ? t.brandInk
+                                : t.ink3,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 5),
-                    Text(
-                      buckets[i].label,
-                      maxLines: 1,
-                      overflow: TextOverflow.clip,
-                      style: TextStyle(
-                        fontSize: 9.5,
-                        fontWeight: buckets[i].isCurrent
-                            ? FontWeight.w800
-                            : FontWeight.w500,
-                        color: buckets[i].isCurrent ? t.brandInk : t.ink3,
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
-              ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
@@ -924,8 +1261,10 @@ class _HorizontalRankBar extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
-            Text(
-              '$count 次',
+            RollingNumberText(
+              value: '$count',
+              numericValue: count,
+              suffix: ' 次',
               style: TextStyle(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w700,
@@ -944,7 +1283,9 @@ class _HorizontalRankBar extends StatelessWidget {
               fit: StackFit.expand,
               children: [
                 ColoredBox(color: t.paperDeep),
-                FractionallySizedBox(
+                AnimatedFractionallySizedBox(
+                  duration: _kChartAnimDuration,
+                  curve: _kChartAnimCurve,
                   alignment: Alignment.centerLeft,
                   widthFactor: ratio.clamp(0.05, 1.0),
                   child: ColoredBox(color: color),
@@ -959,7 +1300,7 @@ class _HorizontalRankBar extends StatelessWidget {
 }
 
 class _EmptyStatsCard extends StatelessWidget {
-  const _EmptyStatsCard({required this.rangeLabel});
+  const _EmptyStatsCard({super.key, required this.rangeLabel});
 
   final String rangeLabel;
 

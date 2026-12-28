@@ -18,6 +18,7 @@ import '../../state/sync_state.dart';
 import '../../theme/tokens.dart';
 import '../../widget/widget_snapshot_service.dart';
 import '../widgets/app_notice.dart';
+import '../widgets/poop_date_picker_sheet.dart';
 import '../widgets/pooper_picker.dart';
 import '../widgets/sheet_shell.dart';
 import '../widgets/time_card.dart';
@@ -30,11 +31,8 @@ Future<void> showCreateRecordSheet(
   BuildContext context, {
   DateTime? initialDay,
 }) {
-  return showModalBottomSheet<void>(
-    context: context,
-    backgroundColor: Colors.transparent,
-    isScrollControlled: true,
-    useSafeArea: true,
+  return showPoopSheet<void>(
+    context,
     builder: (_) => CreateRecordSheet(
       initialDay: initialDay,
     ),
@@ -529,34 +527,23 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
     final first = DateTime(now.year - 5);
     // 使用 addDays 而非 Duration(days: 1)，避免 DST 切换日产生小时偏移
     final last = addDays(now, 1);
-    // 钳制 initialDate：若用户从日历选中下月/过去超界日期进入，避免 showDatePicker 抛出 AssertionError 崩溃
-    final clampedInitial = _day.isBefore(first)
-        ? first
-        : (_day.isAfter(last) ? last : _day);
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: clampedInitial,
+    final picked = await showPoopDatePickerSheet(
+      context,
+      initialDate: _day,
       firstDate: first,
       lastDate: last,
-      helpText: '选择记录日期',
-      cancelText: '取消',
-      confirmText: '确定',
+      title: '选择记录日期',
     );
     if (picked == null || !mounted) return;
     setState(() {
-      final duration = _end?.difference(_start);
-      _day = picked;
-      _start = DateTime(
-        picked.year,
-        picked.month,
-        picked.day,
-        _start.hour,
-        _start.minute,
+      final rebased = rebaseRecordTimesToDay(
+        pickedDay: picked,
+        start: _start,
+        end: _end,
       );
-      if (duration != null && !duration.isNegative) {
-        // 保留原始持续时长偏移，避免跨天记录（如 23:55 -> 次日 00:05）改日期后被拍平到同一天
-        _end = _start.add(duration);
-      }
+      _day = rebased.day;
+      _start = rebased.start;
+      _end = rebased.end;
     });
   }
 
@@ -681,19 +668,19 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
         }
       }
 
-      // 刷新所有相关缓存（含历史列表、当日列表与角标）
-      invalidateAllRecordProviders(ref);
-
-      // 主动推送最新数据快照至桌面小组件与状态栏灵动胶囊
-      unawaited(WidgetSyncManager.sync(db));
-
       if (!mounted) return;
+      final container = ProviderScope.containerOf(context, listen: false);
       showAppNotice(
         context,
         tone: AppNoticeTone.success,
         title: _isLiveNow ? '已开始记录 · 正在屙' : '打卡记录已保存',
       );
       Navigator.of(context).pop();
+      // 错开退场触发帧再批量失效缓存与推送桌面快照，保证抽屉下滑首帧丝滑不卡顿
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        invalidateAllRecordProviders(container);
+        unawaited(WidgetSyncManager.sync(db));
+      });
     } catch (e) {
       if (!mounted) return;
       showAppNotice(

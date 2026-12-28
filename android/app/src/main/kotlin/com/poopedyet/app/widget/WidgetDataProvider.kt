@@ -5,10 +5,12 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
+import com.poopedyet.app.service.PoopLiveService
 import com.poopedyet.app.service.PoopTileService
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 桌面小组件跨进程数据与持久化管理（带内存级高速快照缓存）。
@@ -34,6 +36,11 @@ object WidgetDataProvider {
     @Volatile
     private var cachedSnapshot: JSONObject? = null
 
+    /** 快照落盘版本号：每次 saveSnapshot 成功自增，用于判断后台动作是否已回推权威快照。 */
+    private val snapshotVersionCounter = AtomicLong(0L)
+
+    fun snapshotVersion(): Long = snapshotVersionCounter.get()
+
     // ───────────────────────────── 通知样式配置 ─────────────────────────────
 
     fun setLiveNotificationStyle(context: Context, style: String) {
@@ -49,20 +56,30 @@ object WidgetDataProvider {
 
     // ───────────────────────────── 快照 ─────────────────────────────
 
-    fun saveSnapshot(context: Context, jsonStr: String) {
+    /** 落盘快照并返回已解析对象（供调用方复用，避免对 MB 级快照 JSON 重复解析）；解析失败返回 null。 */
+    fun saveSnapshot(context: Context, jsonStr: String): JSONObject? {
         val parsed = try {
             JSONObject(jsonStr)
         } catch (e: Exception) {
             Log.e("WidgetDataProvider", "快照 JSON 解析失败，中止落盘", e)
-            return
+            return null
         }
 
+        val hasFollowUp = WidgetActionRunner.hasQueuedFollowUpAction()
         synchronized(snapshotLock) {
-            cachedSnapshot = parsed
+            // 若队列中已有后续的 Start/Finish 动作在等待，保留内存中的最新乐观态，避免旧动作快照覆盖闪回
+            if (!hasFollowUp) {
+                cachedSnapshot = parsed
+            }
+            snapshotVersionCounter.incrementAndGet()
         }
 
         val sp: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         sp.edit().putString(KEY_SNAPSHOT, jsonStr).apply()
+
+        if (hasFollowUp) {
+            return parsed
+        }
 
         // 异步触发所有已安装小组件与控制中心快捷磁贴的主动刷新，避免主线程同步解码头像 Bitmap 引起掉帧
         val appContext = context.applicationContext
@@ -71,6 +88,101 @@ object WidgetDataProvider {
                 .onFailure { Log.e("WidgetDataProvider", "异步刷新小组件失败", it) }
             runCatching { PoopTileService.requestRefresh(appContext) }
         }
+        return parsed
+    }
+
+    /**
+     * 在内存中应用小组件动作的乐观状态，立即异步刷新桌面小组件（不覆写 SharedPreferences）。
+     *
+     * 用于消除冷启动 Dart 引擎 0.5~1.5s 期间桌面毫无反馈导致的重复连点问题。
+     */
+    fun applyOptimisticAction(context: Context, action: PendingWidgetAction) {
+        val base = getSnapshot(context) ?: return
+        val copy = runCatching { JSONObject(base.toString()) }.getOrNull() ?: return
+        val familyMembers = copy.optJSONArray("familyMembers") ?: return
+        var changed = false
+        var shouldStopLiveService = false
+
+        when (action) {
+            is PendingWidgetAction.Start -> {
+                val targetId = action.pooperId.ifEmpty {
+                    copy.optJSONObject("defaultPooper")?.optString("id", "").orEmpty()
+                }
+                val member = WidgetRenderHelper.findMember(familyMembers, targetId)
+                if (member != null && !member.optBoolean("isLive", false)) {
+                    member.put("isLive", true)
+                    // 留空表示正在落库启动中，Provider 会禁用完成按钮防误点
+                    member.put("liveRecordId", "")
+                    member.put("liveStartedAtMillis", System.currentTimeMillis())
+                    changed = true
+                }
+            }
+            is PendingWidgetAction.Finish -> {
+                if (action.recordId.isNotEmpty() || action.pooperId.isNotEmpty()) {
+                    for (i in 0 until familyMembers.length()) {
+                        val member = familyMembers.optJSONObject(i) ?: continue
+                        if (matchesFinish(member, action)) {
+                            member.put("isLive", false)
+                            member.put("liveRecordId", "")
+                            member.put("liveStartedAtMillis", 0L)
+                            changed = true
+                            break
+                        }
+                    }
+                    if (changed) {
+                        // 检查是否还有其他成员正在进行中；若全部已结束，同步更新顶层 liveSession 并乐观停止实时通知栏
+                        var anyOtherLive = false
+                        for (i in 0 until familyMembers.length()) {
+                            if (familyMembers.optJSONObject(i)?.optBoolean("isLive", false) == true) {
+                                anyOtherLive = true
+                                break
+                            }
+                        }
+                        if (!anyOtherLive) {
+                            copy.optJSONObject("liveSession")?.put("isLive", false)
+                            shouldStopLiveService = true
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!changed) return
+        synchronized(snapshotLock) {
+            cachedSnapshot = copy
+        }
+        val appContext = context.applicationContext
+        if (shouldStopLiveService) {
+            runCatching { PoopLiveService.stop(appContext) }
+        }
+        widgetUpdateExecutor.execute {
+            runCatching { triggerUpdateAll(appContext) }
+                .onFailure { Log.e("WidgetDataProvider", "乐观刷新小组件失败", it) }
+        }
+    }
+
+    /**
+     * 回滚乐观状态：清空内存缓存（下次读取将回退至 SharedPreferences 中的真实持久化快照），
+     * 并异步刷新桌面小组件。
+     */
+    fun rollbackOptimisticSnapshot(context: Context) {
+        synchronized(snapshotLock) {
+            cachedSnapshot = null
+        }
+        val appContext = context.applicationContext
+        widgetUpdateExecutor.execute {
+            runCatching { triggerUpdateAll(appContext) }
+                .onFailure { Log.e("WidgetDataProvider", "回滚小组件快照失败", it) }
+        }
+    }
+
+    /** 乐观「结束」的成员匹配：优先按 recordId；记录尚在落库（recordId 为空）时按成员 id 匹配进行中的那位。 */
+    private fun matchesFinish(member: JSONObject, action: PendingWidgetAction.Finish): Boolean {
+        if (action.recordId.isNotEmpty()) {
+            return member.optString("liveRecordId", "") == action.recordId
+        }
+        return member.optBoolean("isLive", false) &&
+            member.optString("id", "") == action.pooperId
     }
 
     fun getSnapshot(context: Context): JSONObject? {

@@ -18,6 +18,7 @@ import '../../theme/tokens.dart';
 import '../../widget/widget_snapshot_service.dart';
 import '../widgets/app_notice.dart';
 import '../widgets/poop_button_icon.dart';
+import '../widgets/poop_date_picker_sheet.dart';
 import '../widgets/pooper_picker.dart';
 import '../widgets/sheet_shell.dart';
 import '../widgets/time_card.dart';
@@ -34,11 +35,8 @@ import 'record_form_widgets.dart';
 ///   - 结束时间可以留空
 /// [day] 为 null 时用当前选中日期。
 Future<void> showBackfillSheet(BuildContext context, {DateTime? day}) {
-  return showModalBottomSheet<void>(
-    context: context,
-    backgroundColor: Colors.transparent,
-    isScrollControlled: true,
-    useSafeArea: true,
+  return showPoopSheet<void>(
+    context,
     builder: (_) => BackfillSheet(initialDay: day),
   );
 }
@@ -358,34 +356,23 @@ class _BackfillSheetState extends ConsumerState<BackfillSheet> {
     final now = DateTime.now();
     final first = DateTime(now.year - 5);
     final last = now;
-    // 钳制 initialDate：长按日历未来日期进入补录时避免 showDatePicker 抛出 AssertionError 崩溃
-    final clampedInitial = _day.isBefore(first)
-        ? first
-        : (_day.isAfter(last) ? last : _day);
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: clampedInitial,
+    final picked = await showPoopDatePickerSheet(
+      context,
+      initialDate: _day,
       firstDate: first,
       lastDate: last,
-      helpText: '补到哪一天',
-      cancelText: '取消',
-      confirmText: '确定',
+      title: '补到哪一天',
     );
     if (picked == null || !mounted) return;
     setState(() {
-      final duration = _end?.difference(_start);
-      _day = picked;
-      _start = DateTime(
-        picked.year,
-        picked.month,
-        picked.day,
-        _start.hour,
-        _start.minute,
+      final rebased = rebaseRecordTimesToDay(
+        pickedDay: picked,
+        start: _start,
+        end: _end,
       );
-      if (duration != null && !duration.isNegative) {
-        // 保留跨天记录的持续时长偏移，避免修改日期后把结束时间拍平到同一天
-        _end = _start.add(duration);
-      }
+      _day = rebased.day;
+      _start = rebased.start;
+      _end = rebased.end;
     });
   }
 
@@ -463,17 +450,18 @@ class _BackfillSheetState extends ConsumerState<BackfillSheet> {
         await db.addNote(rec.id, n, syncWidget: false);
         await db.bumpNoteTemplate(n);
       }
-      unawaited(WidgetSyncManager.sync(db));
-
-      invalidateAllRecordProviders(ref);
-
       if (!mounted) return;
+      final container = ProviderScope.containerOf(context, listen: false);
       showAppNotice(
         context,
         tone: AppNoticeTone.success,
         title: '已补录到 ${_day.month}月${_day.day}日',
       );
       Navigator.of(context).pop();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        invalidateAllRecordProviders(container);
+        unawaited(WidgetSyncManager.sync(db));
+      });
     } catch (e) {
       if (!mounted) return;
       showAppNotice(

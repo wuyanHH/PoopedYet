@@ -253,11 +253,8 @@ class BristolMiniBadge extends StatelessWidget {
 
 /// 弹出布里斯托大便分类法 1~7 型完整图解说明弹层。
 Future<void> showBristolGuideSheet(BuildContext context) {
-  return showModalBottomSheet<void>(
-    context: context,
-    backgroundColor: Colors.transparent,
-    isScrollControlled: true,
-    useSafeArea: true,
+  return showPoopSheet<void>(
+    context,
     builder: (_) => const _BristolGuideSheet(),
   );
 }

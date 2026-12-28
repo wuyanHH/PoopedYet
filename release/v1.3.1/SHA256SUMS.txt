@@ -1,0 +1,3 @@
+c3197c9af48d103ea496740c2dab38a82131c82cfe25edbce971d90647141e35  PoopedYet-v1.3.1-arm64-v8a.apk
+68100ff5ffd58dba71edec44fe90c2d4792a1eb3e70c133a085621cca051f75a  PoopedYet-v1.3.1-armeabi-v7a.apk
+639e9244860de5eb69268abdcbc47ff55e1bc8dc269e26d1c42ad08b7a87b4b4  PoopedYet-v1.3.1-x86_64.apk

@@ -135,17 +135,30 @@ class MediumWidgetProvider : BasePoopWidgetProvider() {
                     if (isIncognito) "放空中" else "正在屙…",
                 )
 
+                val isStarting = recordId.isEmpty()
                 views.setTextViewText(
                     R.id.tv_btn_m_action_text,
-                    if (isIncognito) "放空达成" else "完成打卡",
+                    when {
+                        isStarting -> "开启中…"
+                        isIncognito -> "放空达成"
+                        else -> "完成打卡"
+                    },
                 )
                 views.setImageViewResource(R.id.iv_btn_m_action_icon, R.drawable.ic_widget_action_finish)
                 views.setInt(R.id.btn_m_action, "setBackgroundResource", R.drawable.bg_btn_live)
 
-                views.setOnClickPendingIntent(
-                    R.id.btn_m_action,
-                    WidgetRenderHelper.buildFinishPendingIntent(context, recordId, widgetId, 2),
-                )
+                if (isStarting) {
+                    // 乐观启动中尚未拿到 recordId：改按 pooperId 排队结束（队列保证先开始后结束），无需等待回推
+                    views.setOnClickPendingIntent(
+                        R.id.btn_m_action,
+                        WidgetRenderHelper.buildFinishPendingIntent(context, "", widgetId, 2, targetId),
+                    )
+                } else {
+                    views.setOnClickPendingIntent(
+                        R.id.btn_m_action,
+                        WidgetRenderHelper.buildFinishPendingIntent(context, recordId, widgetId, 2),
+                    )
+                }
             } else {
                 views.setChronometer(R.id.chrono_m_timer, SystemClock.elapsedRealtime(), "%s", false)
                 views.setViewVisibility(R.id.layout_m_normal, View.VISIBLE)

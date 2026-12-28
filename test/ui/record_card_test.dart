@@ -260,6 +260,102 @@ void main() {
       }
     });
   });
+
+  group('滑动底板与间距折叠', () {
+    testWidgets('左滑小距离时主标题与副标题同时存在不跳行', (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            noteTemplatesProvider.overrideWith((ref) => const <NoteTemplate>[]),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: Theme(
+                data: ThemeData(extensions: [t]),
+                child: RecordCard(
+                  detail: detail(endedAt: DateTime(2026, 2, 11, 9, 26)),
+                  now: today,
+                  bottomSpacing: 10.0,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      // 分两步轻拖（先跨过触控阈值，再拖动至约 40px~50px，低于原先 70px 跳行阈值）
+      final center = tester.getCenter(find.byType(RecordCard));
+      final gesture = await tester.startGesture(center);
+      await gesture.moveBy(const Offset(-25, 0));
+      await tester.pump();
+      await gesture.moveBy(const Offset(-30, 0));
+      await tester.pump();
+
+      expect(find.text('左滑删除'), findsOneWidget);
+      expect(find.text('可随时撤销恢复'), findsOneWidget);
+
+      await gesture.up();
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('bottomSpacing 计入卡片高度并在左滑删除折叠时随卡片归零', (tester) async {
+      final d = detail(endedAt: DateTime(2026, 2, 11, 9, 26));
+      Widget wrap(double spacing, {Future<void> Function()? onDelete}) =>
+          ProviderScope(
+            overrides: [
+              noteTemplatesProvider
+                  .overrideWith((ref) => const <NoteTemplate>[]),
+            ],
+            child: MaterialApp(
+              home: Scaffold(
+                body: SingleChildScrollView(
+                  child: Theme(
+                    data: ThemeData(extensions: [t]),
+                    child: RecordCard(
+                      key: ValueKey('spaced_$spacing'),
+                      detail: d,
+                      now: today,
+                      bottomSpacing: spacing,
+                      onDelete: onDelete,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+
+      await tester.pumpWidget(wrap(0.0));
+      await tester.pump();
+      await tester.pump();
+      final baseHeight = tester.getSize(find.byType(RecordCard)).height;
+
+      var deleted = false;
+      await tester.pumpWidget(
+        wrap(10.0, onDelete: () async => deleted = true),
+      );
+      await tester.pump();
+      await tester.pump();
+      final spacedHeight = tester.getSize(find.byType(RecordCard)).height;
+      expect(spacedHeight, closeTo(baseHeight + 10.0, 0.01));
+
+      // 触发左滑删除（跨过 85px 阈值并松手）
+      final center = tester.getCenter(find.byType(RecordCard));
+      final gesture = await tester.startGesture(center);
+      await gesture.moveBy(const Offset(-30, 0));
+      await tester.pump();
+      await gesture.moveBy(const Offset(-140, 0));
+      await tester.pump();
+      await gesture.up();
+      await tester.pump();
+
+      // 折叠动画完成时卡片含 bottomSpacing 整体高度应归零，并已回调 onDelete
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(tester.getSize(find.byType(RecordCard)).height, closeTo(0.0, 0.5));
+      expect(deleted, isTrue);
+    });
+  });
 }
 
 PoopRecord _rec({

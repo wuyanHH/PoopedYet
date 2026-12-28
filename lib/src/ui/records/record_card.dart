@@ -40,6 +40,7 @@ class RecordCard extends ConsumerStatefulWidget {
     this.onQuickEnd,
     this.onDelete,
     this.onAddNote,
+    this.bottomSpacing = 0.0,
   });
 
   final RecordDetail detail;
@@ -58,6 +59,10 @@ class RecordCard extends ConsumerStatefulWidget {
 
   /// 右滑快捷添加备注/补充细节
   final VoidCallback? onAddNote;
+
+  /// 卡片底部外间距。纳入删除折叠动画 [SizeTransition] 内部一并收缩，
+  /// 彻底消除左滑删除完毕、列表项移除瞬间下方卡片上跳的问题。
+  final double bottomSpacing;
 
   @override
   ConsumerState<RecordCard> createState() => _RecordCardState();
@@ -644,6 +649,16 @@ class _RecordCardState extends ConsumerState<RecordCard>
           ),
         );
 
+        // 将底部间距放在 SizeTransition 内部、卡片手势与圆角底板之外：
+        // 既确保 _SeamlessSwipeBackground 精确贴合卡片本身圆角，
+        // 又保证删除折叠时卡片与间距同步归零，杜绝移除瞬间列表跳动。
+        final spacedCard = widget.bottomSpacing > 0
+            ? Padding(
+                padding: EdgeInsets.only(bottom: widget.bottomSpacing),
+                child: card,
+              )
+            : card;
+
         // 只有真正在删除时才套 SizeTransition。
         //
         // SizeTransition 内部常年挂着一个 ClipRect：列表里几十张卡片就是
@@ -652,10 +667,10 @@ class _RecordCardState extends ConsumerState<RecordCard>
         return collapsing
             ? SizeTransition(
                 sizeFactor: _deleteSizeAnimation,
-                alignment: Alignment.center,
-                child: card,
+                alignment: Alignment.topCenter,
+                child: spacedCard,
               )
-            : card;
+            : spacedCard;
       },
     );
   }
@@ -814,20 +829,19 @@ class _SeamlessSwipeBackground extends StatelessWidget {
                               letterSpacing: 0.2,
                             ),
                           ),
-                          // 只要滑动超过 70px，即可自然清晰展现副标题，不再设置 145px 的过高门槛
-                          if (absOffset >= 70.0) ...[
-                            const SizedBox(height: 2),
-                            Text(
-                              subtitle,
-                              style: TextStyle(
-                                color: Colors.white.withValues(
-                                  alpha: isTriggerReady ? 0.95 : 0.8,
-                                ),
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w500,
+                          // 主副标题始终固定双行排版，统一由外层 ClipRect + Opacity 平滑揭开与淡入，
+                          // 彻底消除跨过 70px 阈值时从 1 行突然弹跳成 2 行的不自然感。
+                          const SizedBox(height: 2),
+                          Text(
+                            subtitle,
+                            style: TextStyle(
+                              color: Colors.white.withValues(
+                                alpha: isTriggerReady ? 0.95 : 0.8,
                               ),
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w500,
                             ),
-                          ],
+                          ),
                         ],
                       ),
                       if (isLeftDragging) ...[
