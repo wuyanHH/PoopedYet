@@ -35,6 +35,7 @@ class DayCell extends StatefulWidget {
     this.showHolidayTags = true,
     this.weekendBrandColor = true,
     this.maxBadgeRows = 2,
+    this.hasTimeMarker = false,
     this.onTap,
     this.onLongPress,
   });
@@ -50,6 +51,9 @@ class DayCell extends StatefulWidget {
   final bool showHolidayTags;
   final bool weekendBrandColor;
   final int maxBadgeRows;
+
+  /// 是否命中时光手帐纪念日/目标日（采用零纵向占位的 Stack 微点，绝不撑破 58px 预算）。
+  final bool hasTimeMarker;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
 
@@ -180,64 +184,89 @@ class _DayCellState extends State<DayCell> {
             ),
             padding: const EdgeInsets.fromLTRB(3.5, 3, 3, 2),
             // 直接对前景文字/角标乘 alpha，消除非本月格使用 Opacity(0.38) 产生的 7~14 次离屏 saveLayer 开销
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisAlignment: MainAxisAlignment.start,
+            child: Stack(
+              clipBehavior: Clip.none,
               children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  crossAxisAlignment: CrossAxisAlignment.center,
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisAlignment: MainAxisAlignment.start,
                   children: [
-                    // 日期数字使用 Flexible + FittedBox(scaleDown)：在窄屏与大字号下优先轻度缩放数字，
-                    // 绝不把右侧「休/班」角标推出日期卡片边界
-                    Flexible(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerLeft,
-                        child: Padding(
-                          padding: const EdgeInsets.only(top: 1),
-                          child: Text(
-                            '${widget.date.day}',
-                            style: TextStyle(
-                              color: dim
-                                  ? numColor.withValues(alpha: 0.38)
-                                  : numColor,
-                              fontSize: 13.5,
-                              fontWeight: isSelected || isToday
-                                  ? FontWeight.w800
-                                  : FontWeight.w700,
-                              height: 1,
-                              letterSpacing: -0.3,
-                              fontFeatures: const [FontFeature.tabularFigures()],
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        // 日期数字使用 Flexible + FittedBox(scaleDown)：在窄屏与大字号下优先轻度缩放数字，
+                        // 绝不把右侧「休/班」角标推出日期卡片边界
+                        Flexible(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Padding(
+                              padding: const EdgeInsets.only(top: 1),
+                              child: Text(
+                                '${widget.date.day}',
+                                style: TextStyle(
+                                  color: dim
+                                      ? numColor.withValues(alpha: 0.38)
+                                      : numColor,
+                                  fontSize: 13.5,
+                                  fontWeight: isSelected || isToday
+                                      ? FontWeight.w800
+                                      : FontWeight.w700,
+                                  height: 1,
+                                  letterSpacing: -0.3,
+                                  fontFeatures: const [FontFeature.tabularFigures()],
+                                ),
+                              ),
                             ),
                           ),
                         ),
-                      ),
+                        if (widget.showHolidayTags && widget.holiday != null) ...[
+                          const SizedBox(width: 1.5),
+                          _HolidayTag(
+                            kind: widget.holiday!,
+                            onSelected: isSelected,
+                            dim: dim,
+                            t: t,
+                          ),
+                        ],
+                      ],
                     ),
-                    if (widget.showHolidayTags && widget.holiday != null) ...[
-                      const SizedBox(width: 1.5),
-                      _HolidayTag(
-                        kind: widget.holiday!,
-                        onSelected: isSelected,
-                        dim: dim,
-                        t: t,
+                    if (widget.showBadges && widget.badges.isNotEmpty) ...[
+                      // ⚠ 必须与 `layout.dart` 的 `_dateToBadgeGap` 保持一致：
+                      //   它是格子高度预算的一部分，两边差 1px 就会在 1.3× 字号下
+                      //   把内容挤出格子（底部一条黄黑警戒条）。
+                      const SizedBox(height: 1),
+                      Expanded(
+                        child: Column(
+                          // 通栏撑满整格宽度，与上方日期行左右严格齐边
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: _badgeRows(t, isSelected, dim: dim),
+                        ),
                       ),
                     ],
                   ],
                 ),
-                if (widget.showBadges && widget.badges.isNotEmpty) ...[
-                  // ⚠ 必须与 `layout.dart` 的 `_dateToBadgeGap` 保持一致：
-                  //   它是格子高度预算的一部分，两边差 1px 就会在 1.3× 字号下
-                  //   把内容挤出格子（底部一条黄黑警戒条）。
-                  const SizedBox(height: 1),
-                  Expanded(
-                    child: Column(
-                      // 通栏撑满整格宽度，与上方日期行左右严格齐边
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: _badgeRows(t, isSelected, dim: dim),
+                // 零纵向占位的纪念日焦糖微点（底边居中悬浮，1.3× 字号下 0px 额外高度）
+                if (widget.hasTimeMarker)
+                  Positioned(
+                    right: 0.5,
+                    bottom: 0.5,
+                    child: IgnorePointer(
+                      child: Container(
+                        width: 4.5,
+                        height: 4.5,
+                        decoration: BoxDecoration(
+                          color: isSelected
+                              ? Colors.white.withValues(alpha: 0.92)
+                              : (dim
+                                  ? t.brand.withValues(alpha: 0.35)
+                                  : t.brandFill),
+                          shape: BoxShape.circle,
+                        ),
+                      ),
                     ),
                   ),
-                ],
               ],
             ),
           ),

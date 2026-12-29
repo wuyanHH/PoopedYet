@@ -19,7 +19,6 @@ import '../records/record_detail_sheet.dart';
 import '../widgets/manual_sync_helper.dart';
 import '../widgets/rolling_number_text.dart';
 import '../widgets/settings_widgets.dart';
-import '../widgets/smooth_page_route.dart';
 import 'history_filter_page.dart';
 import 'history_stats_view.dart';
 
@@ -36,7 +35,7 @@ class HistoryPage extends ConsumerStatefulWidget {
 }
 
 class _HistoryPageState extends ConsumerState<HistoryPage> {
-  HistoryTab _tab = HistoryTab.timeline;
+  HistoryTab _tab = HistoryTab.stats;
   bool _exportingCsv = false;
   late final PageController _pageController = PageController(initialPage: 0);
   final ValueNotifier<double> _pageProgress = ValueNotifier<double>(0.0);
@@ -204,6 +203,18 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
                 },
                 children: [
                   _KeepAlivePage(
+                    child: HistoryStatsView(
+                      scrollController: _statsScrollCtrl,
+                      pooperIds: filter.pooperIds,
+                      range: statsRange,
+                      exporting: _exportingCsv,
+                      onRangeChanged: (next) =>
+                          ref.read(statsRangeProvider.notifier).select(next),
+                      onExportCsv: (list) =>
+                          _exportCsvWithGuard(list, statsRange.label),
+                    ),
+                  ),
+                  _KeepAlivePage(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -229,18 +240,6 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
                                     ),
                         ),
                       ],
-                    ),
-                  ),
-                  _KeepAlivePage(
-                    child: HistoryStatsView(
-                      scrollController: _statsScrollCtrl,
-                      pooperIds: filter.pooperIds,
-                      range: statsRange,
-                      exporting: _exportingCsv,
-                      onRangeChanged: (next) =>
-                          ref.read(statsRangeProvider.notifier).select(next),
-                      onExportCsv: (list) =>
-                          _exportCsvWithGuard(list, statsRange.label),
                     ),
                   ),
                 ],
@@ -320,8 +319,8 @@ class _TopBar extends StatelessWidget {
             builder: (context, progress, _) => SettingsSegmented<HistoryTab>(
               key: const ValueKey('historyTabSegmented'),
               options: const [
-                ('明细', HistoryTab.timeline),
                 ('统计', HistoryTab.stats),
+                ('明细', HistoryTab.timeline),
               ],
               value: tab,
               indicatorProgress: progress,
@@ -342,9 +341,7 @@ class _TopBar extends StatelessWidget {
                     waitDuration: const Duration(milliseconds: 200),
                     triggerMode: TooltipTriggerMode.longPress,
                     child: InkWell(
-                      onTap: () => Navigator.of(context).push(
-                        smoothPageRoute(const HistoryFilterPage()),
-                      ),
+                      onTap: () => showHistoryFilterSheet(context),
                       borderRadius: BorderRadius.circular(11),
                       child: SizedBox(
                         width: 40,

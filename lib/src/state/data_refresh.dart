@@ -1,6 +1,7 @@
 import 'calendar_data.dart';
 import 'calendar_view.dart';
 import 'history.dart';
+import 'time_journal.dart';
 
 /// 刷新所有与打卡记录、日历角标、成员列表相关的缓存 Provider。
 ///
@@ -24,6 +25,7 @@ void invalidateAllRecordProviders(dynamic ref, {String? recordId}) {
   ref.invalidate(allPoopersProvider);
   ref.invalidate(noteTemplateUsageCountsProvider);
   ref.invalidate(noteTemplatesProvider);
+  ref.invalidate(timeEntriesProvider);
   if (recordId != null) {
     ref.invalidate(recordDetailProvider(recordId));
   } else {

@@ -12,6 +12,7 @@ import '../domain/record_state.dart';
 import '../providers.dart';
 import '../state/calendar_data.dart';
 import '../state/calendar_view.dart';
+import '../state/settings.dart';
 import '../state/sync_state.dart';
 import '../theme/tokens.dart';
 import '../widget/widget_deep_link_handler.dart';
@@ -21,12 +22,13 @@ import 'records/backfill_sheet.dart';
 import 'records/create_record_sheet.dart';
 import 'records/day_section.dart';
 import 'records/record_detail_sheet.dart';
-import 'settings/backup/cloud_sync_page.dart';
 import 'settings/settings_page.dart';
+import 'time_journal/time_entry_detail_page.dart';
+import 'time_journal/time_journal_page.dart';
+import 'time_journal/widget_studio_page.dart';
 import 'widgets/app_notice.dart';
 import 'widgets/brand_widgets.dart';
 import 'widgets/first_run_hint.dart';
-import 'widgets/manual_sync_helper.dart';
 import 'widgets/ongoing_poop_badge.dart';
 import 'widgets/poop_button_icon.dart';
 import 'widgets/sheet_shell.dart';
@@ -51,10 +53,14 @@ class HomePage extends ConsumerWidget {
     // 挂载桌面小组件 Deep Link 调度器（一键开屙/完成记录/定位日历）
     ref.watch(widgetDeepLinkHandlerProvider);
 
-    // 监听来自桌面小组件 / 快捷磁贴的 UI 动作分发（补录 / 新建开屙）
+    // 监听来自桌面小组件 / 快捷磁贴的 UI 动作分发（补录 / 新建开屙 / 时光手帐 / 见面确认）
     ref.listen<WidgetUiAction?>(widgetActionTriggerProvider, (prev, next) {
       if (next == null) return;
-      ref.read(widgetActionTriggerProvider.notifier).clear();
+      final notifier = ref.read(widgetActionTriggerProvider.notifier);
+      final entryId = notifier.pendingTimeEntryId;
+      final autoPickPhoto = notifier.pendingAutoPickPhoto;
+      final sourceWidgetId = notifier.pendingWidgetId;
+      notifier.clear();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!context.mounted) return;
         if (next == WidgetUiAction.backfill) {
@@ -63,6 +69,47 @@ class HomePage extends ConsumerWidget {
           // 确保无论当前处于哪个二级页或旧弹层，都回到主页根路由再拉起新建记录底表
           Navigator.of(context).popUntil((route) => route.isFirst);
           showCreateRecordSheet(context);
+        } else if (next == WidgetUiAction.openTimeEntry && entryId != null && entryId.isNotEmpty) {
+          Navigator.of(context).popUntil((route) => route.isFirst);
+          Navigator.of(context).push(
+            smoothPageRoute(TimeEntryDetailPage(entryId: entryId)),
+          );
+        } else if (next == WidgetUiAction.openTimeStudio) {
+          final db = ref.read(databaseProvider);
+          Navigator.of(context).popUntil((route) => route.isFirst);
+          if (entryId == null || entryId.isEmpty) {
+            Navigator.of(context).push(smoothPageRoute(const TimeJournalPage()));
+            return;
+          }
+          (db.select(db.timeEntries)..where((t) => t.id.equals(entryId)))
+              .getSingleOrNull()
+              .then((entry) {
+            if (!context.mounted) return;
+            if (entry != null) {
+              Navigator.of(context).push(
+                smoothPageRoute(
+                  WidgetStudioPage(
+                    entry: entry,
+                    autoPickPhoto: autoPickPhoto,
+                    sourceWidgetId: sourceWidgetId,
+                  ),
+                ),
+              );
+            } else {
+              Navigator.of(context).push(smoothPageRoute(const TimeJournalPage()));
+            }
+          });
+        } else if (next == WidgetUiAction.openTimeJournal ||
+            next == WidgetUiAction.confirmTimeMeeting) {
+          Navigator.of(context).popUntil((route) => route.isFirst);
+          Navigator.of(context).push(
+            smoothPageRoute(
+              TimeJournalPage(
+                autoConfirmMeetingEntryId:
+                    next == WidgetUiAction.confirmTimeMeeting ? entryId : null,
+              ),
+            ),
+          );
         }
       });
     });
@@ -246,7 +293,11 @@ class _AppBar extends ConsumerWidget {
         staleRecords.any(
           (d) => recordStateOf(d.record, now: now) == RecordState.active,
         );
-    final hasCloudSync = isCloudSyncConfigured(ref);
+    final syncStatus = ref.watch(syncStatusProvider);
+    final showSyncErrorDot =
+        syncStatus.lastSuccess == false && !syncStatus.running;
+    final showTimeJournal =
+        ref.watch(settingsProvider.select((s) => s.showTimeJournalInHomeBar));
 
     return Padding(
       padding: EdgeInsets.fromLTRB(
@@ -302,14 +353,20 @@ class _AppBar extends ConsumerWidget {
             ),
           ),
           const SizedBox(width: 8),
-          // 右侧微质感物理按压反馈按钮组
-          if (hasCloudSync) ...[
-            const _SyncAppBarAction(),
+          // 右侧微质感物理按压反馈按钮组（刷新改由下拉列表触发，保持顶栏清爽三钮）
+          if (showTimeJournal) ...[
+            _AppBarAction(
+              icon: LucideIcons.heart,
+              tooltip: '时光手帐',
+              onTap: () => Navigator.of(context).push(
+                smoothPageRoute(const TimeJournalPage()),
+              ),
+            ),
             const SizedBox(width: 7),
           ],
           _AppBarAction(
-            icon: LucideIcons.history,
-            tooltip: '历史记录',
+            icon: LucideIcons.chartColumn,
+            tooltip: '统计与明细',
             onTap: () => Navigator.of(context).push(
               smoothPageRoute(const HistoryPage()),
             ),
@@ -317,7 +374,8 @@ class _AppBar extends ConsumerWidget {
           const SizedBox(width: 7),
           _AppBarAction(
             icon: LucideIcons.settings,
-            tooltip: '设置',
+            tooltip: showSyncErrorDot ? '设置（上次云同步失败，下拉列表可重试）' : '设置',
+            showErrorDot: showSyncErrorDot,
             onTap: () => Navigator.of(context).push(
               smoothPageRoute(const SettingsPage()),
             ),
@@ -390,159 +448,18 @@ class _AppBar extends ConsumerWidget {
   }
 }
 
-class _SyncAppBarAction extends ConsumerStatefulWidget {
-  const _SyncAppBarAction();
-
-  @override
-  ConsumerState<_SyncAppBarAction> createState() => _SyncAppBarActionState();
-}
-
-class _SyncAppBarActionState extends ConsumerState<_SyncAppBarAction>
-    with SingleTickerProviderStateMixin {
-  bool _pressed = false;
-  late final AnimationController _spinController;
-
-  @override
-  void initState() {
-    super.initState();
-    _spinController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 900),
-    );
-    // 通过 listenManual + fireImmediately 在 initState 阶段统一驱动旋转，
-    // 兼顾「挂载前已 running」及「挂载后状态变更」，且不在 build() 内挂副作用
-    ref.listenManual<bool>(
-      syncStatusProvider.select((s) => s.running),
-      (_, running) {
-        if (!mounted) return;
-        if (running) {
-          if (!_spinController.isAnimating) {
-            _spinController.repeat();
-          }
-        } else if (_spinController.isAnimating || _spinController.value != 0) {
-          _spinController.stop();
-          _spinController.reset();
-        }
-      },
-      fireImmediately: true,
-    );
-  }
-
-  @override
-  void dispose() {
-    _spinController.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = context.tokens;
-    final status = ref.watch(syncStatusProvider);
-
-    final hasError = status.lastSuccess == false && !status.running;
-    final tooltipMsg = status.running
-        ? '正在同步全部记录…'
-        : hasError
-            ? '上次同步失败：${status.lastMessage ?? ''}\n点击重试 · 长按打开云同步设置'
-            : '立即同步全部记录（长按打开云同步设置）';
-
-    return Tooltip(
-      message: tooltipMsg,
-      preferBelow: true,
-      verticalOffset: 24,
-      waitDuration: const Duration(milliseconds: 200),
-      child: Semantics(
-        label: '手动同步',
-        button: true,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapDown: (_) => setState(() => _pressed = true),
-          onTapUp: (_) => setState(() => _pressed = false),
-          onTapCancel: () => setState(() => _pressed = false),
-          onTap: () {
-            HapticFeedback.lightImpact();
-            triggerManualRefreshAndSync(context, ref);
-          },
-          onLongPress: () {
-            HapticFeedback.mediumImpact();
-            Navigator.of(context).push(
-              smoothPageRoute(const CloudSyncPage()),
-            );
-          },
-          child: AnimatedScale(
-            scale: _pressed ? 0.92 : 1.0,
-            duration: PoopMotions.pressDuration,
-            curve: PoopMotions.pressCurve,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: t.surface,
-                    borderRadius: BorderRadius.circular(11),
-                    border: Border.all(
-                      color: hasError
-                          ? t.danger.withValues(alpha: 0.45)
-                          : t.lineSoft,
-                      width: 1.0,
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: t.isDark
-                            ? Colors.black.withValues(alpha: 0.25)
-                            : const Color(0x0A2D1B0D),
-                        blurRadius: 4,
-                        offset: const Offset(0, 1.5),
-                      ),
-                    ],
-                  ),
-                  alignment: Alignment.center,
-                  child: RotationTransition(
-                    turns: _spinController,
-                    child: Icon(
-                      LucideIcons.refreshCw,
-                      size: 16,
-                      color: status.running
-                          ? t.brandInk
-                          : (hasError ? t.danger : t.ink2),
-                    ),
-                  ),
-                ),
-                if (hasError)
-                  Positioned(
-                    top: -2,
-                    right: -2,
-                    child: Container(
-                      width: 8,
-                      height: 8,
-                      decoration: BoxDecoration(
-                        color: t.danger,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: t.paper, width: 1.4),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _AppBarAction extends StatefulWidget {
   const _AppBarAction({
     required this.icon,
     required this.onTap,
     this.tooltip,
+    this.showErrorDot = false,
   });
 
   final IconData icon;
   final VoidCallback onTap;
   final String? tooltip;
+  final bool showErrorDot;
 
   @override
   State<_AppBarAction> createState() => _AppBarActionState();
@@ -581,25 +498,53 @@ class _AppBarActionState extends State<_AppBarAction> {
             scale: _pressed ? 0.92 : 1.0,
             duration: PoopMotions.pressDuration,
             curve: PoopMotions.pressCurve,
-            child: Container(
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(
-                color: t.surface,
-                borderRadius: BorderRadius.circular(11),
-                border: Border.all(color: t.lineSoft, width: 1.0),
-                boxShadow: [
-                  BoxShadow(
-                    color: t.isDark
-                        ? Colors.black.withValues(alpha: 0.25)
-                        : const Color(0x0A2D1B0D),
-                    blurRadius: 4,
-                    offset: const Offset(0, 1.5),
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: t.surface,
+                    borderRadius: BorderRadius.circular(11),
+                    border: Border.all(
+                      color: widget.showErrorDot
+                          ? t.danger.withValues(alpha: 0.45)
+                          : t.lineSoft,
+                      width: 1.0,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: t.isDark
+                            ? Colors.black.withValues(alpha: 0.25)
+                            : const Color(0x0A2D1B0D),
+                        blurRadius: 4,
+                        offset: const Offset(0, 1.5),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-              alignment: Alignment.center,
-              child: Icon(widget.icon, size: 17, color: t.ink2),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    widget.icon,
+                    size: 17,
+                    color: widget.showErrorDot ? t.danger : t.ink2,
+                  ),
+                ),
+                if (widget.showErrorDot)
+                  Positioned(
+                    top: -2,
+                    right: -2,
+                    child: Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: t.danger,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: t.paper, width: 1.4),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
         ),

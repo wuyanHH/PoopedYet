@@ -16,9 +16,14 @@
 -keep class com.poopedyet.app.MainActivity { *; }
 -keep class com.poopedyet.app.widget.WidgetConfigActivity { *; }
 -keep class com.poopedyet.app.widget.WidgetFloatConfigActivity { *; }
+-keep class com.poopedyet.app.widget.TimeWidgetConfigActivity { *; }
+-keep class com.poopedyet.app.widget.TimeWidgetFloatConfigActivity { *; }
 -keep class com.poopedyet.app.widget.*WidgetProvider { *; }
 -keep class com.poopedyet.app.widget.WidgetActionReceiver { *; }
 -keep class com.poopedyet.app.widget.WidgetPinReceiver { *; }
+-keep class com.poopedyet.app.widget.TimeWidgetMidnightReceiver { *; }
+-keep class com.poopedyet.app.widget.TimeWidgetAlarmReceiver { *; }
+-keep class com.poopedyet.app.widget.TimeReminderReceiver { *; }
 -keep class com.poopedyet.app.widget.MaxHeightScrollView { <init>(...); }
 -keep class com.poopedyet.app.service.PoopLiveService { *; }
 -keep class com.poopedyet.app.service.PoopTileService { *; }

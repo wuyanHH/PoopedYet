@@ -2,10 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:pooped_yet/src/calendar/lunar_calendar.dart';
+import 'package:pooped_yet/src/data/database.dart';
+import 'package:pooped_yet/src/state/calendar_data.dart';
 import 'package:pooped_yet/src/state/calendar_view.dart';
 import 'package:pooped_yet/src/state/settings.dart';
 import 'package:pooped_yet/src/theme/tokens.dart';
 import 'package:pooped_yet/src/ui/records/record_form_widgets.dart';
+import 'package:pooped_yet/src/ui/time_journal/time_entry_editor_sheet.dart';
 import 'package:pooped_yet/src/ui/widgets/poop_date_picker_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -325,6 +329,329 @@ void main() {
         picked,
         DateTimeRange(start: DateTime(2026, 11, 25), end: DateTime(2026, 12, 5)),
       );
+    });
+  });
+
+  group('农历辅助函数与日期选择器内置历法切换', () {
+    test('lunarLeapMonth 与 lunarMonthsOfYear 正确覆盖平年、闰年与超界年份', () {
+      // 2023 年为闰二月，应有 13 个月且「闰二月」紧接在「二月」之后
+      expect(lunarLeapMonth(2023), 2);
+      final m2023 = lunarMonthsOfYear(2023);
+      expect(m2023.length, 13);
+      expect(m2023[1].label, '二月');
+      expect(m2023[1].isLeap, isFalse);
+      expect(m2023[2].label, '闰二月');
+      expect(m2023[2].isLeap, isTrue);
+
+      // 2026 年无闰月，应有 12 个月
+      expect(lunarLeapMonth(2026), 0);
+      expect(lunarMonthsOfYear(2026).length, 12);
+
+      // 超界年份安全返回 0
+      expect(lunarLeapMonth(1899), 0);
+      expect(lunarLeapMonth(2101), 0);
+    });
+
+    testWidgets('showPoopDatePickerWithCalendar 公历切农历并返回正确结果', (tester) async {
+      PoopDatePickResult? result;
+      await tester.pumpWidget(
+        _wrapApp(
+          prefs: prefs,
+          fakeToday: DateTime(2026, 12, 28),
+          child: Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () async {
+                result = await showPoopDatePickerWithCalendar(
+                  ctx,
+                  initialDate: DateTime(2026, 12, 15),
+                  firstDate: DateTime(2020, 1, 1),
+                  lastDate: DateTime(2030, 12, 31),
+                );
+              },
+              child: const Text('打开'),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('打开'));
+      await tester.pumpAndSettle();
+
+      // 顶部应可见「公历 / 农历」切换分段控件
+      expect(find.text('公历'), findsOneWidget);
+      expect(find.text('农历'), findsOneWidget);
+
+      await tester.tap(find.text('农历'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('对应公历：2026年12月15日'), findsOneWidget);
+
+      await tester.tap(find.text('确定'));
+      await tester.pumpAndSettle();
+
+      expect(result, isNotNull);
+      expect(result!.isLunar, isTrue);
+      expect(result!.date, DateTime(2026, 12, 15));
+      final expectedLunar = solarToLunar(DateTime(2026, 12, 15));
+      expect(result!.lunar.year, expectedLunar.year);
+      expect(result!.lunar.month, expectedLunar.month);
+      expect(result!.lunar.day, expectedLunar.day);
+    });
+
+    testWidgets('闰二月初五初始化后切回公历精确对应 2023-03-26', (tester) async {
+      PoopDatePickResult? result;
+      final expectedSolar = lunarToSolar(2023, 2, lunarDay: 5, isLeap: true)!;
+      expect(expectedSolar, DateTime(2023, 3, 26));
+
+      await tester.pumpWidget(
+        _wrapApp(
+          prefs: prefs,
+          fakeToday: DateTime(2023, 4, 1),
+          child: Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () async {
+                result = await showPoopDatePickerWithCalendar(
+                  ctx,
+                  initialDate: expectedSolar,
+                  initialIsLunar: true,
+                  initialLunar: const LunarDate(
+                    year: 2023,
+                    month: 2,
+                    day: 5,
+                    isLeap: true,
+                  ),
+                  firstDate: DateTime(2020, 1, 1),
+                  lastDate: DateTime(2030, 12, 31),
+                );
+              },
+              child: const Text('打开'),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('打开'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('2023年 闰二月初五'), findsOneWidget);
+
+      await tester.tap(find.text('公历'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('确定'));
+      await tester.pumpAndSettle();
+
+      expect(result, isNotNull);
+      expect(result!.isLunar, isFalse);
+      expect(result!.date, DateTime(2023, 3, 26));
+    });
+
+    testWidgets('农历模式对应公历超界时禁用确定并提示超出范围', (tester) async {
+      PoopDatePickResult? result;
+      await tester.pumpWidget(
+        _wrapApp(
+          prefs: prefs,
+          fakeToday: DateTime(2026, 12, 10),
+          child: Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () async {
+                result = await showPoopDatePickerWithCalendar(
+                  ctx,
+                  initialDate: DateTime(2026, 12, 10),
+                  firstDate: DateTime(2026, 12, 5),
+                  lastDate: DateTime(2026, 12, 15),
+                );
+              },
+              child: const Text('打开'),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('打开'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('农历'));
+      await tester.pumpAndSettle();
+
+      // 向下拨动日滚轮到超出 2026-12-15 的日期
+      final wheels = find.byType(ListWheelScrollView);
+      await tester.drag(wheels.at(2), const Offset(0, -380));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('超出可选范围'), findsOneWidget);
+
+      // 此时点击确定不应关闭弹窗
+      await tester.tap(find.text('确定'));
+      await tester.pumpAndSettle();
+      expect(result, isNull);
+      expect(find.textContaining('超出可选范围'), findsOneWidget);
+
+      // 点击今天回到合法范围后可正常确认
+      await tester.tap(find.text('今天'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('超出可选范围'), findsNothing);
+      await tester.tap(find.text('确定'));
+      await tester.pumpAndSettle();
+      expect(result, isNotNull);
+      expect(result!.date, DateTime(2026, 12, 10));
+    });
+
+    testWidgets('TimeEntryEditorSheet 里程碑日期框与目标天数框严格等高且重要日子无外置切农历', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            sharedPrefsProvider.overrideWithValue(prefs),
+            activePoopersProvider.overrideWith(
+              (ref) async => const <Pooper>[],
+            ),
+          ],
+          child: MaterialApp(
+            theme: ThemeData(extensions: const [PoopTokens.light]),
+            home: Scaffold(
+              body: Builder(
+                builder: (ctx) => ElevatedButton(
+                  onPressed: () {
+                    showTimeEntryEditorSheet(ctx, initialKind: 'event');
+                  },
+                  child: const Text('打开编辑'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('打开编辑'));
+      await tester.pumpAndSettle();
+
+      // 重要日子模式下不再存在外置「切农历 / 切公历」按钮，且支持展开「同时追踪第 N 天目标」
+      expect(find.text('切农历'), findsNothing);
+      expect(find.text('切公历'), findsNothing);
+      expect(find.text('公历'), findsOneWidget);
+      expect(find.text('同时追踪第 N 天目标'), findsOneWidget);
+      final switchLabel = find.text('同时追踪第 N 天目标');
+      await tester.ensureVisible(switchLabel);
+      await tester.pumpAndSettle();
+      // 打开 Switch（找到其右侧 Switch 开关并点击）
+      final switchFinder = find.ancestor(
+        of: switchLabel,
+        matching: find.byType(Row),
+      );
+      final switchWidget =
+          find.descendant(of: switchFinder.first, matching: find.byType(Switch));
+      await tester.ensureVisible(switchWidget);
+      await tester.pumpAndSettle();
+      await tester.tap(switchWidget);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('达成日 '), findsOneWidget);
+
+      // 切换到第N天目标模式，断言基准日无冗余前缀且与目标天数框严格等高
+      await tester.ensureVisible(find.text('第N天目标'));
+      await tester.tap(find.text('第N天目标'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('基准日 '), findsNothing);
+      final todayIso =
+          '${DateTime.now().year.toString().padLeft(4, '0')}-${DateTime.now().month.toString().padLeft(2, '0')}-${DateTime.now().day.toString().padLeft(2, '0')}';
+      final dateBoxFinder = find.ancestor(
+        of: find.text(todayIso),
+        matching: find.byType(InkWell),
+      );
+      final targetFieldFinder = find.widgetWithText(TextField, '10000');
+
+      final dateBoxSize = tester.getSize(dateBoxFinder.first);
+      final targetFieldSize = tester.getSize(targetFieldFinder.first);
+      expect((dateBoxSize.height - targetFieldSize.height).abs(), lessThan(0.5));
+    });
+
+    testWidgets('公历模式传入不一致的 initialLunar 时不覆盖 initialDate', (tester) async {
+      PoopDatePickResult? result;
+      await tester.pumpWidget(
+        _wrapApp(
+          prefs: prefs,
+          fakeToday: DateTime(2026, 6, 1),
+          child: Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () async {
+                result = await showPoopDatePickerWithCalendar(
+                  ctx,
+                  initialDate: DateTime(2026, 6, 1),
+                  initialIsLunar: false,
+                  initialLunar: const LunarDate(
+                    year: 2023,
+                    month: 2,
+                    day: 5,
+                    isLeap: true,
+                  ),
+                  firstDate: DateTime(2020, 1, 1),
+                  lastDate: DateTime(2030, 12, 31),
+                );
+              },
+              child: const Text('打开'),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('打开'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('确定'));
+      await tester.pumpAndSettle();
+
+      expect(result, isNotNull);
+      expect(result!.isLunar, isFalse);
+      expect(result!.date, DateTime(2026, 6, 1));
+    });
+
+    testWidgets('农历跨 25 年从 2001 年点击「今天」精准落到目标今日', (tester) async {
+      PoopDatePickResult? result;
+      final fakeToday = DateTime(2026, 12, 28);
+      final todayLunar = solarToLunar(fakeToday);
+      final startSolar = lunarToSolar(2001, 1, lunarDay: 1)!;
+
+      await tester.pumpWidget(
+        _wrapApp(
+          prefs: prefs,
+          fakeToday: fakeToday,
+          child: Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () async {
+                result = await showPoopDatePickerWithCalendar(
+                  ctx,
+                  initialDate: startSolar,
+                  initialIsLunar: true,
+                  initialLunar: const LunarDate(
+                    year: 2001,
+                    month: 1,
+                    day: 1,
+                    isLeap: false,
+                  ),
+                  firstDate: DateTime(1900, 1, 1),
+                  lastDate: DateTime(2100, 12, 31),
+                );
+              },
+              child: const Text('打开'),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('打开'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('2001年 正月初一'), findsOneWidget);
+
+      await tester.tap(find.text('今天'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('确定'));
+      await tester.pumpAndSettle();
+
+      expect(result, isNotNull);
+      expect(result!.isLunar, isTrue);
+      expect(result!.date, fakeToday);
+      expect(result!.lunar.year, todayLunar.year);
+      expect(result!.lunar.month, todayLunar.month);
+      expect(result!.lunar.day, todayLunar.day);
+      expect(result!.lunar.isLeap, todayLunar.isLeap);
     });
   });
 }

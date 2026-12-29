@@ -44,6 +44,17 @@ internal object WidgetRenderHelper {
         else -> "${hours / 24}天前"
     }
 
+    /** 优先根据 `lastStartedAtMillis` 按当前系统时间实时计算「距上次几小时」，缺失时回退快照静态字段。 */
+    fun resolveHoursSinceLast(member: JSONObject?): Int {
+        if (member != null && !member.isNull("lastStartedAtMillis")) {
+            val ts = member.optLong("lastStartedAtMillis", 0L)
+            if (ts > 0L) {
+                return ((System.currentTimeMillis() - ts).coerceAtLeast(0L) / 3_600_000L).toInt()
+            }
+        }
+        return member?.optInt("hoursSinceLast", -1) ?: -1
+    }
+
     /** 在成员数组里按 id 查找成员对象；找不到返回 null。 */
     fun findMember(familyMembers: JSONArray?, pooperId: String?): JSONObject? {
         if (familyMembers == null || pooperId.isNullOrEmpty()) return null

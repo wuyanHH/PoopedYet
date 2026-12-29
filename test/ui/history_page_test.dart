@@ -158,6 +158,12 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      // 统计与明细页默认落在「统计」Tab；此处切至「明细」继续验证全部时间线断言
+      final timelineTab = find.text('明细');
+      if (timelineTab.evaluate().isNotEmpty) {
+        await tester.tap(timelineTab);
+        await tester.pumpAndSettle();
+      }
     }
 
     testWidgets('空状态', (tester) async {
@@ -360,8 +366,8 @@ void main() {
 
       expect(_findTotal(1), findsOneWidget);
 
-      // 向左滑切换到「统计」页
-      await tester.drag(find.byType(PageView), const Offset(-400, 0));
+      // 向右滑切换到「统计」页（统计在左、明细在右）
+      await tester.drag(find.byType(PageView), const Offset(400, 0));
       await tester.pumpAndSettle();
 
       expect(find.byKey(const ValueKey('historyExportCsvBtn')), findsOneWidget);
@@ -372,8 +378,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('总次数'), findsOneWidget);
 
-      // 向右滑切回「明细」页
-      await tester.drag(find.byType(PageView), const Offset(400, 0));
+      // 向左滑切回「明细」页
+      await tester.drag(find.byType(PageView), const Offset(-400, 0));
       await tester.pumpAndSettle();
 
       expect(_findTotal(1), findsOneWidget);

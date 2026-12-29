@@ -13,6 +13,7 @@ import '../../domain/bristol_scale.dart';
 import '../../state/settings.dart';
 import '../../widget/widget_snapshot_service.dart';
 import '../database.dart';
+import '../sync/time_sync_model.dart';
 import '../tables.dart';
 import '../update/update_model.dart';
 import 'backup_model.dart';
@@ -58,6 +59,7 @@ class BackupService {
     bool includeRecords = true,
     bool includeTemplates = true,
     bool includeSettings = true,
+    bool includeTimeEntries = true,
   }) async {
     // 1. 查询人员（含归档）
     final poopers = includePoopers
@@ -82,6 +84,11 @@ class BackupService {
           ]
         : <BackupNoteTemplate>[];
 
+    // 4.5 查询全部时光手帐（随本地备份按勾选完整导出，换机离线恢复零丢失）
+    final timeEntries = includeTimeEntries
+        ? (await db.getAllTimeEntries()).map(SyncTimeEntry.fromDb).toList()
+        : const <SyncTimeEntry>[];
+
     // 5. 序列化应用设置（安全策略：默认不导出明文同步密码与 Token，防止分享备份文件时泄露凭据）
     final settingsMap = includeSettings
         ? <String, dynamic>{
@@ -98,6 +105,8 @@ class BackupService {
             'liveIslandEnabled': settings.liveIslandEnabled,
             'liveNotificationStyle': settings.liveNotificationStyle.name,
             'noteTemplateSortMode': settings.noteTemplateSortMode.name,
+            'showTimeJournalInHomeBar': settings.showTimeJournalInHomeBar,
+            'showTimeJournalOnCalendar': settings.showTimeJournalOnCalendar,
             'incognitoMode': ?incognitoMode,
             if (webDavConfig != null && webDavConfig.isConfigured)
               'webDav': {
@@ -118,6 +127,7 @@ class BackupService {
       recordCount: records.length,
       noteCount: notes.length,
       templateCount: templates.length,
+      timeEntryCount: timeEntries.length,
     );
 
     return BackupData(
@@ -127,6 +137,7 @@ class BackupService {
       records: records,
       notes: notes,
       templates: templates,
+      timeEntries: timeEntries,
     );
   }
 
@@ -228,6 +239,7 @@ class BackupService {
     bool restoreRecords = true,
     bool restoreTemplates = true,
     bool restoreSettings = true,
+    bool restoreTimeEntries = true,
   }) async {
     await db.transaction(() async {
       if (overrideAll) {
@@ -245,6 +257,9 @@ class BackupService {
         final oldTemplates = restoreTemplates
             ? await db.select(db.noteTemplates).get()
             : const <NoteTemplate>[];
+        final oldTimeEntries = restoreTimeEntries
+            ? await db.getAllTimeEntries()
+            : const <TimeEntry>[];
 
         var maxExistingMs = 0;
         for (final p in oldPoopers) {
@@ -261,6 +276,9 @@ class BackupService {
         }
         for (final t in oldTemplates) {
           if (t.updatedAtMs > maxExistingMs) maxExistingMs = t.updatedAtMs;
+        }
+        for (final te in oldTimeEntries) {
+          if (te.updatedAtMs > maxExistingMs) maxExistingMs = te.updatedAtMs;
         }
         // 必须同时纳入历史墓碑最大时间戳，防止时钟回拨后覆盖还原的成员/记录被旧云端墓碑抹杀
         final existingTombs = await db.select(db.syncTombstones).get();
@@ -317,10 +335,37 @@ class BackupService {
           await db.delete(db.noteTemplates).go();
         }
 
-        // 清掉旧同步墓碑与 Outbox，并为被本轮覆盖删除的旧实体写入新墓碑
-        if (restorePoopers && restoreRecords && restoreTemplates) {
+        // 仅当全部数据分类同时覆盖时才全表清墓碑与 Outbox；
+        // 局部覆盖仅定向清理所选分类的墓碑与 Outbox，绝不误删未勾选分类的状态。
+        if (restorePoopers &&
+            restoreRecords &&
+            restoreTemplates &&
+            restoreTimeEntries) {
           await db.delete(db.syncTombstones).go();
           await db.delete(db.syncOutbox).go();
+        } else {
+          final affectedTypes = <String>[
+            if (restorePoopers) SyncEntityTypes.pooper,
+            if (restoreRecords) ...[
+              SyncEntityTypes.record,
+              SyncEntityTypes.note,
+            ],
+            if (restoreTemplates) SyncEntityTypes.template,
+            if (restoreTimeEntries) SyncEntityTypes.timeEntry,
+          ];
+          if (affectedTypes.isNotEmpty) {
+            final affectedOutboxTypes = <String>[
+              ...affectedTypes,
+              for (final t in affectedTypes)
+                SyncEntityTypes.tombstoneOutboxType(t),
+            ];
+            await (db.delete(db.syncTombstones)
+                  ..where((t) => t.entityType.isIn(affectedTypes)))
+                .go();
+            await (db.delete(db.syncOutbox)
+                  ..where((t) => t.entityType.isIn(affectedOutboxTypes)))
+                .go();
+          }
         }
 
         final tombsToWrite = <({String type, String id, int deletedAtMs})>[
@@ -516,6 +561,38 @@ class BackupService {
               );
             }
           });
+        }
+
+        // 覆盖模式下：按勾选的 restoreTimeEntries 严格替换（含备份为空时清空旧条目并写墓碑）
+        if (restoreTimeEntries) {
+          final dedupTimeEntries = <String, SyncTimeEntry>{
+            for (final te in data.timeEntries) te.id: te,
+          }.values.toList();
+          final incomingTimeIds = {for (final te in dedupTimeEntries) te.id};
+          for (final oldTe in oldTimeEntries) {
+            if (!incomingTimeIds.contains(oldTe.id)) {
+              tombsToWrite.add((
+                type: SyncEntityTypes.timeEntry,
+                id: oldTe.id,
+                deletedAtMs: overrideBaseTs,
+              ));
+            }
+          }
+          await db.delete(db.timeEntries).go();
+          for (final te in dedupTimeEntries) {
+            final newTs = te.updatedAtMs > overrideBaseTs
+                ? te.updatedAtMs
+                : overrideBaseTs;
+            await db.into(db.timeEntries).insert(
+                  te.toCompanion().copyWith(updatedAtMs: drift.Value(newTs)),
+                  mode: drift.InsertMode.insertOrReplace,
+                );
+            outboxBatch.add((
+              type: SyncEntityTypes.timeEntry,
+              id: te.id,
+              atMs: newTs,
+            ));
+          }
         }
 
         await _bulkMarkSyncOutbox(db, outboxBatch);
@@ -764,6 +841,26 @@ class BackupService {
             }
           }
         }
+        // 增量合并时光手帐（按勾选与 updatedAtMs LWW 合流）
+        if (restoreTimeEntries && data.timeEntries.isNotEmpty) {
+          final existingTimeById = {
+            for (final te in await db.getAllTimeEntries()) te.id: te,
+          };
+          for (final te in data.timeEntries) {
+            final cur = existingTimeById[te.id];
+            if (cur == null || te.updatedAtMs > cur.updatedAtMs) {
+              await db.into(db.timeEntries).insert(
+                    te.toCompanion(),
+                    mode: drift.InsertMode.insertOrReplace,
+                  );
+              outboxBatch.add((
+                type: SyncEntityTypes.timeEntry,
+                id: te.id,
+                atMs: te.updatedAtMs,
+              ));
+            }
+          }
+        }
         await _bulkMarkSyncOutbox(db, outboxBatch);
       }
 
@@ -826,6 +923,18 @@ class BackupService {
         await prefs.setBool(
           'settings.liveIslandEnabled',
           s['liveIslandEnabled'] as bool,
+        );
+      }
+      if (s['showTimeJournalInHomeBar'] is bool) {
+        await prefs.setBool(
+          'settings.showTimeJournalInHomeBar',
+          s['showTimeJournalInHomeBar'] as bool,
+        );
+      }
+      if (s['showTimeJournalOnCalendar'] is bool) {
+        await prefs.setBool(
+          'settings.showTimeJournalOnCalendar',
+          s['showTimeJournalOnCalendar'] as bool,
         );
       }
       if (s['liveNotificationStyle'] is String) {

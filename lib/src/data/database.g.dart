@@ -2878,6 +2878,1394 @@ class SyncOutboxCompanion extends UpdateCompanion<SyncOutboxItem> {
   }
 }
 
+class $TimeEntriesTable extends TimeEntries
+    with TableInfo<$TimeEntriesTable, TimeEntry> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $TimeEntriesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    clientDefault: newId,
+  );
+  static const VerificationMeta _titleMeta = const VerificationMeta('title');
+  @override
+  late final GeneratedColumn<String> title = GeneratedColumn<String>(
+    'title',
+    aliasedName,
+    false,
+    additionalChecks: GeneratedColumn.checkTextLength(
+      minTextLength: 1,
+      maxTextLength: 60,
+    ),
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _kindMeta = const VerificationMeta('kind');
+  @override
+  late final GeneratedColumn<String> kind = GeneratedColumn<String>(
+    'kind',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('event'),
+  );
+  static const VerificationMeta _calendarTypeMeta = const VerificationMeta(
+    'calendarType',
+  );
+  @override
+  late final GeneratedColumn<String> calendarType = GeneratedColumn<String>(
+    'calendar_type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('solar'),
+  );
+  static const VerificationMeta _anchorDateMeta = const VerificationMeta(
+    'anchorDate',
+  );
+  @override
+  late final GeneratedColumn<String> anchorDate = GeneratedColumn<String>(
+    'anchor_date',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _anchorTimeMeta = const VerificationMeta(
+    'anchorTime',
+  );
+  @override
+  late final GeneratedColumn<String> anchorTime = GeneratedColumn<String>(
+    'anchor_time',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _lunarYearMeta = const VerificationMeta(
+    'lunarYear',
+  );
+  @override
+  late final GeneratedColumn<int> lunarYear = GeneratedColumn<int>(
+    'lunar_year',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _lunarMonthMeta = const VerificationMeta(
+    'lunarMonth',
+  );
+  @override
+  late final GeneratedColumn<int> lunarMonth = GeneratedColumn<int>(
+    'lunar_month',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _lunarDayMeta = const VerificationMeta(
+    'lunarDay',
+  );
+  @override
+  late final GeneratedColumn<int> lunarDay = GeneratedColumn<int>(
+    'lunar_day',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _lunarIsLeapMeta = const VerificationMeta(
+    'lunarIsLeap',
+  );
+  @override
+  late final GeneratedColumn<bool> lunarIsLeap = GeneratedColumn<bool>(
+    'lunar_is_leap',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("lunar_is_leap" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _repeatRuleMeta = const VerificationMeta(
+    'repeatRule',
+  );
+  @override
+  late final GeneratedColumn<String> repeatRule = GeneratedColumn<String>(
+    'repeat_rule',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('none'),
+  );
+  static const VerificationMeta _includeStartDayMeta = const VerificationMeta(
+    'includeStartDay',
+  );
+  @override
+  late final GeneratedColumn<bool> includeStartDay = GeneratedColumn<bool>(
+    'include_start_day',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("include_start_day" IN (0, 1))',
+    ),
+    defaultValue: const Constant(true),
+  );
+  static const VerificationMeta _targetDaysMeta = const VerificationMeta(
+    'targetDays',
+  );
+  @override
+  late final GeneratedColumn<int> targetDays = GeneratedColumn<int>(
+    'target_days',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _autoMilestonesJsonMeta =
+      const VerificationMeta('autoMilestonesJson');
+  @override
+  late final GeneratedColumn<String> autoMilestonesJson =
+      GeneratedColumn<String>(
+        'auto_milestones_json',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _lastMetDateMeta = const VerificationMeta(
+    'lastMetDate',
+  );
+  @override
+  late final GeneratedColumn<String> lastMetDate = GeneratedColumn<String>(
+    'last_met_date',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _nextMeetDateMeta = const VerificationMeta(
+    'nextMeetDate',
+  );
+  @override
+  late final GeneratedColumn<String> nextMeetDate = GeneratedColumn<String>(
+    'next_meet_date',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _locationNoteMeta = const VerificationMeta(
+    'locationNote',
+  );
+  @override
+  late final GeneratedColumn<String> locationNote = GeneratedColumn<String>(
+    'location_note',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _memberIdsJsonMeta = const VerificationMeta(
+    'memberIdsJson',
+  );
+  @override
+  late final GeneratedColumn<String> memberIdsJson = GeneratedColumn<String>(
+    'member_ids_json',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _displayFormatMeta = const VerificationMeta(
+    'displayFormat',
+  );
+  @override
+  late final GeneratedColumn<String> displayFormat = GeneratedColumn<String>(
+    'display_format',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('days'),
+  );
+  static const VerificationMeta _isPinnedMeta = const VerificationMeta(
+    'isPinned',
+  );
+  @override
+  late final GeneratedColumn<bool> isPinned = GeneratedColumn<bool>(
+    'is_pinned',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("is_pinned" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _widgetStyleJsonMeta = const VerificationMeta(
+    'widgetStyleJson',
+  );
+  @override
+  late final GeneratedColumn<String> widgetStyleJson = GeneratedColumn<String>(
+    'widget_style_json',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _sortOrderMeta = const VerificationMeta(
+    'sortOrder',
+  );
+  @override
+  late final GeneratedColumn<int> sortOrder = GeneratedColumn<int>(
+    'sort_order',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+    clientDefault: DateTime.now,
+  );
+  static const VerificationMeta _updatedAtMsMeta = const VerificationMeta(
+    'updatedAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAtMs = GeneratedColumn<int>(
+    'updated_at_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    clientDefault: nowEpochMs,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    title,
+    kind,
+    calendarType,
+    anchorDate,
+    anchorTime,
+    lunarYear,
+    lunarMonth,
+    lunarDay,
+    lunarIsLeap,
+    repeatRule,
+    includeStartDay,
+    targetDays,
+    autoMilestonesJson,
+    lastMetDate,
+    nextMeetDate,
+    locationNote,
+    memberIdsJson,
+    displayFormat,
+    isPinned,
+    widgetStyleJson,
+    sortOrder,
+    createdAt,
+    updatedAtMs,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'time_entries';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<TimeEntry> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('title')) {
+      context.handle(
+        _titleMeta,
+        title.isAcceptableOrUnknown(data['title']!, _titleMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_titleMeta);
+    }
+    if (data.containsKey('kind')) {
+      context.handle(
+        _kindMeta,
+        kind.isAcceptableOrUnknown(data['kind']!, _kindMeta),
+      );
+    }
+    if (data.containsKey('calendar_type')) {
+      context.handle(
+        _calendarTypeMeta,
+        calendarType.isAcceptableOrUnknown(
+          data['calendar_type']!,
+          _calendarTypeMeta,
+        ),
+      );
+    }
+    if (data.containsKey('anchor_date')) {
+      context.handle(
+        _anchorDateMeta,
+        anchorDate.isAcceptableOrUnknown(data['anchor_date']!, _anchorDateMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_anchorDateMeta);
+    }
+    if (data.containsKey('anchor_time')) {
+      context.handle(
+        _anchorTimeMeta,
+        anchorTime.isAcceptableOrUnknown(data['anchor_time']!, _anchorTimeMeta),
+      );
+    }
+    if (data.containsKey('lunar_year')) {
+      context.handle(
+        _lunarYearMeta,
+        lunarYear.isAcceptableOrUnknown(data['lunar_year']!, _lunarYearMeta),
+      );
+    }
+    if (data.containsKey('lunar_month')) {
+      context.handle(
+        _lunarMonthMeta,
+        lunarMonth.isAcceptableOrUnknown(data['lunar_month']!, _lunarMonthMeta),
+      );
+    }
+    if (data.containsKey('lunar_day')) {
+      context.handle(
+        _lunarDayMeta,
+        lunarDay.isAcceptableOrUnknown(data['lunar_day']!, _lunarDayMeta),
+      );
+    }
+    if (data.containsKey('lunar_is_leap')) {
+      context.handle(
+        _lunarIsLeapMeta,
+        lunarIsLeap.isAcceptableOrUnknown(
+          data['lunar_is_leap']!,
+          _lunarIsLeapMeta,
+        ),
+      );
+    }
+    if (data.containsKey('repeat_rule')) {
+      context.handle(
+        _repeatRuleMeta,
+        repeatRule.isAcceptableOrUnknown(data['repeat_rule']!, _repeatRuleMeta),
+      );
+    }
+    if (data.containsKey('include_start_day')) {
+      context.handle(
+        _includeStartDayMeta,
+        includeStartDay.isAcceptableOrUnknown(
+          data['include_start_day']!,
+          _includeStartDayMeta,
+        ),
+      );
+    }
+    if (data.containsKey('target_days')) {
+      context.handle(
+        _targetDaysMeta,
+        targetDays.isAcceptableOrUnknown(data['target_days']!, _targetDaysMeta),
+      );
+    }
+    if (data.containsKey('auto_milestones_json')) {
+      context.handle(
+        _autoMilestonesJsonMeta,
+        autoMilestonesJson.isAcceptableOrUnknown(
+          data['auto_milestones_json']!,
+          _autoMilestonesJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('last_met_date')) {
+      context.handle(
+        _lastMetDateMeta,
+        lastMetDate.isAcceptableOrUnknown(
+          data['last_met_date']!,
+          _lastMetDateMeta,
+        ),
+      );
+    }
+    if (data.containsKey('next_meet_date')) {
+      context.handle(
+        _nextMeetDateMeta,
+        nextMeetDate.isAcceptableOrUnknown(
+          data['next_meet_date']!,
+          _nextMeetDateMeta,
+        ),
+      );
+    }
+    if (data.containsKey('location_note')) {
+      context.handle(
+        _locationNoteMeta,
+        locationNote.isAcceptableOrUnknown(
+          data['location_note']!,
+          _locationNoteMeta,
+        ),
+      );
+    }
+    if (data.containsKey('member_ids_json')) {
+      context.handle(
+        _memberIdsJsonMeta,
+        memberIdsJson.isAcceptableOrUnknown(
+          data['member_ids_json']!,
+          _memberIdsJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('display_format')) {
+      context.handle(
+        _displayFormatMeta,
+        displayFormat.isAcceptableOrUnknown(
+          data['display_format']!,
+          _displayFormatMeta,
+        ),
+      );
+    }
+    if (data.containsKey('is_pinned')) {
+      context.handle(
+        _isPinnedMeta,
+        isPinned.isAcceptableOrUnknown(data['is_pinned']!, _isPinnedMeta),
+      );
+    }
+    if (data.containsKey('widget_style_json')) {
+      context.handle(
+        _widgetStyleJsonMeta,
+        widgetStyleJson.isAcceptableOrUnknown(
+          data['widget_style_json']!,
+          _widgetStyleJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('sort_order')) {
+      context.handle(
+        _sortOrderMeta,
+        sortOrder.isAcceptableOrUnknown(data['sort_order']!, _sortOrderMeta),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    }
+    if (data.containsKey('updated_at_ms')) {
+      context.handle(
+        _updatedAtMsMeta,
+        updatedAtMs.isAcceptableOrUnknown(
+          data['updated_at_ms']!,
+          _updatedAtMsMeta,
+        ),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  TimeEntry map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return TimeEntry(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      title: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}title'],
+      )!,
+      kind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}kind'],
+      )!,
+      calendarType: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}calendar_type'],
+      )!,
+      anchorDate: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}anchor_date'],
+      )!,
+      anchorTime: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}anchor_time'],
+      ),
+      lunarYear: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}lunar_year'],
+      ),
+      lunarMonth: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}lunar_month'],
+      ),
+      lunarDay: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}lunar_day'],
+      ),
+      lunarIsLeap: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}lunar_is_leap'],
+      )!,
+      repeatRule: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}repeat_rule'],
+      )!,
+      includeStartDay: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}include_start_day'],
+      )!,
+      targetDays: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}target_days'],
+      ),
+      autoMilestonesJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}auto_milestones_json'],
+      ),
+      lastMetDate: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}last_met_date'],
+      ),
+      nextMeetDate: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}next_meet_date'],
+      ),
+      locationNote: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}location_note'],
+      ),
+      memberIdsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}member_ids_json'],
+      ),
+      displayFormat: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}display_format'],
+      )!,
+      isPinned: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}is_pinned'],
+      )!,
+      widgetStyleJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}widget_style_json'],
+      ),
+      sortOrder: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sort_order'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}created_at'],
+      )!,
+      updatedAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at_ms'],
+      )!,
+    );
+  }
+
+  @override
+  $TimeEntriesTable createAlias(String alias) {
+    return $TimeEntriesTable(attachedDatabase, alias);
+  }
+}
+
+class TimeEntry extends DataClass implements Insertable<TimeEntry> {
+  final String id;
+
+  /// 事件标题（如「我们在一起」「距出生满 10,000 天」）。
+  final String title;
+
+  /// 类型：`'event'`（重要日子） | `'milestone'`（第 N 天目标） | `'meeting'`（见面记录）。
+  final String kind;
+
+  /// 历法：`'solar'`（公历） | `'lunar'`（农历）。
+  final String calendarType;
+
+  /// 无时区基准/目标日期（`yyyy-MM-dd`）。
+  final String anchorDate;
+
+  /// 可选精确时间（`HH:mm`），仅开启「天+小时」等需要精确时分时使用。
+  final String? anchorTime;
+
+  /// 农历锚点字段（`calendarType == 'lunar'` 时生效）。
+  final int? lunarYear;
+  final int? lunarMonth;
+  final int? lunarDay;
+  final bool lunarIsLeap;
+
+  /// 重复规则：`'none'` | `'yearly'` | `'monthly'`。
+  final String repeatRule;
+
+  /// 天数口径：true = 含起始日（当天算第 1 天），false = 纯日期差。
+  final bool includeStartDay;
+
+  /// `milestone` 模式的目标天数（如 `10000`）。
+  final int? targetDays;
+
+  /// `event` 模式可选的自动派生里程碑 JSON 数组（如 `[100,520,1000,10000]`）。
+  final String? autoMilestonesJson;
+
+  /// `meeting` 模式：上次见面日期（`yyyy-MM-dd`）。
+  final String? lastMetDate;
+
+  /// `meeting` 模式：下次约定见面日期（`yyyy-MM-dd`）。
+  final String? nextMeetDate;
+
+  /// 地点或行程备注（如「上海 ⇄ 杭州西湖」）。
+  final String? locationNote;
+
+  /// 关联成员 ID 的 JSON 数组（最多 2 位，用于双人头像展示）。
+  final String? memberIdsJson;
+
+  /// 展示格式：`'days'`（纯天数） | `'ymd'`（年·月·天） | `'dh'`（天+小时）。
+  final String displayFormat;
+
+  /// 是否置顶为「时光手帐」主页英雄卡。
+  final bool isPinned;
+
+  /// 桌面小组件默认装扮 JSON（`template` / `skinId` / `bgMediaHash` / `bgCropRect` / `scrimOpacity`）。
+  final String? widgetStyleJson;
+  final int sortOrder;
+  final DateTime createdAt;
+
+  /// 最后一次业务修改时间戳（UTC 毫秒），用于多端 LWW 冲突裁决。
+  final int updatedAtMs;
+  const TimeEntry({
+    required this.id,
+    required this.title,
+    required this.kind,
+    required this.calendarType,
+    required this.anchorDate,
+    this.anchorTime,
+    this.lunarYear,
+    this.lunarMonth,
+    this.lunarDay,
+    required this.lunarIsLeap,
+    required this.repeatRule,
+    required this.includeStartDay,
+    this.targetDays,
+    this.autoMilestonesJson,
+    this.lastMetDate,
+    this.nextMeetDate,
+    this.locationNote,
+    this.memberIdsJson,
+    required this.displayFormat,
+    required this.isPinned,
+    this.widgetStyleJson,
+    required this.sortOrder,
+    required this.createdAt,
+    required this.updatedAtMs,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['title'] = Variable<String>(title);
+    map['kind'] = Variable<String>(kind);
+    map['calendar_type'] = Variable<String>(calendarType);
+    map['anchor_date'] = Variable<String>(anchorDate);
+    if (!nullToAbsent || anchorTime != null) {
+      map['anchor_time'] = Variable<String>(anchorTime);
+    }
+    if (!nullToAbsent || lunarYear != null) {
+      map['lunar_year'] = Variable<int>(lunarYear);
+    }
+    if (!nullToAbsent || lunarMonth != null) {
+      map['lunar_month'] = Variable<int>(lunarMonth);
+    }
+    if (!nullToAbsent || lunarDay != null) {
+      map['lunar_day'] = Variable<int>(lunarDay);
+    }
+    map['lunar_is_leap'] = Variable<bool>(lunarIsLeap);
+    map['repeat_rule'] = Variable<String>(repeatRule);
+    map['include_start_day'] = Variable<bool>(includeStartDay);
+    if (!nullToAbsent || targetDays != null) {
+      map['target_days'] = Variable<int>(targetDays);
+    }
+    if (!nullToAbsent || autoMilestonesJson != null) {
+      map['auto_milestones_json'] = Variable<String>(autoMilestonesJson);
+    }
+    if (!nullToAbsent || lastMetDate != null) {
+      map['last_met_date'] = Variable<String>(lastMetDate);
+    }
+    if (!nullToAbsent || nextMeetDate != null) {
+      map['next_meet_date'] = Variable<String>(nextMeetDate);
+    }
+    if (!nullToAbsent || locationNote != null) {
+      map['location_note'] = Variable<String>(locationNote);
+    }
+    if (!nullToAbsent || memberIdsJson != null) {
+      map['member_ids_json'] = Variable<String>(memberIdsJson);
+    }
+    map['display_format'] = Variable<String>(displayFormat);
+    map['is_pinned'] = Variable<bool>(isPinned);
+    if (!nullToAbsent || widgetStyleJson != null) {
+      map['widget_style_json'] = Variable<String>(widgetStyleJson);
+    }
+    map['sort_order'] = Variable<int>(sortOrder);
+    map['created_at'] = Variable<DateTime>(createdAt);
+    map['updated_at_ms'] = Variable<int>(updatedAtMs);
+    return map;
+  }
+
+  TimeEntriesCompanion toCompanion(bool nullToAbsent) {
+    return TimeEntriesCompanion(
+      id: Value(id),
+      title: Value(title),
+      kind: Value(kind),
+      calendarType: Value(calendarType),
+      anchorDate: Value(anchorDate),
+      anchorTime: anchorTime == null && nullToAbsent
+          ? const Value.absent()
+          : Value(anchorTime),
+      lunarYear: lunarYear == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lunarYear),
+      lunarMonth: lunarMonth == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lunarMonth),
+      lunarDay: lunarDay == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lunarDay),
+      lunarIsLeap: Value(lunarIsLeap),
+      repeatRule: Value(repeatRule),
+      includeStartDay: Value(includeStartDay),
+      targetDays: targetDays == null && nullToAbsent
+          ? const Value.absent()
+          : Value(targetDays),
+      autoMilestonesJson: autoMilestonesJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(autoMilestonesJson),
+      lastMetDate: lastMetDate == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastMetDate),
+      nextMeetDate: nextMeetDate == null && nullToAbsent
+          ? const Value.absent()
+          : Value(nextMeetDate),
+      locationNote: locationNote == null && nullToAbsent
+          ? const Value.absent()
+          : Value(locationNote),
+      memberIdsJson: memberIdsJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(memberIdsJson),
+      displayFormat: Value(displayFormat),
+      isPinned: Value(isPinned),
+      widgetStyleJson: widgetStyleJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(widgetStyleJson),
+      sortOrder: Value(sortOrder),
+      createdAt: Value(createdAt),
+      updatedAtMs: Value(updatedAtMs),
+    );
+  }
+
+  factory TimeEntry.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return TimeEntry(
+      id: serializer.fromJson<String>(json['id']),
+      title: serializer.fromJson<String>(json['title']),
+      kind: serializer.fromJson<String>(json['kind']),
+      calendarType: serializer.fromJson<String>(json['calendarType']),
+      anchorDate: serializer.fromJson<String>(json['anchorDate']),
+      anchorTime: serializer.fromJson<String?>(json['anchorTime']),
+      lunarYear: serializer.fromJson<int?>(json['lunarYear']),
+      lunarMonth: serializer.fromJson<int?>(json['lunarMonth']),
+      lunarDay: serializer.fromJson<int?>(json['lunarDay']),
+      lunarIsLeap: serializer.fromJson<bool>(json['lunarIsLeap']),
+      repeatRule: serializer.fromJson<String>(json['repeatRule']),
+      includeStartDay: serializer.fromJson<bool>(json['includeStartDay']),
+      targetDays: serializer.fromJson<int?>(json['targetDays']),
+      autoMilestonesJson: serializer.fromJson<String?>(
+        json['autoMilestonesJson'],
+      ),
+      lastMetDate: serializer.fromJson<String?>(json['lastMetDate']),
+      nextMeetDate: serializer.fromJson<String?>(json['nextMeetDate']),
+      locationNote: serializer.fromJson<String?>(json['locationNote']),
+      memberIdsJson: serializer.fromJson<String?>(json['memberIdsJson']),
+      displayFormat: serializer.fromJson<String>(json['displayFormat']),
+      isPinned: serializer.fromJson<bool>(json['isPinned']),
+      widgetStyleJson: serializer.fromJson<String?>(json['widgetStyleJson']),
+      sortOrder: serializer.fromJson<int>(json['sortOrder']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+      updatedAtMs: serializer.fromJson<int>(json['updatedAtMs']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'title': serializer.toJson<String>(title),
+      'kind': serializer.toJson<String>(kind),
+      'calendarType': serializer.toJson<String>(calendarType),
+      'anchorDate': serializer.toJson<String>(anchorDate),
+      'anchorTime': serializer.toJson<String?>(anchorTime),
+      'lunarYear': serializer.toJson<int?>(lunarYear),
+      'lunarMonth': serializer.toJson<int?>(lunarMonth),
+      'lunarDay': serializer.toJson<int?>(lunarDay),
+      'lunarIsLeap': serializer.toJson<bool>(lunarIsLeap),
+      'repeatRule': serializer.toJson<String>(repeatRule),
+      'includeStartDay': serializer.toJson<bool>(includeStartDay),
+      'targetDays': serializer.toJson<int?>(targetDays),
+      'autoMilestonesJson': serializer.toJson<String?>(autoMilestonesJson),
+      'lastMetDate': serializer.toJson<String?>(lastMetDate),
+      'nextMeetDate': serializer.toJson<String?>(nextMeetDate),
+      'locationNote': serializer.toJson<String?>(locationNote),
+      'memberIdsJson': serializer.toJson<String?>(memberIdsJson),
+      'displayFormat': serializer.toJson<String>(displayFormat),
+      'isPinned': serializer.toJson<bool>(isPinned),
+      'widgetStyleJson': serializer.toJson<String?>(widgetStyleJson),
+      'sortOrder': serializer.toJson<int>(sortOrder),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+      'updatedAtMs': serializer.toJson<int>(updatedAtMs),
+    };
+  }
+
+  TimeEntry copyWith({
+    String? id,
+    String? title,
+    String? kind,
+    String? calendarType,
+    String? anchorDate,
+    Value<String?> anchorTime = const Value.absent(),
+    Value<int?> lunarYear = const Value.absent(),
+    Value<int?> lunarMonth = const Value.absent(),
+    Value<int?> lunarDay = const Value.absent(),
+    bool? lunarIsLeap,
+    String? repeatRule,
+    bool? includeStartDay,
+    Value<int?> targetDays = const Value.absent(),
+    Value<String?> autoMilestonesJson = const Value.absent(),
+    Value<String?> lastMetDate = const Value.absent(),
+    Value<String?> nextMeetDate = const Value.absent(),
+    Value<String?> locationNote = const Value.absent(),
+    Value<String?> memberIdsJson = const Value.absent(),
+    String? displayFormat,
+    bool? isPinned,
+    Value<String?> widgetStyleJson = const Value.absent(),
+    int? sortOrder,
+    DateTime? createdAt,
+    int? updatedAtMs,
+  }) => TimeEntry(
+    id: id ?? this.id,
+    title: title ?? this.title,
+    kind: kind ?? this.kind,
+    calendarType: calendarType ?? this.calendarType,
+    anchorDate: anchorDate ?? this.anchorDate,
+    anchorTime: anchorTime.present ? anchorTime.value : this.anchorTime,
+    lunarYear: lunarYear.present ? lunarYear.value : this.lunarYear,
+    lunarMonth: lunarMonth.present ? lunarMonth.value : this.lunarMonth,
+    lunarDay: lunarDay.present ? lunarDay.value : this.lunarDay,
+    lunarIsLeap: lunarIsLeap ?? this.lunarIsLeap,
+    repeatRule: repeatRule ?? this.repeatRule,
+    includeStartDay: includeStartDay ?? this.includeStartDay,
+    targetDays: targetDays.present ? targetDays.value : this.targetDays,
+    autoMilestonesJson: autoMilestonesJson.present
+        ? autoMilestonesJson.value
+        : this.autoMilestonesJson,
+    lastMetDate: lastMetDate.present ? lastMetDate.value : this.lastMetDate,
+    nextMeetDate: nextMeetDate.present ? nextMeetDate.value : this.nextMeetDate,
+    locationNote: locationNote.present ? locationNote.value : this.locationNote,
+    memberIdsJson: memberIdsJson.present
+        ? memberIdsJson.value
+        : this.memberIdsJson,
+    displayFormat: displayFormat ?? this.displayFormat,
+    isPinned: isPinned ?? this.isPinned,
+    widgetStyleJson: widgetStyleJson.present
+        ? widgetStyleJson.value
+        : this.widgetStyleJson,
+    sortOrder: sortOrder ?? this.sortOrder,
+    createdAt: createdAt ?? this.createdAt,
+    updatedAtMs: updatedAtMs ?? this.updatedAtMs,
+  );
+  TimeEntry copyWithCompanion(TimeEntriesCompanion data) {
+    return TimeEntry(
+      id: data.id.present ? data.id.value : this.id,
+      title: data.title.present ? data.title.value : this.title,
+      kind: data.kind.present ? data.kind.value : this.kind,
+      calendarType: data.calendarType.present
+          ? data.calendarType.value
+          : this.calendarType,
+      anchorDate: data.anchorDate.present
+          ? data.anchorDate.value
+          : this.anchorDate,
+      anchorTime: data.anchorTime.present
+          ? data.anchorTime.value
+          : this.anchorTime,
+      lunarYear: data.lunarYear.present ? data.lunarYear.value : this.lunarYear,
+      lunarMonth: data.lunarMonth.present
+          ? data.lunarMonth.value
+          : this.lunarMonth,
+      lunarDay: data.lunarDay.present ? data.lunarDay.value : this.lunarDay,
+      lunarIsLeap: data.lunarIsLeap.present
+          ? data.lunarIsLeap.value
+          : this.lunarIsLeap,
+      repeatRule: data.repeatRule.present
+          ? data.repeatRule.value
+          : this.repeatRule,
+      includeStartDay: data.includeStartDay.present
+          ? data.includeStartDay.value
+          : this.includeStartDay,
+      targetDays: data.targetDays.present
+          ? data.targetDays.value
+          : this.targetDays,
+      autoMilestonesJson: data.autoMilestonesJson.present
+          ? data.autoMilestonesJson.value
+          : this.autoMilestonesJson,
+      lastMetDate: data.lastMetDate.present
+          ? data.lastMetDate.value
+          : this.lastMetDate,
+      nextMeetDate: data.nextMeetDate.present
+          ? data.nextMeetDate.value
+          : this.nextMeetDate,
+      locationNote: data.locationNote.present
+          ? data.locationNote.value
+          : this.locationNote,
+      memberIdsJson: data.memberIdsJson.present
+          ? data.memberIdsJson.value
+          : this.memberIdsJson,
+      displayFormat: data.displayFormat.present
+          ? data.displayFormat.value
+          : this.displayFormat,
+      isPinned: data.isPinned.present ? data.isPinned.value : this.isPinned,
+      widgetStyleJson: data.widgetStyleJson.present
+          ? data.widgetStyleJson.value
+          : this.widgetStyleJson,
+      sortOrder: data.sortOrder.present ? data.sortOrder.value : this.sortOrder,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      updatedAtMs: data.updatedAtMs.present
+          ? data.updatedAtMs.value
+          : this.updatedAtMs,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('TimeEntry(')
+          ..write('id: $id, ')
+          ..write('title: $title, ')
+          ..write('kind: $kind, ')
+          ..write('calendarType: $calendarType, ')
+          ..write('anchorDate: $anchorDate, ')
+          ..write('anchorTime: $anchorTime, ')
+          ..write('lunarYear: $lunarYear, ')
+          ..write('lunarMonth: $lunarMonth, ')
+          ..write('lunarDay: $lunarDay, ')
+          ..write('lunarIsLeap: $lunarIsLeap, ')
+          ..write('repeatRule: $repeatRule, ')
+          ..write('includeStartDay: $includeStartDay, ')
+          ..write('targetDays: $targetDays, ')
+          ..write('autoMilestonesJson: $autoMilestonesJson, ')
+          ..write('lastMetDate: $lastMetDate, ')
+          ..write('nextMeetDate: $nextMeetDate, ')
+          ..write('locationNote: $locationNote, ')
+          ..write('memberIdsJson: $memberIdsJson, ')
+          ..write('displayFormat: $displayFormat, ')
+          ..write('isPinned: $isPinned, ')
+          ..write('widgetStyleJson: $widgetStyleJson, ')
+          ..write('sortOrder: $sortOrder, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAtMs: $updatedAtMs')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hashAll([
+    id,
+    title,
+    kind,
+    calendarType,
+    anchorDate,
+    anchorTime,
+    lunarYear,
+    lunarMonth,
+    lunarDay,
+    lunarIsLeap,
+    repeatRule,
+    includeStartDay,
+    targetDays,
+    autoMilestonesJson,
+    lastMetDate,
+    nextMeetDate,
+    locationNote,
+    memberIdsJson,
+    displayFormat,
+    isPinned,
+    widgetStyleJson,
+    sortOrder,
+    createdAt,
+    updatedAtMs,
+  ]);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is TimeEntry &&
+          other.id == this.id &&
+          other.title == this.title &&
+          other.kind == this.kind &&
+          other.calendarType == this.calendarType &&
+          other.anchorDate == this.anchorDate &&
+          other.anchorTime == this.anchorTime &&
+          other.lunarYear == this.lunarYear &&
+          other.lunarMonth == this.lunarMonth &&
+          other.lunarDay == this.lunarDay &&
+          other.lunarIsLeap == this.lunarIsLeap &&
+          other.repeatRule == this.repeatRule &&
+          other.includeStartDay == this.includeStartDay &&
+          other.targetDays == this.targetDays &&
+          other.autoMilestonesJson == this.autoMilestonesJson &&
+          other.lastMetDate == this.lastMetDate &&
+          other.nextMeetDate == this.nextMeetDate &&
+          other.locationNote == this.locationNote &&
+          other.memberIdsJson == this.memberIdsJson &&
+          other.displayFormat == this.displayFormat &&
+          other.isPinned == this.isPinned &&
+          other.widgetStyleJson == this.widgetStyleJson &&
+          other.sortOrder == this.sortOrder &&
+          other.createdAt == this.createdAt &&
+          other.updatedAtMs == this.updatedAtMs);
+}
+
+class TimeEntriesCompanion extends UpdateCompanion<TimeEntry> {
+  final Value<String> id;
+  final Value<String> title;
+  final Value<String> kind;
+  final Value<String> calendarType;
+  final Value<String> anchorDate;
+  final Value<String?> anchorTime;
+  final Value<int?> lunarYear;
+  final Value<int?> lunarMonth;
+  final Value<int?> lunarDay;
+  final Value<bool> lunarIsLeap;
+  final Value<String> repeatRule;
+  final Value<bool> includeStartDay;
+  final Value<int?> targetDays;
+  final Value<String?> autoMilestonesJson;
+  final Value<String?> lastMetDate;
+  final Value<String?> nextMeetDate;
+  final Value<String?> locationNote;
+  final Value<String?> memberIdsJson;
+  final Value<String> displayFormat;
+  final Value<bool> isPinned;
+  final Value<String?> widgetStyleJson;
+  final Value<int> sortOrder;
+  final Value<DateTime> createdAt;
+  final Value<int> updatedAtMs;
+  final Value<int> rowid;
+  const TimeEntriesCompanion({
+    this.id = const Value.absent(),
+    this.title = const Value.absent(),
+    this.kind = const Value.absent(),
+    this.calendarType = const Value.absent(),
+    this.anchorDate = const Value.absent(),
+    this.anchorTime = const Value.absent(),
+    this.lunarYear = const Value.absent(),
+    this.lunarMonth = const Value.absent(),
+    this.lunarDay = const Value.absent(),
+    this.lunarIsLeap = const Value.absent(),
+    this.repeatRule = const Value.absent(),
+    this.includeStartDay = const Value.absent(),
+    this.targetDays = const Value.absent(),
+    this.autoMilestonesJson = const Value.absent(),
+    this.lastMetDate = const Value.absent(),
+    this.nextMeetDate = const Value.absent(),
+    this.locationNote = const Value.absent(),
+    this.memberIdsJson = const Value.absent(),
+    this.displayFormat = const Value.absent(),
+    this.isPinned = const Value.absent(),
+    this.widgetStyleJson = const Value.absent(),
+    this.sortOrder = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.updatedAtMs = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  TimeEntriesCompanion.insert({
+    this.id = const Value.absent(),
+    required String title,
+    this.kind = const Value.absent(),
+    this.calendarType = const Value.absent(),
+    required String anchorDate,
+    this.anchorTime = const Value.absent(),
+    this.lunarYear = const Value.absent(),
+    this.lunarMonth = const Value.absent(),
+    this.lunarDay = const Value.absent(),
+    this.lunarIsLeap = const Value.absent(),
+    this.repeatRule = const Value.absent(),
+    this.includeStartDay = const Value.absent(),
+    this.targetDays = const Value.absent(),
+    this.autoMilestonesJson = const Value.absent(),
+    this.lastMetDate = const Value.absent(),
+    this.nextMeetDate = const Value.absent(),
+    this.locationNote = const Value.absent(),
+    this.memberIdsJson = const Value.absent(),
+    this.displayFormat = const Value.absent(),
+    this.isPinned = const Value.absent(),
+    this.widgetStyleJson = const Value.absent(),
+    this.sortOrder = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.updatedAtMs = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : title = Value(title),
+       anchorDate = Value(anchorDate);
+  static Insertable<TimeEntry> custom({
+    Expression<String>? id,
+    Expression<String>? title,
+    Expression<String>? kind,
+    Expression<String>? calendarType,
+    Expression<String>? anchorDate,
+    Expression<String>? anchorTime,
+    Expression<int>? lunarYear,
+    Expression<int>? lunarMonth,
+    Expression<int>? lunarDay,
+    Expression<bool>? lunarIsLeap,
+    Expression<String>? repeatRule,
+    Expression<bool>? includeStartDay,
+    Expression<int>? targetDays,
+    Expression<String>? autoMilestonesJson,
+    Expression<String>? lastMetDate,
+    Expression<String>? nextMeetDate,
+    Expression<String>? locationNote,
+    Expression<String>? memberIdsJson,
+    Expression<String>? displayFormat,
+    Expression<bool>? isPinned,
+    Expression<String>? widgetStyleJson,
+    Expression<int>? sortOrder,
+    Expression<DateTime>? createdAt,
+    Expression<int>? updatedAtMs,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (title != null) 'title': title,
+      if (kind != null) 'kind': kind,
+      if (calendarType != null) 'calendar_type': calendarType,
+      if (anchorDate != null) 'anchor_date': anchorDate,
+      if (anchorTime != null) 'anchor_time': anchorTime,
+      if (lunarYear != null) 'lunar_year': lunarYear,
+      if (lunarMonth != null) 'lunar_month': lunarMonth,
+      if (lunarDay != null) 'lunar_day': lunarDay,
+      if (lunarIsLeap != null) 'lunar_is_leap': lunarIsLeap,
+      if (repeatRule != null) 'repeat_rule': repeatRule,
+      if (includeStartDay != null) 'include_start_day': includeStartDay,
+      if (targetDays != null) 'target_days': targetDays,
+      if (autoMilestonesJson != null)
+        'auto_milestones_json': autoMilestonesJson,
+      if (lastMetDate != null) 'last_met_date': lastMetDate,
+      if (nextMeetDate != null) 'next_meet_date': nextMeetDate,
+      if (locationNote != null) 'location_note': locationNote,
+      if (memberIdsJson != null) 'member_ids_json': memberIdsJson,
+      if (displayFormat != null) 'display_format': displayFormat,
+      if (isPinned != null) 'is_pinned': isPinned,
+      if (widgetStyleJson != null) 'widget_style_json': widgetStyleJson,
+      if (sortOrder != null) 'sort_order': sortOrder,
+      if (createdAt != null) 'created_at': createdAt,
+      if (updatedAtMs != null) 'updated_at_ms': updatedAtMs,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  TimeEntriesCompanion copyWith({
+    Value<String>? id,
+    Value<String>? title,
+    Value<String>? kind,
+    Value<String>? calendarType,
+    Value<String>? anchorDate,
+    Value<String?>? anchorTime,
+    Value<int?>? lunarYear,
+    Value<int?>? lunarMonth,
+    Value<int?>? lunarDay,
+    Value<bool>? lunarIsLeap,
+    Value<String>? repeatRule,
+    Value<bool>? includeStartDay,
+    Value<int?>? targetDays,
+    Value<String?>? autoMilestonesJson,
+    Value<String?>? lastMetDate,
+    Value<String?>? nextMeetDate,
+    Value<String?>? locationNote,
+    Value<String?>? memberIdsJson,
+    Value<String>? displayFormat,
+    Value<bool>? isPinned,
+    Value<String?>? widgetStyleJson,
+    Value<int>? sortOrder,
+    Value<DateTime>? createdAt,
+    Value<int>? updatedAtMs,
+    Value<int>? rowid,
+  }) {
+    return TimeEntriesCompanion(
+      id: id ?? this.id,
+      title: title ?? this.title,
+      kind: kind ?? this.kind,
+      calendarType: calendarType ?? this.calendarType,
+      anchorDate: anchorDate ?? this.anchorDate,
+      anchorTime: anchorTime ?? this.anchorTime,
+      lunarYear: lunarYear ?? this.lunarYear,
+      lunarMonth: lunarMonth ?? this.lunarMonth,
+      lunarDay: lunarDay ?? this.lunarDay,
+      lunarIsLeap: lunarIsLeap ?? this.lunarIsLeap,
+      repeatRule: repeatRule ?? this.repeatRule,
+      includeStartDay: includeStartDay ?? this.includeStartDay,
+      targetDays: targetDays ?? this.targetDays,
+      autoMilestonesJson: autoMilestonesJson ?? this.autoMilestonesJson,
+      lastMetDate: lastMetDate ?? this.lastMetDate,
+      nextMeetDate: nextMeetDate ?? this.nextMeetDate,
+      locationNote: locationNote ?? this.locationNote,
+      memberIdsJson: memberIdsJson ?? this.memberIdsJson,
+      displayFormat: displayFormat ?? this.displayFormat,
+      isPinned: isPinned ?? this.isPinned,
+      widgetStyleJson: widgetStyleJson ?? this.widgetStyleJson,
+      sortOrder: sortOrder ?? this.sortOrder,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAtMs: updatedAtMs ?? this.updatedAtMs,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (title.present) {
+      map['title'] = Variable<String>(title.value);
+    }
+    if (kind.present) {
+      map['kind'] = Variable<String>(kind.value);
+    }
+    if (calendarType.present) {
+      map['calendar_type'] = Variable<String>(calendarType.value);
+    }
+    if (anchorDate.present) {
+      map['anchor_date'] = Variable<String>(anchorDate.value);
+    }
+    if (anchorTime.present) {
+      map['anchor_time'] = Variable<String>(anchorTime.value);
+    }
+    if (lunarYear.present) {
+      map['lunar_year'] = Variable<int>(lunarYear.value);
+    }
+    if (lunarMonth.present) {
+      map['lunar_month'] = Variable<int>(lunarMonth.value);
+    }
+    if (lunarDay.present) {
+      map['lunar_day'] = Variable<int>(lunarDay.value);
+    }
+    if (lunarIsLeap.present) {
+      map['lunar_is_leap'] = Variable<bool>(lunarIsLeap.value);
+    }
+    if (repeatRule.present) {
+      map['repeat_rule'] = Variable<String>(repeatRule.value);
+    }
+    if (includeStartDay.present) {
+      map['include_start_day'] = Variable<bool>(includeStartDay.value);
+    }
+    if (targetDays.present) {
+      map['target_days'] = Variable<int>(targetDays.value);
+    }
+    if (autoMilestonesJson.present) {
+      map['auto_milestones_json'] = Variable<String>(autoMilestonesJson.value);
+    }
+    if (lastMetDate.present) {
+      map['last_met_date'] = Variable<String>(lastMetDate.value);
+    }
+    if (nextMeetDate.present) {
+      map['next_meet_date'] = Variable<String>(nextMeetDate.value);
+    }
+    if (locationNote.present) {
+      map['location_note'] = Variable<String>(locationNote.value);
+    }
+    if (memberIdsJson.present) {
+      map['member_ids_json'] = Variable<String>(memberIdsJson.value);
+    }
+    if (displayFormat.present) {
+      map['display_format'] = Variable<String>(displayFormat.value);
+    }
+    if (isPinned.present) {
+      map['is_pinned'] = Variable<bool>(isPinned.value);
+    }
+    if (widgetStyleJson.present) {
+      map['widget_style_json'] = Variable<String>(widgetStyleJson.value);
+    }
+    if (sortOrder.present) {
+      map['sort_order'] = Variable<int>(sortOrder.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    if (updatedAtMs.present) {
+      map['updated_at_ms'] = Variable<int>(updatedAtMs.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('TimeEntriesCompanion(')
+          ..write('id: $id, ')
+          ..write('title: $title, ')
+          ..write('kind: $kind, ')
+          ..write('calendarType: $calendarType, ')
+          ..write('anchorDate: $anchorDate, ')
+          ..write('anchorTime: $anchorTime, ')
+          ..write('lunarYear: $lunarYear, ')
+          ..write('lunarMonth: $lunarMonth, ')
+          ..write('lunarDay: $lunarDay, ')
+          ..write('lunarIsLeap: $lunarIsLeap, ')
+          ..write('repeatRule: $repeatRule, ')
+          ..write('includeStartDay: $includeStartDay, ')
+          ..write('targetDays: $targetDays, ')
+          ..write('autoMilestonesJson: $autoMilestonesJson, ')
+          ..write('lastMetDate: $lastMetDate, ')
+          ..write('nextMeetDate: $nextMeetDate, ')
+          ..write('locationNote: $locationNote, ')
+          ..write('memberIdsJson: $memberIdsJson, ')
+          ..write('displayFormat: $displayFormat, ')
+          ..write('isPinned: $isPinned, ')
+          ..write('widgetStyleJson: $widgetStyleJson, ')
+          ..write('sortOrder: $sortOrder, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAtMs: $updatedAtMs, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -2888,6 +4276,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $HolidaysTable holidays = $HolidaysTable(this);
   late final $SyncTombstonesTable syncTombstones = $SyncTombstonesTable(this);
   late final $SyncOutboxTable syncOutbox = $SyncOutboxTable(this);
+  late final $TimeEntriesTable timeEntries = $TimeEntriesTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -2900,6 +4289,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     holidays,
     syncTombstones,
     syncOutbox,
+    timeEntries,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
@@ -4888,6 +6278,605 @@ typedef $$SyncOutboxTableProcessedTableManager =
       SyncOutboxItem,
       PrefetchHooks Function()
     >;
+typedef $$TimeEntriesTableCreateCompanionBuilder =
+    TimeEntriesCompanion Function({
+      Value<String> id,
+      required String title,
+      Value<String> kind,
+      Value<String> calendarType,
+      required String anchorDate,
+      Value<String?> anchorTime,
+      Value<int?> lunarYear,
+      Value<int?> lunarMonth,
+      Value<int?> lunarDay,
+      Value<bool> lunarIsLeap,
+      Value<String> repeatRule,
+      Value<bool> includeStartDay,
+      Value<int?> targetDays,
+      Value<String?> autoMilestonesJson,
+      Value<String?> lastMetDate,
+      Value<String?> nextMeetDate,
+      Value<String?> locationNote,
+      Value<String?> memberIdsJson,
+      Value<String> displayFormat,
+      Value<bool> isPinned,
+      Value<String?> widgetStyleJson,
+      Value<int> sortOrder,
+      Value<DateTime> createdAt,
+      Value<int> updatedAtMs,
+      Value<int> rowid,
+    });
+typedef $$TimeEntriesTableUpdateCompanionBuilder =
+    TimeEntriesCompanion Function({
+      Value<String> id,
+      Value<String> title,
+      Value<String> kind,
+      Value<String> calendarType,
+      Value<String> anchorDate,
+      Value<String?> anchorTime,
+      Value<int?> lunarYear,
+      Value<int?> lunarMonth,
+      Value<int?> lunarDay,
+      Value<bool> lunarIsLeap,
+      Value<String> repeatRule,
+      Value<bool> includeStartDay,
+      Value<int?> targetDays,
+      Value<String?> autoMilestonesJson,
+      Value<String?> lastMetDate,
+      Value<String?> nextMeetDate,
+      Value<String?> locationNote,
+      Value<String?> memberIdsJson,
+      Value<String> displayFormat,
+      Value<bool> isPinned,
+      Value<String?> widgetStyleJson,
+      Value<int> sortOrder,
+      Value<DateTime> createdAt,
+      Value<int> updatedAtMs,
+      Value<int> rowid,
+    });
+
+class $$TimeEntriesTableFilterComposer
+    extends Composer<_$AppDatabase, $TimeEntriesTable> {
+  $$TimeEntriesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get calendarType => $composableBuilder(
+    column: $table.calendarType,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get anchorDate => $composableBuilder(
+    column: $table.anchorDate,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get anchorTime => $composableBuilder(
+    column: $table.anchorTime,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get lunarYear => $composableBuilder(
+    column: $table.lunarYear,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get lunarMonth => $composableBuilder(
+    column: $table.lunarMonth,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get lunarDay => $composableBuilder(
+    column: $table.lunarDay,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get lunarIsLeap => $composableBuilder(
+    column: $table.lunarIsLeap,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get repeatRule => $composableBuilder(
+    column: $table.repeatRule,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get includeStartDay => $composableBuilder(
+    column: $table.includeStartDay,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get targetDays => $composableBuilder(
+    column: $table.targetDays,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get autoMilestonesJson => $composableBuilder(
+    column: $table.autoMilestonesJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get lastMetDate => $composableBuilder(
+    column: $table.lastMetDate,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get nextMeetDate => $composableBuilder(
+    column: $table.nextMeetDate,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get locationNote => $composableBuilder(
+    column: $table.locationNote,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get memberIdsJson => $composableBuilder(
+    column: $table.memberIdsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get displayFormat => $composableBuilder(
+    column: $table.displayFormat,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get isPinned => $composableBuilder(
+    column: $table.isPinned,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get widgetStyleJson => $composableBuilder(
+    column: $table.widgetStyleJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get sortOrder => $composableBuilder(
+    column: $table.sortOrder,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$TimeEntriesTableOrderingComposer
+    extends Composer<_$AppDatabase, $TimeEntriesTable> {
+  $$TimeEntriesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get calendarType => $composableBuilder(
+    column: $table.calendarType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get anchorDate => $composableBuilder(
+    column: $table.anchorDate,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get anchorTime => $composableBuilder(
+    column: $table.anchorTime,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get lunarYear => $composableBuilder(
+    column: $table.lunarYear,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get lunarMonth => $composableBuilder(
+    column: $table.lunarMonth,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get lunarDay => $composableBuilder(
+    column: $table.lunarDay,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get lunarIsLeap => $composableBuilder(
+    column: $table.lunarIsLeap,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get repeatRule => $composableBuilder(
+    column: $table.repeatRule,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get includeStartDay => $composableBuilder(
+    column: $table.includeStartDay,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get targetDays => $composableBuilder(
+    column: $table.targetDays,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get autoMilestonesJson => $composableBuilder(
+    column: $table.autoMilestonesJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get lastMetDate => $composableBuilder(
+    column: $table.lastMetDate,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get nextMeetDate => $composableBuilder(
+    column: $table.nextMeetDate,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get locationNote => $composableBuilder(
+    column: $table.locationNote,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get memberIdsJson => $composableBuilder(
+    column: $table.memberIdsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get displayFormat => $composableBuilder(
+    column: $table.displayFormat,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get isPinned => $composableBuilder(
+    column: $table.isPinned,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get widgetStyleJson => $composableBuilder(
+    column: $table.widgetStyleJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get sortOrder => $composableBuilder(
+    column: $table.sortOrder,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$TimeEntriesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $TimeEntriesTable> {
+  $$TimeEntriesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get title =>
+      $composableBuilder(column: $table.title, builder: (column) => column);
+
+  GeneratedColumn<String> get kind =>
+      $composableBuilder(column: $table.kind, builder: (column) => column);
+
+  GeneratedColumn<String> get calendarType => $composableBuilder(
+    column: $table.calendarType,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get anchorDate => $composableBuilder(
+    column: $table.anchorDate,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get anchorTime => $composableBuilder(
+    column: $table.anchorTime,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get lunarYear =>
+      $composableBuilder(column: $table.lunarYear, builder: (column) => column);
+
+  GeneratedColumn<int> get lunarMonth => $composableBuilder(
+    column: $table.lunarMonth,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get lunarDay =>
+      $composableBuilder(column: $table.lunarDay, builder: (column) => column);
+
+  GeneratedColumn<bool> get lunarIsLeap => $composableBuilder(
+    column: $table.lunarIsLeap,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get repeatRule => $composableBuilder(
+    column: $table.repeatRule,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get includeStartDay => $composableBuilder(
+    column: $table.includeStartDay,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get targetDays => $composableBuilder(
+    column: $table.targetDays,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get autoMilestonesJson => $composableBuilder(
+    column: $table.autoMilestonesJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get lastMetDate => $composableBuilder(
+    column: $table.lastMetDate,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get nextMeetDate => $composableBuilder(
+    column: $table.nextMeetDate,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get locationNote => $composableBuilder(
+    column: $table.locationNote,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get memberIdsJson => $composableBuilder(
+    column: $table.memberIdsJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get displayFormat => $composableBuilder(
+    column: $table.displayFormat,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get isPinned =>
+      $composableBuilder(column: $table.isPinned, builder: (column) => column);
+
+  GeneratedColumn<String> get widgetStyleJson => $composableBuilder(
+    column: $table.widgetStyleJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get sortOrder =>
+      $composableBuilder(column: $table.sortOrder, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => column,
+  );
+}
+
+class $$TimeEntriesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $TimeEntriesTable,
+          TimeEntry,
+          $$TimeEntriesTableFilterComposer,
+          $$TimeEntriesTableOrderingComposer,
+          $$TimeEntriesTableAnnotationComposer,
+          $$TimeEntriesTableCreateCompanionBuilder,
+          $$TimeEntriesTableUpdateCompanionBuilder,
+          (
+            TimeEntry,
+            BaseReferences<_$AppDatabase, $TimeEntriesTable, TimeEntry>,
+          ),
+          TimeEntry,
+          PrefetchHooks Function()
+        > {
+  $$TimeEntriesTableTableManager(_$AppDatabase db, $TimeEntriesTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$TimeEntriesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$TimeEntriesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$TimeEntriesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> title = const Value.absent(),
+                Value<String> kind = const Value.absent(),
+                Value<String> calendarType = const Value.absent(),
+                Value<String> anchorDate = const Value.absent(),
+                Value<String?> anchorTime = const Value.absent(),
+                Value<int?> lunarYear = const Value.absent(),
+                Value<int?> lunarMonth = const Value.absent(),
+                Value<int?> lunarDay = const Value.absent(),
+                Value<bool> lunarIsLeap = const Value.absent(),
+                Value<String> repeatRule = const Value.absent(),
+                Value<bool> includeStartDay = const Value.absent(),
+                Value<int?> targetDays = const Value.absent(),
+                Value<String?> autoMilestonesJson = const Value.absent(),
+                Value<String?> lastMetDate = const Value.absent(),
+                Value<String?> nextMeetDate = const Value.absent(),
+                Value<String?> locationNote = const Value.absent(),
+                Value<String?> memberIdsJson = const Value.absent(),
+                Value<String> displayFormat = const Value.absent(),
+                Value<bool> isPinned = const Value.absent(),
+                Value<String?> widgetStyleJson = const Value.absent(),
+                Value<int> sortOrder = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+                Value<int> updatedAtMs = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => TimeEntriesCompanion(
+                id: id,
+                title: title,
+                kind: kind,
+                calendarType: calendarType,
+                anchorDate: anchorDate,
+                anchorTime: anchorTime,
+                lunarYear: lunarYear,
+                lunarMonth: lunarMonth,
+                lunarDay: lunarDay,
+                lunarIsLeap: lunarIsLeap,
+                repeatRule: repeatRule,
+                includeStartDay: includeStartDay,
+                targetDays: targetDays,
+                autoMilestonesJson: autoMilestonesJson,
+                lastMetDate: lastMetDate,
+                nextMeetDate: nextMeetDate,
+                locationNote: locationNote,
+                memberIdsJson: memberIdsJson,
+                displayFormat: displayFormat,
+                isPinned: isPinned,
+                widgetStyleJson: widgetStyleJson,
+                sortOrder: sortOrder,
+                createdAt: createdAt,
+                updatedAtMs: updatedAtMs,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                required String title,
+                Value<String> kind = const Value.absent(),
+                Value<String> calendarType = const Value.absent(),
+                required String anchorDate,
+                Value<String?> anchorTime = const Value.absent(),
+                Value<int?> lunarYear = const Value.absent(),
+                Value<int?> lunarMonth = const Value.absent(),
+                Value<int?> lunarDay = const Value.absent(),
+                Value<bool> lunarIsLeap = const Value.absent(),
+                Value<String> repeatRule = const Value.absent(),
+                Value<bool> includeStartDay = const Value.absent(),
+                Value<int?> targetDays = const Value.absent(),
+                Value<String?> autoMilestonesJson = const Value.absent(),
+                Value<String?> lastMetDate = const Value.absent(),
+                Value<String?> nextMeetDate = const Value.absent(),
+                Value<String?> locationNote = const Value.absent(),
+                Value<String?> memberIdsJson = const Value.absent(),
+                Value<String> displayFormat = const Value.absent(),
+                Value<bool> isPinned = const Value.absent(),
+                Value<String?> widgetStyleJson = const Value.absent(),
+                Value<int> sortOrder = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+                Value<int> updatedAtMs = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => TimeEntriesCompanion.insert(
+                id: id,
+                title: title,
+                kind: kind,
+                calendarType: calendarType,
+                anchorDate: anchorDate,
+                anchorTime: anchorTime,
+                lunarYear: lunarYear,
+                lunarMonth: lunarMonth,
+                lunarDay: lunarDay,
+                lunarIsLeap: lunarIsLeap,
+                repeatRule: repeatRule,
+                includeStartDay: includeStartDay,
+                targetDays: targetDays,
+                autoMilestonesJson: autoMilestonesJson,
+                lastMetDate: lastMetDate,
+                nextMeetDate: nextMeetDate,
+                locationNote: locationNote,
+                memberIdsJson: memberIdsJson,
+                displayFormat: displayFormat,
+                isPinned: isPinned,
+                widgetStyleJson: widgetStyleJson,
+                sortOrder: sortOrder,
+                createdAt: createdAt,
+                updatedAtMs: updatedAtMs,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$TimeEntriesTable, TimeEntry>(table),
+                  BaseReferences<_$AppDatabase, $TimeEntriesTable, TimeEntry>(
+                    db,
+                    table,
+                    e,
+                  ),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$TimeEntriesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $TimeEntriesTable,
+      TimeEntry,
+      $$TimeEntriesTableFilterComposer,
+      $$TimeEntriesTableOrderingComposer,
+      $$TimeEntriesTableAnnotationComposer,
+      $$TimeEntriesTableCreateCompanionBuilder,
+      $$TimeEntriesTableUpdateCompanionBuilder,
+      (TimeEntry, BaseReferences<_$AppDatabase, $TimeEntriesTable, TimeEntry>),
+      TimeEntry,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -4906,4 +6895,6 @@ class $AppDatabaseManager {
       $$SyncTombstonesTableTableManager(_db, _db.syncTombstones);
   $$SyncOutboxTableTableManager get syncOutbox =>
       $$SyncOutboxTableTableManager(_db, _db.syncOutbox);
+  $$TimeEntriesTableTableManager get timeEntries =>
+      $$TimeEntriesTableTableManager(_db, _db.timeEntries);
 }

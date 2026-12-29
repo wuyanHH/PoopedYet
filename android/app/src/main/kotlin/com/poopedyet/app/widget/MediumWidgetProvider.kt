@@ -66,7 +66,7 @@ class MediumWidgetProvider : BasePoopWidgetProvider() {
             val isSnapshotToday = snapshotDateStr.isNotEmpty() && snapshotDateStr == todayDateKey
             val memberData = WidgetRenderHelper.findMember(familyMembers, targetId)
             val totalToday = if (isSnapshotToday) (memberData?.optInt("todayCount", 0) ?: 0) else 0
-            val hoursSinceLast = memberData?.optInt("hoursSinceLast", -1) ?: -1
+            val hoursSinceLast = WidgetRenderHelper.resolveHoursSinceLast(memberData)
             val lastTimeStr = WidgetDataProvider.optNullableString(memberData, "lastTimeStr")
             val lastRemark = WidgetDataProvider.optNullableString(memberData, "lastRemark")
 
@@ -238,27 +238,79 @@ class MediumWidgetProvider : BasePoopWidgetProvider() {
             val normalWkColor = ContextCompat.getColor(context, R.color.widget_ink_3)
             val todayDateKey = WidgetRenderHelper.todayDateKey()
 
-            for (i in 0 until 7) {
-                if (i >= weekDays.length()) break
-                val dayObj = weekDays.optJSONObject(i) ?: continue
+            // 检查快照的 7 天是否包含今天；若已跨入新一周且用户尚未打开 App，
+            // 按当前系统日期与 weekStartsOnSunday 实时重建本周 7 天，避免一直显示上周周历。
+            val snapshotByDate = HashMap<String, JSONObject>(weekDays.length())
+            var containsToday = false
+            for (i in 0 until weekDays.length()) {
+                val obj = weekDays.optJSONObject(i) ?: continue
+                val ds = obj.optString("dateStr", "")
+                if (ds.isNotEmpty()) {
+                    snapshotByDate[ds] = obj
+                    if (ds == todayDateKey) containsToday = true
+                }
+            }
+            val weekStartsOnSunday = snapshot.optBoolean("weekStartsOnSunday", false)
+            val fallbackWeek = if (!containsToday) {
+                val cal = java.util.Calendar.getInstance()
+                val dow = cal.get(java.util.Calendar.DAY_OF_WEEK)
+                val backDays = if (weekStartsOnSunday) {
+                    dow - java.util.Calendar.SUNDAY
+                } else {
+                    (dow - java.util.Calendar.MONDAY + 7) % 7
+                }
+                cal.add(java.util.Calendar.DAY_OF_YEAR, -backDays)
+                val dateFmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+                val wkLabels = arrayOf("日", "一", "二", "三", "四", "五", "六")
+                List(7) {
+                    val ds = dateFmt.format(cal.time)
+                    val dn = cal.get(java.util.Calendar.DAY_OF_MONTH)
+                    val wl = wkLabels[(cal.get(java.util.Calendar.DAY_OF_WEEK) - 1) % 7]
+                    cal.add(java.util.Calendar.DAY_OF_YEAR, 1)
+                    Triple(ds, dn, wl)
+                }
+            } else {
+                null
+            }
 
-                val dayNum = dayObj.optInt("dayNum", i + 1)
-                val dateStr = dayObj.optString("dateStr", "")
+            for (i in 0 until 7) {
+                val dayObj: JSONObject?
+                val dayNum: Int
+                val dateStr: String
+                val wkLabel: String?
+                if (fallbackWeek != null) {
+                    val (ds, dn, wl) = fallbackWeek[i]
+                    dateStr = ds
+                    dayNum = dn
+                    wkLabel = wl
+                    dayObj = snapshotByDate[ds]
+                } else {
+                    if (i >= weekDays.length()) break
+                    dayObj = weekDays.optJSONObject(i) ?: continue
+                    dayNum = dayObj.optInt("dayNum", i + 1)
+                    dateStr = dayObj.optString("dateStr", "")
+                    wkLabel = dayObj.optString("weekdayLabel", "").takeIf { it.isNotEmpty() }
+                }
                 // 与今日次数保持一致：以实时设备日期判定「今天」，跨日定时刷新后昨天的格子不再保持橙色高亮
                 val isToday = if (dateStr.isNotEmpty()) {
                     dateStr == todayDateKey
                 } else {
-                    dayObj.optBoolean("isToday", false)
+                    dayObj?.optBoolean("isToday", false) ?: false
                 }
 
                 // 优先用「该成员在这一天的次数」；快照缺失时退回全家汇总计数。
-                val pooperCounts = dayObj.optJSONObject("pooperCounts")
-                val ownCount = if (targetPooperId.isNotEmpty()) {
+                val pooperCounts = dayObj?.optJSONObject("pooperCounts")
+                val ownCount = if (dayObj == null) {
+                    0
+                } else if (targetPooperId.isNotEmpty()) {
                     pooperCounts?.optInt(targetPooperId, 0) ?: 0
                 } else {
                     dayObj.optInt("count", 0)
                 }
 
+                if (wkLabel != null) {
+                    views.setTextViewText(wkViewIds[i], wkLabel)
+                }
                 views.setTextViewText(numViewIds[i], dayNum.toString())
                 views.setTextColor(wkViewIds[i], if (isToday) todayInkColor else normalWkColor)
                 views.setTextColor(numViewIds[i], if (isToday) todayInkColor else normalInkColor)

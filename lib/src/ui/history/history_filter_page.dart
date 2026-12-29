@@ -12,6 +12,15 @@ import '../../theme/tokens.dart';
 import '../widgets/poop_date_picker_sheet.dart';
 import '../widgets/pooper_avatar.dart';
 import '../widgets/settings_widgets.dart';
+import '../widgets/sheet_shell.dart';
+
+/// 以底部抽屉形式弹出「搜索与筛选」，与全 App 筛选/偏好抽屉视觉统一。
+Future<void> showHistoryFilterSheet(BuildContext context) {
+  return showPoopSheet<void>(
+    context,
+    builder: (_) => const _HistoryFilterSheet(),
+  );
+}
 
 /// 搜索与筛选（视觉稿 ⑦）。
 ///
@@ -229,6 +238,220 @@ class _HistoryFilterPageState extends ConsumerState<HistoryFilterPage> {
         borderRadius: BorderRadius.circular(14),
         borderSide: BorderSide(color: c, width: width),
       );
+}
+
+/// 底部抽屉版「搜索与筛选」，复用 `SheetShell` 的统一标题栏、滚动区与底部按钮栏。
+class _HistoryFilterSheet extends ConsumerStatefulWidget {
+  const _HistoryFilterSheet();
+
+  @override
+  ConsumerState<_HistoryFilterSheet> createState() => _HistoryFilterSheetState();
+}
+
+class _HistoryFilterSheetState extends ConsumerState<_HistoryFilterSheet> {
+  late final TextEditingController _kw;
+  late Set<String> _pooperIds;
+  DateTime? _from;
+  DateTime? _to;
+
+  @override
+  void initState() {
+    super.initState();
+    final f = ref.read(historyFilterProvider);
+    _kw = TextEditingController(text: f.keyword);
+    _pooperIds = {...f.pooperIds};
+    _from = f.from;
+    _to = f.to;
+  }
+
+  @override
+  void dispose() {
+    _kw.dispose();
+    super.dispose();
+  }
+
+  HistoryFilter get _draft => HistoryFilter(
+        pooperIds: _pooperIds,
+        keyword: _kw.text,
+        from: _from,
+        to: _to,
+      ).normalized();
+
+  void _reset() => setState(() {
+        _kw.clear();
+        _pooperIds = {};
+        _from = null;
+        _to = null;
+      });
+
+  void _apply() {
+    ref.read(historyFilterProvider.notifier).apply(_draft);
+    Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.tokens;
+    final all = ref.watch(allPoopersProvider).value ?? const <Pooper>[];
+
+    return SheetShell(
+      title: '搜索与筛选',
+      scrollable: true,
+      bottomBar: ValueListenableBuilder<TextEditingValue>(
+        valueListenable: _kw,
+        builder: (_, val, _) {
+          final isEmpty = val.text.trim().isEmpty &&
+              _pooperIds.isEmpty &&
+              _from == null &&
+              _to == null;
+          return Row(
+            children: [
+              OutlinedButton(
+                onPressed: isEmpty ? null : _reset,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: isEmpty ? t.ink4 : t.ink2,
+                  side: BorderSide(color: t.line),
+                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                child: const Text(
+                  '重置',
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: _apply,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: t.brandFill,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  icon: const Icon(LucideIcons.check, size: 16),
+                  label: const Text(
+                    '应 用',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(0, 0, 0, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SettingsSectionLabel('关键词'),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: TextField(
+                controller: _kw,
+                textInputAction: TextInputAction.search,
+                onSubmitted: (_) => _apply(),
+                style: TextStyle(fontSize: 14.5, color: t.ink),
+                decoration: InputDecoration(
+                  hintText: '搜便便感受（如很顺畅）、备注或成员',
+                  hintStyle: TextStyle(fontSize: 13, color: t.ink3),
+                  prefixIcon: Icon(LucideIcons.search, size: 17, color: t.ink3),
+                  suffixIcon: ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: _kw,
+                    builder: (_, val, _) {
+                      if (val.text.isEmpty) return const SizedBox.shrink();
+                      return IconButton(
+                        onPressed: _kw.clear,
+                        icon: Icon(LucideIcons.x, size: 16, color: t.ink3),
+                      );
+                    },
+                  ),
+                  filled: true,
+                  fillColor: t.surface,
+                  contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                  border: _HistoryFilterPageState._border(t.line),
+                  enabledBorder: _HistoryFilterPageState._border(t.line),
+                  focusedBorder: _HistoryFilterPageState._border(t.brandInk, width: 1.5),
+                ),
+              ),
+            ),
+            SettingsSectionLabel(
+              '时间范围${_from != null || _to != null ? ' · 含首尾两天' : ''}',
+            ),
+            SettingsCard(
+              children: [
+                _DateRangeRow(
+                  from: _from,
+                  to: _to,
+                  onPickRange: (range) => setState(() {
+                    _from = range.start;
+                    _to = range.end;
+                  }),
+                  onClear: () => setState(() {
+                    _from = null;
+                    _to = null;
+                  }),
+                ),
+              ],
+            ),
+            _QuickRanges(
+              from: _from,
+              to: _to,
+              onPick: (from, to) => setState(() {
+                _from = from;
+                _to = to;
+              }),
+            ),
+            SettingsSectionLabel(
+              '打卡成员${_pooperIds.isEmpty ? ' · 全部' : ' · 已选 ${_pooperIds.length}'}',
+            ),
+            if (all.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Text(
+                  '还没有添加成员',
+                  style: TextStyle(fontSize: 12.5, color: t.ink3),
+                ),
+              )
+            else
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final p in all)
+                      _PooperChip(
+                        pooper: p,
+                        selected: _pooperIds.contains(p.id),
+                        onTap: () => setState(() {
+                          if (!_pooperIds.remove(p.id)) _pooperIds.add(p.id);
+                        }),
+                      ),
+                  ],
+                ),
+              ),
+            if (_pooperIds.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Text(
+                  '一个都不选 = 不限（看所有人）',
+                  style: TextStyle(fontSize: 11.5, color: t.ink3),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 /// 快捷时间范围：今天 / 最近 7 天 / 本周 / 本月 / 不限。

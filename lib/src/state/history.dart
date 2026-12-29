@@ -7,10 +7,10 @@ import '../domain/history_filter.dart';
 import '../domain/poop_stats.dart';
 import '../providers.dart';
 
-/// 历史页顶部双视图切换枚举：明细时间线 / 健康统计。
+/// 统计与明细页顶部双视图切换枚举：健康统计（默认首屏） / 明细时间线。
 enum HistoryTab {
-  timeline('明细'),
-  stats('统计');
+  stats('统计'),
+  timeline('明细');
 
   const HistoryTab(this.label);
 

@@ -15,13 +15,22 @@ import '../widgets/sheet_shell.dart';
 // ============================================================================
 
 /// 年月快速选择弹窗（月模式专属，无任何 Tab）。
+///
+/// 可选传入 [minYear] / [maxYear] 以解锁历史出生日或远期纪念日选择；
+/// 省略时沿用首页排便日历默认的 `[2015, 当前年+6]`。
 Future<DateTime?> showYearMonthPickerSheet(
   BuildContext context, {
   required DateTime current,
+  int? minYear,
+  int? maxYear,
 }) {
   return showPoopSheet<DateTime>(
     context,
-    builder: (_) => _YearMonthPickerSheet(current: current),
+    builder: (_) => _YearMonthPickerSheet(
+      current: current,
+      minYear: minYear,
+      maxYear: maxYear,
+    ),
   );
 }
 
@@ -41,9 +50,15 @@ Future<WeekRange?> showWeekPickerSheet(
 // ============================================================================
 
 class _YearMonthPickerSheet extends ConsumerStatefulWidget {
-  const _YearMonthPickerSheet({required this.current});
+  const _YearMonthPickerSheet({
+    required this.current,
+    this.minYear,
+    this.maxYear,
+  });
 
   final DateTime current;
+  final int? minYear;
+  final int? maxYear;
 
   @override
   ConsumerState<_YearMonthPickerSheet> createState() =>
@@ -55,8 +70,8 @@ class _YearMonthPickerSheetState extends ConsumerState<_YearMonthPickerSheet> {
   bool _showYearGrid = false;
   late int _yearGridPageBase = (_year ~/ 12) * 12;
 
-  static const _minYear = 2015;
-  static final _maxYear = DateTime.now().year + 6;
+  int get _minYear => widget.minYear ?? 2015;
+  int get _maxYear => widget.maxYear ?? (DateTime.now().year + 6);
 
   void _changeYear(int y) {
     if (y < _minYear || y > _maxYear) return;
@@ -90,12 +105,15 @@ class _YearMonthPickerSheetState extends ConsumerState<_YearMonthPickerSheet> {
     final title = _showYearGrid ? '选择年份' : '选择月份';
     final subtitle = _showYearGrid ? '点击年份快速跳转' : '挑选目标月份，微缩日历呈现全年排布';
 
+    final todayInRange = today.year >= _minYear && today.year <= _maxYear;
     return SheetShell(
       title: title,
       subtitle: subtitle,
       scrollable: true,
       maxHeightFactor: 0.88,
-      bottomBar: GestureDetector(
+      bottomBar: !todayInRange
+          ? null
+          : GestureDetector(
         onTap: () {
           HapticFeedback.lightImpact();
           Navigator.of(context).pop(DateTime(today.year, today.month));
@@ -216,27 +234,86 @@ class _YearMonthPickerSheetState extends ConsumerState<_YearMonthPickerSheet> {
 
   Widget _buildYearsGrid(PoopTokens t, DateTime today) {
     final years = List.generate(12, (i) => _yearGridPageBase + i);
+    final showDecades = (_maxYear - _minYear) >= 30;
+    final decades = <int>[
+      for (final d in const [1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020])
+        if (d + 9 >= _minYear && d <= _maxYear) d,
+    ];
 
-    return GridView.count(
-      crossAxisCount: 3,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      mainAxisSpacing: 10,
-      crossAxisSpacing: 10,
-      childAspectRatio: 1.45,
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final y in years)
-          _YearTile(
-            year: y,
-            isSelected: y == _year,
-            isThisYear: y == today.year,
-            enabled: y >= _minYear && y <= _maxYear,
-            onTap: () {
-              HapticFeedback.lightImpact();
-              _changeYear(y);
-              setState(() => _showYearGrid = false);
-            },
+        if (showDecades && decades.isNotEmpty) ...[
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final d in decades) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(99),
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        setState(() {
+                          _yearGridPageBase = d.clamp(_minYear, _maxYear);
+                        });
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: (_yearGridPageBase >= d && _yearGridPageBase < d + 10)
+                              ? t.brandSoft
+                              : t.paperDeep,
+                          borderRadius: BorderRadius.circular(99),
+                          border: Border.all(
+                            color: (_yearGridPageBase >= d && _yearGridPageBase < d + 10)
+                                ? t.brand
+                                : t.lineSoft,
+                          ),
+                        ),
+                        child: Text(
+                          '${d}s',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: (_yearGridPageBase >= d && _yearGridPageBase < d + 10)
+                                ? t.brandInk
+                                : t.ink2,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
+          const SizedBox(height: 10),
+        ],
+        GridView.count(
+          crossAxisCount: 3,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          mainAxisSpacing: 10,
+          crossAxisSpacing: 10,
+          childAspectRatio: 1.45,
+          children: [
+            for (final y in years)
+              _YearTile(
+                year: y,
+                isSelected: y == _year,
+                isThisYear: y == today.year,
+                enabled: y >= _minYear && y <= _maxYear,
+                onTap: () {
+                  HapticFeedback.lightImpact();
+                  _changeYear(y);
+                  setState(() => _showYearGrid = false);
+                },
+              ),
+          ],
+        ),
       ],
     );
   }

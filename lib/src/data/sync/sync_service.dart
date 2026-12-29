@@ -20,6 +20,7 @@ import 'cloudflare_sync_client.dart';
 import 'cloudflare_sync_config.dart';
 import 'sync_merger.dart';
 import 'sync_model.dart';
+import 'time_sync_service.dart';
 
 
 part 'webdav_sync_engine.dart';

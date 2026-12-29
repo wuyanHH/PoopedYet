@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import '../update/app_version.dart';
 import '../update/update_model.dart';
@@ -366,9 +367,13 @@ class WebDavClient {
         continue;
       }
 
-      // 提取文件名
+      // 提取文件名并排除实时同步状态信封，防止用户误删或误拿来当快照恢复
       final name = href.split('/').where((s) => s.isNotEmpty).lastOrNull ?? '';
-      if (!name.endsWith('.json')) continue;
+      if (!name.endsWith('.json') ||
+          name == 'pooped_yet_sync.json' ||
+          name == 'pooped_yet_time_sync.json') {
+        continue;
+      }
 
       final lenMatch = lengthRegex.firstMatch(block);
       final size = int.tryParse(lenMatch?.group(1)?.trim() ?? '') ?? 0;
@@ -414,6 +419,101 @@ class WebDavClient {
     final res = await _send('DELETE', uri);
     if (res.status >= 400 && res.status != 404) {
       throw HttpException('删除远端文件失败 (HTTP ${res.status})', uri: uri);
+    }
+  }
+
+  /// 确保同步根目录下的子目录（如 `media`）存在。
+  Future<void> ensureSubDirectory(String subDir, {HttpClient? sharedClient}) async {
+    final cleaned = subDir.trim().replaceAll(RegExp(r'^/+|/+$'), '');
+    if (cleaned.isEmpty) return;
+    final client = sharedClient ?? _createHttpClient();
+    try {
+      await ensureRemoteDirectory(sharedClient: client);
+      var currentPath = _cleanDirPath;
+      for (final seg in cleaned.split('/').where((s) => s.trim().isNotEmpty)) {
+        currentPath = '${currentPath.endsWith('/') ? currentPath : '$currentPath/'}$seg/';
+        final dirUri = _buildDirUri(currentPath);
+        final check = await _send(
+          'PROPFIND',
+          dirUri,
+          sharedClient: client,
+          headers: const {'Depth': '0'},
+        );
+        if (check.status == 404) {
+          final mk = await _send('MKCOL', dirUri, sharedClient: client);
+          if (mk.status != 201 && mk.status != 200 && mk.status != 405) {
+            throw HttpException('创建远端子目录失败：HTTP ${mk.status}');
+          }
+        }
+      }
+    } finally {
+      if (sharedClient == null) client.close(force: true);
+    }
+  }
+
+  /// 检查远端文件是否存在（优先 `PROPFIND Depth: 0`，兼容不支持 `HEAD` 的网盘）。
+  Future<bool> remoteExists(String subPath) async {
+    final uri = _buildUri(subPath);
+    final res = await _send('PROPFIND', uri, headers: const {'Depth': '0'});
+    if (res.status == 200 || res.status == 207) return true;
+    if (res.status == 404) return false;
+    final head = await _send('HEAD', uri);
+    return head.status >= 200 && head.status < 300;
+  }
+
+  /// 原样上传未压缩的二进制原图（0 Base64 膨胀）。
+  Future<void> uploadBytes(
+    String subPath,
+    List<int> bytes, {
+    String contentType = 'application/octet-stream',
+  }) async {
+    final client = _createHttpClient();
+    try {
+      final lastSlash = subPath.lastIndexOf('/');
+      if (lastSlash > 0) {
+        await ensureSubDirectory(subPath.substring(0, lastSlash), sharedClient: client);
+      }
+      final uri = _buildUri(subPath);
+      final req = await client.openUrl('PUT', uri).timeout(_connectTimeout);
+      req.headers.set(HttpHeaders.authorizationHeader, _getAuthHeader());
+      req.headers.set(HttpHeaders.userAgentHeader, _userAgent);
+      req.headers.set(HttpHeaders.contentTypeHeader, contentType);
+      req.contentLength = bytes.length;
+      req.add(bytes);
+      final res = await req.close().timeout(const Duration(seconds: 90));
+      await res.drain<void>().timeout(_responseTimeout);
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        throw HttpException('上传原图失败 (HTTP ${res.statusCode})', uri: uri);
+      }
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// 原样下载未压缩的二进制原图，不存在返回 `null`。
+  Future<List<int>?> downloadBytes(String subPath) async {
+    final client = _createHttpClient();
+    try {
+      final uri = _buildUri(subPath);
+      final req = await client.openUrl('GET', uri).timeout(_connectTimeout);
+      req.headers.set(HttpHeaders.authorizationHeader, _getAuthHeader());
+      req.headers.set(HttpHeaders.userAgentHeader, _userAgent);
+      final res = await req.close().timeout(const Duration(seconds: 90));
+      if (res.statusCode == 404) {
+        await res.drain<void>();
+        return null;
+      }
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        await res.drain<void>();
+        throw HttpException('下载原图失败 (HTTP ${res.statusCode})', uri: uri);
+      }
+      final builder = BytesBuilder(copy: false);
+      await for (final chunk in res) {
+        builder.add(chunk);
+      }
+      return builder.takeBytes();
+    } finally {
+      client.close(force: true);
     }
   }
 }

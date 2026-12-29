@@ -119,6 +119,14 @@ extension _WebDavSyncEngine on SyncService {
             ? '云端文件来自更新版本，本次只拉取未回写'
             : (stats.isNoop && !uploaded ? '两端已完全一致' : stats.summary);
 
+        // 独立同步时光手帐与无损原图（不影响旧版排便 v2 同步兼容性）
+        final timeChanged = await const TimeSyncService().syncWebDav(
+          db: db,
+          config: config,
+          runLocalWrite: runLocalWrite,
+        );
+        if (timeChanged) anyLocalChanged = true;
+
         return SyncOutcome(
           success: true,
           message: message,

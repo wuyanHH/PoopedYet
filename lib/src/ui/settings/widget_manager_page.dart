@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,17 +8,24 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../data/database.dart';
+import '../../data/media/media_store.dart';
+import '../../domain/time_entry_calculator.dart';
 import '../../providers.dart';
 import '../../state/calendar_data.dart';
 import '../../state/settings.dart';
+import '../../state/time_journal.dart';
 import '../../theme/tokens.dart';
 import '../../widget/widget_binding.dart';
 import '../../widget/widget_deep_link_handler.dart';
 import '../../widget/widget_snapshot_service.dart';
+import '../time_journal/time_card_preview.dart';
+import '../time_journal/time_journal_page.dart';
+import '../time_journal/widget_studio_page.dart';
 import '../widgets/app_notice.dart';
 import '../widgets/pooper_avatar.dart';
 import '../widgets/settings_widgets.dart';
 import '../widgets/sheet_shell.dart';
+import '../widgets/smooth_page_route.dart';
 
 /// 桌面小组件管理页。
 ///
@@ -26,7 +35,10 @@ import '../widgets/sheet_shell.dart';
 ///
 /// 真正渲染小组件的是 Android 原生侧，本页只负责读写绑定关系。
 class WidgetManagerPage extends ConsumerStatefulWidget {
-  const WidgetManagerPage({super.key});
+  const WidgetManagerPage({super.key, this.initialTab = 0});
+
+  /// 初始页签：0 = 打卡小组件，1 = 时光主题组件。
+  final int initialTab;
 
   @override
   ConsumerState<WidgetManagerPage> createState() => _WidgetManagerPageState();
@@ -49,6 +61,15 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage>
   /// 正在发起添加请求的小组件类型（用于防连点与按钮状态反馈）。
   String? _pinningType;
 
+  /// 管理页当前页签：0 = 打卡小组件，1 = 时光主题组件。
+  int _managerTab = 0;
+
+  /// 桌面上已放置的时光小组件实例绑定列表。
+  List<Map<String, dynamic>> _timeBindings = const [];
+
+  /// 本地已缓存的时光小组件原图背景映射（`hash -> File`）。
+  Map<String, File> _mediaFiles = const {};
+
   /// 是否处于等待系统桌面添加确认回调的状态。
   bool _awaitingPinResult = false;
 
@@ -68,6 +89,7 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage>
   @override
   void initState() {
     super.initState();
+    _managerTab = widget.initialTab.clamp(0, 1);
     WidgetsBinding.instance.addObserver(this);
     _loadIncognito();
     // 进页首次拉取保持静默，避免一打开管理页就莫名弹出「已重新同步到桌面」
@@ -116,9 +138,10 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage>
     await _reload(silent: true);
     if (!mounted || !checkingPin || !_awaitingPinResult) return;
 
-    final currentBindings = _bindings ?? const <WidgetBinding>[];
-    final hasNewWidget =
-        currentBindings.any((b) => !beforeIds.contains(b.widgetId));
+    // 打卡组件与时光主题组件统一按「桌面实例 ID 差集」判断是否真正新增
+    final nowIds = await _service.listAllWidgetIds();
+    if (!mounted) return;
+    final hasNewWidget = nowIds.any((id) => !beforeIds.contains(id));
     _clearPinTracking();
 
     if (hasNewWidget) {
@@ -173,8 +196,26 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage>
     try {
       await WidgetSyncManager.sync(ref.read(databaseProvider));
       final list = await _service.listBindings();
+      List<Map<String, dynamic>> timeList = const [];
+      try {
+        const ch = MethodChannel('com.poopedyet.app/widget');
+        final raw = await ch.invokeMethod<String>('listTimeWidgetBindings');
+        if (raw != null && raw.isNotEmpty) {
+          timeList = (jsonDecode(raw) as List)
+              .whereType<Map<String, dynamic>>()
+              .toList();
+        }
+      } catch (_) {}
+      Map<String, File> localMedia = const {};
+      try {
+        localMedia = await MediaStore().listLocalFiles();
+      } catch (_) {}
       if (!mounted) return;
-      setState(() => _bindings = list);
+      setState(() {
+        _bindings = list;
+        _timeBindings = timeList;
+        _mediaFiles = localMedia;
+      });
 
       if (!silent) {
         showAppNotice(
@@ -241,6 +282,42 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage>
       child: ListView(
         padding: EdgeInsets.fromLTRB(0, 0, 0, 32 + bottomInset),
         children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+            child: SettingsSegmented<int>(
+              expanded: true,
+              options: const [
+                ('打卡小组件', 0),
+                ('时光主题组件', 1),
+              ],
+              value: _managerTab,
+              onChanged: (v) => setState(() => _managerTab = v),
+            ),
+          ),
+          if (_managerTab == 1) ...[
+            _TimeWidgetsGallery(
+              timeBindings: _timeBindings,
+              timeEntries: ref.watch(timeEntriesProvider).value ?? const <TimeEntry>[],
+              allPoopers: ref.watch(allPoopersProvider).value ?? const <Pooper>[],
+              mediaFiles: _mediaFiles,
+              onUpdateTimeBinding: (widgetId, template, entryId, skinId, displayFormat, targetDays) async {
+                const ch = MethodChannel('com.poopedyet.app/widget');
+                await ch.invokeMethod<bool>('setTimeWidgetConfig', {
+                  'widgetId': widgetId,
+                  'template': template,
+                  'entryId': entryId,
+                  'skinId': skinId,
+                  'displayFormat': displayFormat,
+                  'targetDays': targetDays ?? 0,
+                });
+                await _reload(silent: true);
+              },
+              onPinTemplate: (template) => _requestPin(_timePresetOf(template)),
+              onOpenJournal: () => Navigator.of(context).push(
+                smoothPageRoute(const TimeJournalPage()),
+              ),
+            ),
+          ] else ...[
           _IntroCard(
             onRefresh: _reload,
             refreshing: _refreshing,
@@ -378,6 +455,8 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage>
             ],
           ),
           const SizedBox(height: 8),
+            const SizedBox(height: 8),
+          ],
         ],
       ),
     );
@@ -430,9 +509,8 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage>
     try {
       // 请求前先同步最新快照并记录当前桌面组件 ID，便于回前台精确核对是否真正新增
       await WidgetSyncManager.sync(ref.read(databaseProvider));
-      final beforeList = await _service.listBindings();
+      _widgetIdsBeforePin = await _service.listAllWidgetIds();
       if (!mounted) return;
-      _widgetIdsBeforePin = {for (final b in beforeList) b.widgetId};
 
       final result = await _service.requestPin(preset.type);
       if (!mounted) return;
@@ -479,14 +557,9 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage>
     required bool wasSilentlyBlocked,
   }) async {
     final t = context.tokens;
-    final isVivo = result.isVivoOriginOs;
-    final showShortcutPerm = !isVivo && result.mayNeedShortcutPermission;
-
-    final subtitle = isVivo
-        ? 'OriginOS 系统策略仅允许原子组件库认证应用一键直添，请在桌面手动拖出（开启快捷方式权限也无法绕过）'
-        : wasSilentlyBlocked
-            ? '当前桌面未完成一键添加，请按以下步骤从桌面手动添加'
-            : '当前桌面环境不支持应用内一键添加';
+    final guide = _PinGuide.of(result, wasSilentlyBlocked: wasSilentlyBlocked);
+    final showShortcutPerm = guide.showPermButton;
+    final subtitle = guide.subtitle;
 
     await showPoopSheet<void>(
       context,
@@ -499,30 +572,15 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _GuideStepRow(
-                step: '1',
-                title: '回到手机桌面',
-                subtitle: isVivo
-                    ? '双指在桌面轻轻向内捏合，或长按桌面空白处'
-                    : '长按桌面空白处，或双指在桌面轻轻向内捏合进入编辑模式',
-              ),
-              const SizedBox(height: 10),
-              _GuideStepRow(
-                step: '2',
-                title: isVivo ? '打开「原子组件」' : '打开组件选择器',
-                subtitle: isVivo
-                    ? '点击底部原子组件 / 小组件入口'
-                    : '点击底部的「小组件 / 原子组件 / 卡片 / 窗口小工具」',
-              ),
-              const SizedBox(height: 10),
-              _GuideStepRow(
-                step: '3',
-                title: '搜索并拖出「屙了么」',
-                subtitle: isVivo
-                    ? '选择对应尺寸拖到桌面即可（放好后可在本页随时换人）'
-                    : '找到「屙了么」并选择对应尺寸拖到桌面空白位置即可生效',
-              ),
-              if (showShortcutPerm) ...[
+              for (var i = 0; i < guide.steps.length; i++) ...[
+                if (i > 0) const SizedBox(height: 10),
+                _GuideStepRow(
+                  step: '${i + 1}',
+                  title: guide.steps[i].$1,
+                  subtitle: guide.steps[i].$2,
+                ),
+              ],
+              if (guide.tip != null) ...[
                 const SizedBox(height: 14),
                 Container(
                   padding: const EdgeInsets.all(12),
@@ -531,7 +589,7 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage>
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Text(
-                    '提示：部分国产系统（如小米 HyperOS / OPPO ColorOS / 华为）默认限制应用内创建桌面组件，可尝试开启「桌面快捷方式」权限后再试。',
+                    guide.tip!,
                     style: TextStyle(
                       fontSize: 12,
                       color: t.ink2,
@@ -816,6 +874,98 @@ const _kWidgetPresets = <_WidgetPreset>[
   ),
 ];
 
+/// 时光主题 8 款固定规格组件的一键添加预设（与原生 `WidgetPinHelper` 一一对应）。
+const _kTimePresets = <String, _WidgetPreset>{
+  'love': _WidgetPreset(type: 'time_love', title: '时光 · 相恋时长 (4×2)', subtitle: '', asset: ''),
+  'love_sq': _WidgetPreset(type: 'time_love_sq', title: '时光 · 相恋时长 (2×2)', subtitle: '', asset: ''),
+  'journal': _WidgetPreset(type: 'time_journal', title: '时光 · 手帐倒数 (2×2)', subtitle: '', asset: ''),
+  'journal_wide': _WidgetPreset(type: 'time_journal_wide', title: '时光 · 手帐倒数 (4×2)', subtitle: '', asset: ''),
+  'milestone': _WidgetPreset(type: 'time_milestone', title: '时光 · 里程碑进度 (4×2)', subtitle: '', asset: ''),
+  'milestone_sq': _WidgetPreset(type: 'time_milestone_sq', title: '时光 · 里程碑进度 (2×2)', subtitle: '', asset: ''),
+  'ticket': _WidgetPreset(type: 'time_ticket', title: '时光 · 见面票根 (4×2)', subtitle: '', asset: ''),
+  'ticket_sq': _WidgetPreset(type: 'time_ticket_sq', title: '时光 · 见面票根 (2×2)', subtitle: '', asset: ''),
+};
+
+_WidgetPreset _timePresetOf(String key) =>
+    _kTimePresets[key] ?? _kTimePresets['journal']!;
+
+/// 一键添加被系统拦截或不支持时的「按品牌定制」手动添加指引。
+///
+/// 各家系统策略不同：vivo / iQOO（OriginOS）只放行接入原子组件平台的应用，
+/// 与权限无关；小米 / OPPO / 华为 / 荣耀 / 魅族则多半卡在「桌面快捷方式」权限上。
+@immutable
+class _PinGuide {
+  const _PinGuide({
+    required this.subtitle,
+    required this.steps,
+    required this.tip,
+    required this.showPermButton,
+    required this.isVivo,
+  });
+
+  final String subtitle;
+  final List<(String, String)> steps;
+  final String? tip;
+  final bool showPermButton;
+  final bool isVivo;
+
+  static _PinGuide of(
+    WidgetPinRequestResult r, {
+    required bool wasSilentlyBlocked,
+  }) {
+    final brand = r.brand == 'other' && r.isVivoOriginOs ? 'vivo' : r.brand;
+    final isVivo = brand == 'vivo';
+
+    final subtitle = isVivo
+        ? 'OriginOS 系统策略仅允许接入原子组件平台的应用一键直添，请在桌面手动拖出（开启权限也无法绕过）'
+        : wasSilentlyBlocked
+            ? '当前桌面未完成一键添加，请按以下步骤从桌面手动添加'
+            : '当前桌面环境不支持应用内一键添加';
+
+    final steps = switch (brand) {
+      'vivo' => const [
+          ('回到手机桌面', '双指在桌面轻轻向内捏合，或长按桌面空白处'),
+          ('打开「原子组件」', '点击底部「原子组件 / 小组件」入口'),
+          ('搜索并拖出「屙了么」', '选择对应尺寸拖到桌面即可（放好后可在本页随时换人）'),
+        ],
+      'xiaomi' => const [
+          ('回到手机桌面', '长按桌面空白处，或双指捏合进入编辑模式'),
+          ('打开「小工具」', '点击底部「小工具 / 小部件」'),
+          ('搜索并拖出「屙了么」', '选择对应尺寸拖到桌面空白位置即可生效'),
+        ],
+      'huawei' || 'honor' => const [
+          ('回到手机桌面', '双指在桌面向内捏合，或长按桌面空白处'),
+          ('打开「窗口小工具」', '点击底部「窗口小工具 / 服务卡片」'),
+          ('搜索并拖出「屙了么」', '选择对应尺寸添加到桌面即可'),
+        ],
+      _ => const [
+          ('回到手机桌面', '长按桌面空白处，或双指在桌面轻轻向内捏合进入编辑模式'),
+          ('打开组件选择器', '点击底部的「小组件 / 小工具 / 卡片 / 窗口小工具」'),
+          ('搜索并拖出「屙了么」', '找到「屙了么」并选择对应尺寸拖到桌面空白位置即可生效'),
+        ],
+    };
+
+    final tip = switch (brand) {
+      'xiaomi' =>
+        '小米 HyperOS / MIUI：进入「应用详情 → 权限管理 → 桌面快捷方式」设为「允许」，返回后再点一次「添加到桌面」，多数机型即可一键添加。',
+      'oppo' =>
+        'OPPO / 一加 / realme（ColorOS）：进入「应用详情 → 权限」，把「桌面快捷方式 / 创建桌面快捷方式」设为允许后重试。',
+      'huawei' || 'honor' =>
+        '华为 / 荣耀：进入「应用详情 → 权限」开启「桌面快捷方式」后重试；若仍无反应，请按上面步骤从「窗口小工具」手动添加。',
+      'meizu' => '魅族 Flyme：进入「应用详情 → 权限管理」开启「桌面快捷方式」后重试。',
+      _ => null,
+    };
+
+    return _PinGuide(
+      subtitle: subtitle,
+      steps: steps,
+      tip: tip,
+      showPermButton: tip != null,
+      isVivo: isVivo,
+    );
+  }
+}
+
 /// 一张「预览图 + 名称 + 添加到桌面」卡片。
 class _WidgetPreviewCard extends StatelessWidget {
   const _WidgetPreviewCard({
@@ -1024,5 +1174,682 @@ class _IntroCard extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+/// 4 款可自由拖动调整大小的时光主题桌面小组件画廊（实时复用 `TimeCardPreview` 与桌面 1:1 对齐）。
+class _TimeWidgetsGallery extends StatelessWidget {
+  const _TimeWidgetsGallery({
+    required this.timeBindings,
+    required this.timeEntries,
+    required this.allPoopers,
+    required this.mediaFiles,
+    required this.onUpdateTimeBinding,
+    required this.onPinTemplate,
+    required this.onOpenJournal,
+  });
+
+  final List<Map<String, dynamic>> timeBindings;
+  final List<TimeEntry> timeEntries;
+  final List<Pooper> allPoopers;
+  final Map<String, File> mediaFiles;
+  final Future<void> Function(
+    int widgetId,
+    String template,
+    String entryId,
+    String skinId,
+    String displayFormat,
+    int? targetDays,
+  ) onUpdateTimeBinding;
+  final ValueChanged<String> onPinTemplate;
+  final VoidCallback onOpenJournal;
+
+  static const _items = <(String id, String title, String sizeLabel, String desc, String wideKey, String squareKey)>[
+    (
+      'love',
+      '相恋时光卡',
+      '默认 4×2 / 2×2 · 支持自由缩放与切换风格',
+      '双人头像与日期胶囊，实时展示相恋天数、下个里程碑小卡与阶段进度条',
+      'love',
+      'love_sq',
+    ),
+    (
+      'journal',
+      '手帐倒数卡',
+      '默认 4×2 / 2×2 · 支持重要日子/第N天',
+      '和纸胶带手帐风，方卡居中竖排、宽卡左右横排，万能适配正数与倒数',
+      'journal_wide',
+      'journal',
+    ),
+    (
+      'milestone',
+      '里程碑进度卡',
+      '默认 4×2 / 2×2 · 支持重要日子/第N天',
+      '可直接绑定生日、恋爱日等重要日子，支持为单个小组件独立指定 10,000 天等目标',
+      'milestone',
+      'milestone_sq',
+    ),
+    (
+      'ticket',
+      '见面票根卡',
+      '默认 4×2 / 2×2 · 仅绑定见面记录',
+      '真半圆撕口票根，专属新式蓝票（二维码）/老式红票（圆章+条码）/登机牌（航线与条码）',
+      'ticket',
+      'ticket_sq',
+    ),
+  ];
+
+  static String _skinName(String id) => switch (id) {
+        '' => '跟随事件默认',
+        'follow_app' => '跟随主题',
+        'paper' => '暖纸',
+        'rose' => '晚霞',
+        'matcha' => '抹茶',
+        'starry' => '星夜',
+        'glass' => '磨砂',
+        'photo' => '原图',
+        'love_letter' => '情书邮戳',
+        'love_vinyl' => '黑胶情歌',
+        'journal_calendar' => '撕页日历',
+        'milestone_odometer' => '机械里程表',
+        'ticket_modern' => '新式蓝票',
+        'ticket_vintage' => '老式红票',
+        'ticket_boarding' => '登机牌',
+        _ => id,
+      };
+
+  TimeEntry _sampleForTemplate(String template) {
+    final allowedKinds = allowedKindsForTemplate(template);
+    if (template == 'milestone') {
+      for (final e in timeEntries) {
+        if (e.kind == 'milestone' || (e.kind == 'event' && (e.targetDays ?? 0) > 0)) {
+          return e;
+        }
+      }
+    }
+    for (final e in timeEntries) {
+      if (allowedKinds.contains(e.kind)) return e;
+    }
+    final now = DateTime.now();
+    final nowMs = now.millisecondsSinceEpoch;
+    return switch (template) {
+      'love' => TimeEntry(
+          id: 'sample_love',
+          title: '我们在一起',
+          kind: 'event',
+          calendarType: 'solar',
+          anchorDate: formatIsoDate(addCivilDays(now, -261)),
+          lunarIsLeap: false,
+          repeatRule: 'none',
+          includeStartDay: true,
+          displayFormat: 'ymd',
+          isPinned: true,
+          sortOrder: 0,
+          createdAt: now,
+          updatedAtMs: nowMs,
+          widgetStyleJson: const TimeWidgetStyle(template: 'love', skinId: 'rose').toJsonString(),
+        ),
+      'milestone' => TimeEntry(
+          id: 'sample_ms',
+          title: '出生满 10,000 天',
+          kind: 'milestone',
+          calendarType: 'solar',
+          anchorDate: '2001-06-15',
+          targetDays: 10000,
+          lunarIsLeap: false,
+          repeatRule: 'none',
+          includeStartDay: true,
+          displayFormat: 'days',
+          isPinned: false,
+          sortOrder: 0,
+          createdAt: now,
+          updatedAtMs: nowMs,
+          widgetStyleJson: const TimeWidgetStyle(template: 'milestone', skinId: 'paper').toJsonString(),
+        ),
+      'ticket' => TimeEntry(
+          id: 'sample_ticket',
+          title: '见面重逢',
+          kind: 'meeting',
+          calendarType: 'solar',
+          anchorDate: formatIsoDate(addCivilDays(now, -14)),
+          lastMetDate: formatIsoDate(addCivilDays(now, -2)),
+          nextMeetDate: formatIsoDate(addCivilDays(now, 3)),
+          locationNote: '北京 ⇄ 曲靖',
+          lunarIsLeap: false,
+          repeatRule: 'none',
+          includeStartDay: false,
+          displayFormat: 'days',
+          isPinned: false,
+          sortOrder: 0,
+          createdAt: now,
+          updatedAtMs: nowMs,
+          widgetStyleJson: const TimeWidgetStyle(
+            template: 'ticket',
+            skinId: 'ticket_modern',
+            extras: TimeEntryExtras(trainNo: 'G520', seatNote: '二等座 · 靠窗'),
+          ).toJsonString(),
+        ),
+      _ => TimeEntry(
+          id: 'sample_journal',
+          title: '她的生日',
+          kind: 'event',
+          calendarType: 'solar',
+          anchorDate: formatIsoDate(addCivilDays(now, 31)),
+          lunarIsLeap: false,
+          repeatRule: 'yearly',
+          includeStartDay: true,
+          displayFormat: 'days',
+          isPinned: false,
+          sortOrder: 0,
+          createdAt: now,
+          updatedAtMs: nowMs,
+          widgetStyleJson: const TimeWidgetStyle(template: 'journal', skinId: 'paper').toJsonString(),
+        ),
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.tokens;
+    final pooperMap = {for (final p in allPoopers) p.id: p};
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: t.brandSoft.withValues(alpha: 0.65),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: t.brand.withValues(alpha: 0.3)),
+            ),
+            child: Row(
+              children: [
+                Icon(LucideIcons.sparkles, size: 18, color: t.brandInk),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    '4 款主题均提供 4×2 / 2×2 双默认规格，支持桌面自由缩放、随时切换展示风格与 0 压缩双尺寸原图云同步。',
+                    style: TextStyle(fontSize: 12, color: t.ink2, height: 1.4),
+                  ),
+                ),
+                TextButton(
+                  onPressed: onOpenJournal,
+                  child: Text(
+                    '去管理',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: t.brandInk),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          if (timeBindings.isNotEmpty) ...[
+            Text(
+              '桌面上已放置的时光组件 (${timeBindings.length})',
+              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: t.ink2),
+            ),
+            const SizedBox(height: 8),
+            SettingsCard(
+              children: [
+                for (final b in timeBindings)
+                  SettingsRow(
+                    leading: LucideIcons.heart,
+                    title: '${b['templateLabel'] ?? '时光组件'} #${b['widgetId']}',
+                    subtitle: () {
+                      final entryTitle = (b['entryTitle'] as String? ?? '').trim();
+                      final td = (b['targetDays'] as num?)?.toInt() ?? 0;
+                      final targetSuffix =
+                          b['template'] == 'milestone' && td > 0 ? ' · 目标 $td 天' : '';
+                      return entryTitle.isNotEmpty
+                          ? '绑定：$entryTitle$targetSuffix'
+                          : '跟随默认合法事件$targetSuffix · 点此切换';
+                    }(),
+                    trailing: const SettingsChevron(),
+                    onTap: () => _pickEntryForBinding(context, b),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 14),
+          ],
+          for (final item in _items) ...[
+            () {
+              final sample = _sampleForTemplate(item.$1);
+              final defaultSkin = item.$1 == 'love'
+                  ? 'rose'
+                  : (item.$1 == 'ticket' ? 'ticket_modern' : 'paper');
+              final parsed = TimeWidgetStyle.parse(
+                sample.widgetStyleJson,
+                defaultTemplate: item.$1,
+              );
+              final previewStyle = normalizeTimeWidgetStyle(
+                kind: sample.kind,
+                style: parsed.copyWith(
+                  template: item.$1,
+                  skinId: sample.id.startsWith('sample_') ? defaultSkin : parsed.skinId,
+                ),
+                memberCount: decodeMemberIds(sample.memberIdsJson).length,
+              );
+              final linked = decodeMemberIds(sample.memberIdsJson)
+                  .map((id) => pooperMap[id])
+                  .whereType<Pooper>()
+                  .toList();
+              final isWide = item.$1 != 'journal';
+              return Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: t.surface,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: t.line),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(item.$2, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: t.ink)),
+                              const SizedBox(height: 2),
+                              Text(item.$3, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: t.brandInk)),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: FilledButton.tonal(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: t.brandSoft,
+                              foregroundColor: t.brandInk,
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              minimumSize: const Size(0, 32),
+                            ),
+                            onPressed: () => onPinTemplate(item.$5),
+                            child: const Text('添加 4×2 宽卡', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: t.brandInk,
+                              side: BorderSide(color: t.brand.withValues(alpha: 0.45)),
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              minimumSize: const Size(0, 32),
+                            ),
+                            onPressed: () => onPinTemplate(item.$6),
+                            child: const Text('添加 2×2 方卡', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    () {
+                      final bgHash = previewStyle.bgMediaHash;
+                      final bgFile = (bgHash != null && bgHash.isNotEmpty)
+                          ? mediaFiles[bgHash]
+                          : null;
+                      final card = TimeCardPreview(
+                        entry: sample,
+                        style: previewStyle,
+                        linkedPoopers: linked,
+                        bgFile: bgFile,
+                        isWide: isWide,
+                        width: isWide ? 304 : 162,
+                        height: 148,
+                      );
+                      final needsBackdrop =
+                          previewStyle.skinId == 'glass' || item.$1 == 'ticket';
+                      if (!needsBackdrop) return Center(child: card);
+                      return Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 10),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(16),
+                          gradient: LinearGradient(
+                            colors: t.isDark
+                                ? const [Color(0xFF1F2B38), Color(0xFF2D2433), Color(0xFF1B2E2B)]
+                                : const [Color(0xFFCDE0F0), Color(0xFFEBD9D3), Color(0xFFD2E5DC)],
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                          ),
+                        ),
+                        child: Center(child: card),
+                      );
+                    }(),
+                    const SizedBox(height: 10),
+                    Text(item.$4, style: TextStyle(fontSize: 11.5, color: t.ink3, height: 1.4)),
+                  ],
+                ),
+              );
+            }(),
+            const SizedBox(height: 12),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Future<void> _pickEntryForBinding(
+    BuildContext context,
+    Map<String, dynamic> binding,
+  ) async {
+    final widgetId = (binding['widgetId'] as num?)?.toInt();
+    if (widgetId == null) return;
+    // 支持用户随时切换组件风格（相恋 / 倒数 / 进度 / 票根）
+    var slotTemplate = (binding['template'] as String?) ?? 'journal';
+    var selectedEntryId = (binding['entryId'] as String?) ?? '';
+    var selectedSkin = (binding['skinId'] as String?) ?? '';
+    var selectedFormat = (binding['displayFormat'] as String?) ?? '';
+    var selectedTargetDays = ((binding['targetDays'] as num?)?.toInt() ?? 0).clamp(0, 365000);
+    final customTargetCtrl = TextEditingController(
+      text: selectedTargetDays > 0 ? '$selectedTargetDays' : '',
+    );
+
+    const templateOptions = [
+      ('love', '相恋'),
+      ('journal', '倒数'),
+      ('milestone', '进度'),
+      ('ticket', '票根'),
+    ];
+    const formats = [
+      ('', '跟随事件'),
+      ('days', '纯天数'),
+      ('ymd', '年·月·天'),
+      ('dh', '天+小时'),
+    ];
+    const targetPresets = [
+      (0, '跟随事件'),
+      (520, '520天'),
+      (1000, '1000天'),
+      (1314, '1314天'),
+      (10000, '10000天'),
+      (30000, '30000天'),
+    ];
+
+    String labelOfTpl(String tpl) => switch (tpl) {
+          'love' => '相恋时光卡',
+          'milestone' => '里程碑进度卡',
+          'ticket' => '见面票根卡',
+          _ => '手帐倒数卡',
+        };
+
+    try {
+      await showPoopSheet<void>(
+        context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            final t = ctx.tokens;
+            final allowedKinds = allowedKindsForTemplate(slotTemplate);
+            final eligibleEntries =
+                timeEntries.where((e) => allowedKinds.contains(e.kind)).toList();
+            final allowedSkins = ['', ...allowedSkinsForTemplate(slotTemplate)];
+            final supportsFormat = supportsDisplayFormatForTemplate(slotTemplate);
+            final supportsTargetDays =
+                supportsTargetDaysOverrideForTemplate(slotTemplate);
+
+            bool entryHasPhoto(String entryId) {
+              if (entryId.isEmpty) return false;
+              final found =
+                  eligibleEntries.where((e) => e.id == entryId).firstOrNull;
+              if (found == null) return false;
+              final hash =
+                  TimeWidgetStyle.parse(found.widgetStyleJson).bgMediaHash;
+              if (hash == null || hash.isEmpty) return false;
+              final file = mediaFiles[hash];
+              return file != null && file.existsSync();
+            }
+
+            if (selectedEntryId.isNotEmpty &&
+                !eligibleEntries.any((e) => e.id == selectedEntryId)) {
+              selectedEntryId =
+                  eligibleEntries.isNotEmpty ? eligibleEntries.first.id : '';
+            }
+            if (!allowedSkins.contains(selectedSkin)) selectedSkin = '';
+            if (selectedSkin == 'photo' && !entryHasPhoto(selectedEntryId)) {
+              selectedSkin = '';
+            }
+
+            return SheetShell(
+              title: '定制${labelOfTpl(slotTemplate)} #$widgetId',
+              scrollable: true,
+              bottomBar: FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: t.brandFill,
+                  foregroundColor: Colors.white,
+                  minimumSize: const Size.fromHeight(44),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                onPressed: () async {
+                  final safeSkin = (selectedSkin == 'photo' && !entryHasPhoto(selectedEntryId))
+                      ? ''
+                      : selectedSkin;
+                  Navigator.of(ctx).pop();
+                  await onUpdateTimeBinding(
+                    widgetId,
+                    slotTemplate,
+                    selectedEntryId,
+                    safeSkin,
+                    supportsFormat ? selectedFormat : '',
+                    supportsTargetDays ? selectedTargetDays : null,
+                  );
+                },
+                child: const Text(
+                  '保存并应用到桌面',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                ),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('组件风格（随时可切换）', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: t.ink2)),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        for (final opt in templateOptions)
+                          ChoiceChip(
+                            label: Text(opt.$2),
+                            selected: slotTemplate == opt.$1,
+                            selectedColor: t.brandSoft,
+                            onSelected: (_) => setSheetState(() {
+                              slotTemplate = opt.$1;
+                            }),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Text('氛围皮肤（仅展示当前模板可用主题）', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: t.ink2)),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        for (final sk in allowedSkins)
+                          () {
+                            final missingPhoto =
+                                sk == 'photo' && !entryHasPhoto(selectedEntryId);
+                            return ChoiceChip(
+                              label: Text(missingPhoto ? '原图(未设)' : _skinName(sk)),
+                              selected: selectedSkin == sk,
+                              selectedColor: t.brandSoft,
+                              onSelected: (_) {
+                                if (missingPhoto) {
+                                  final target = eligibleEntries
+                                      .where((e) => e.id == selectedEntryId)
+                                      .firstOrNull;
+                                  showDialog<void>(
+                                    context: ctx,
+                                    builder: (dCtx) => AlertDialog(
+                                      title: const Text('尚未设置原图背景'),
+                                      content: const Text(
+                                        '该日子还未设置原图背景，需先进入装扮台挑选并裁剪 4×2 / 2×2 原图，桌面才会生效。',
+                                      ),
+                                      actions: [
+                                        TextButton(
+                                          onPressed: () => Navigator.of(dCtx).pop(),
+                                          child: const Text('取消'),
+                                        ),
+                                        FilledButton(
+                                          onPressed: target == null
+                                              ? null
+                                              : () {
+                                                  Navigator.of(dCtx).pop();
+                                                  Navigator.of(ctx).pop();
+                                                  Navigator.of(context).push(
+                                                    smoothPageRoute(
+                                                      WidgetStudioPage(
+                                                        entry: target,
+                                                        autoPickPhoto: true,
+                                                        sourceWidgetId: widgetId,
+                                                      ),
+                                                    ),
+                                                  );
+                                                },
+                                          child: const Text('去设置原图'),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                  return;
+                                }
+                                setSheetState(() => selectedSkin = sk);
+                              },
+                            );
+                          }(),
+                      ],
+                    ),
+                    if (supportsFormat) ...[
+                      const SizedBox(height: 12),
+                      Text('展示格式', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: t.ink2)),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          for (final fm in formats)
+                            ChoiceChip(
+                              label: Text(fm.$2),
+                              selected: selectedFormat == fm.$1,
+                              selectedColor: t.brandSoft,
+                              onSelected: (_) => setSheetState(() => selectedFormat = fm.$1),
+                            ),
+                        ],
+                      ),
+                    ],
+                    if (supportsTargetDays) ...[
+                      const SizedBox(height: 12),
+                      Text('目标天数（小组件独立视角）', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: t.ink2)),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          for (final preset in targetPresets)
+                            ChoiceChip(
+                              label: Text(preset.$2),
+                              selected: selectedTargetDays == preset.$1,
+                              selectedColor: t.brandSoft,
+                              onSelected: (_) => setSheetState(() {
+                                selectedTargetDays = preset.$1;
+                                customTargetCtrl.text = preset.$1 > 0 ? '${preset.$1}' : '';
+                              }),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: customTargetCtrl,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                        onChanged: (raw) => setSheetState(() {
+                          final parsed = int.tryParse(raw.trim());
+                          selectedTargetDays = (parsed != null && parsed > 0)
+                              ? parsed.clamp(1, 365000)
+                              : 0;
+                        }),
+                        decoration: InputDecoration(
+                          hintText: '或输入自定义天数（留空跟随事件）',
+                          suffixText: '天',
+                          isDense: true,
+                          filled: true,
+                          fillColor: t.surface,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide(color: t.line),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide(color: t.line),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide(color: t.brandFill, width: 1.4),
+                          ),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    Text('展示事件（仅列出匹配该组件的日子）', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: t.ink2)),
+                    const SizedBox(height: 6),
+                    if (eligibleEntries.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        child: Text(
+                          slotTemplate == 'ticket'
+                              ? '还没有「见面记录」，请先去「时光手帐」添加一个。'
+                              : (slotTemplate == 'milestone'
+                                  ? '还没有「重要日子」或「第N天目标」，请先去「时光手帐」添加一个。'
+                                  : '还没有匹配的日子，请先去「时光手帐」添加一个。'),
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 13, color: t.ink3),
+                        ),
+                      )
+                    else
+                      for (final e in eligibleEntries)
+                        ListTile(
+                          dense: true,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                          title: Text(e.title, style: const TextStyle(fontWeight: FontWeight.w700)),
+                          subtitle: Text(
+                            slotTemplate == 'milestone'
+                                ? '基准 ${e.anchorDate}${(e.targetDays ?? 0) > 0 ? ' · ${e.targetDays}天目标' : ' · 自动里程碑'}'
+                                : e.anchorDate,
+                          ),
+                          trailing: selectedEntryId == e.id
+                              ? Icon(LucideIcons.check, color: t.brandInk)
+                              : null,
+                          onTap: () => setSheetState(() {
+                            selectedEntryId = e.id;
+                            if (selectedSkin == 'photo' && !entryHasPhoto(e.id)) {
+                              selectedSkin = '';
+                            }
+                          }),
+                        ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      );
+    } finally {
+      customTargetCtrl.dispose();
+    }
   }
 }

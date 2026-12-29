@@ -92,3 +92,52 @@ CREATE TABLE IF NOT EXISTS sync_inflight (
   seq INTEGER PRIMARY KEY,
   created_at INTEGER NOT NULL
 );
+
+-- 8. 时光手帐表（纪念日 / 第 N 天里程碑 / 见面记录）
+CREATE TABLE IF NOT EXISTS time_entries (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'event',
+  calendar_type TEXT NOT NULL DEFAULT 'solar',
+  anchor_date TEXT NOT NULL,
+  anchor_time TEXT,
+  lunar_year INTEGER,
+  lunar_month INTEGER,
+  lunar_day INTEGER,
+  lunar_is_leap INTEGER NOT NULL DEFAULT 0,
+  repeat_rule TEXT NOT NULL DEFAULT 'none',
+  include_start_day INTEGER NOT NULL DEFAULT 1,
+  target_days INTEGER,
+  auto_milestones_json TEXT,
+  last_met_date TEXT,
+  next_meet_date TEXT,
+  location_note TEXT,
+  member_ids_json TEXT,
+  display_format TEXT NOT NULL DEFAULT 'days',
+  is_pinned INTEGER NOT NULL DEFAULT 0,
+  widget_style_json TEXT,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  seq INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS ix_d1_time_entries_seq ON time_entries (seq);
+
+-- 9. 无损原图媒体元信息表（R2 优先；未开 R2 时自动使用下方 512KB BLOB 分片兜底）
+CREATE TABLE IF NOT EXISTS sync_media_meta (
+  hash TEXT PRIMARY KEY,
+  mime_type TEXT NOT NULL,
+  total_bytes INTEGER NOT NULL,
+  total_chunks INTEGER NOT NULL,
+  storage TEXT NOT NULL, -- 'r2' | 'd1_chunks'
+  created_at INTEGER NOT NULL
+);
+
+-- 10. 无损原图 D1 分片存储表（单片 <= 512KB 原始二进制 BLOB）
+CREATE TABLE IF NOT EXISTS sync_media_chunks (
+  hash TEXT NOT NULL,
+  chunk_index INTEGER NOT NULL,
+  data BLOB NOT NULL,
+  PRIMARY KEY (hash, chunk_index)
+);

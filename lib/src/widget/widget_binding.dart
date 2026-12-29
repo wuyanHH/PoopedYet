@@ -12,6 +12,7 @@ class WidgetPinRequestResult {
     required this.requested,
     this.manufacturer = '',
     this.launcherPackage = '',
+    this.brand = 'other',
     this.isVivoOriginOs = false,
     this.mayNeedShortcutPermission = false,
   });
@@ -26,6 +27,8 @@ class WidgetPinRequestResult {
         requested: raw['requested'] as bool? ?? false,
         manufacturer: raw['manufacturer'] as String? ?? '',
         launcherPackage: raw['launcherPackage'] as String? ?? '',
+        brand: raw['brand'] as String? ??
+            ((raw['isVivoOriginOs'] as bool? ?? false) ? 'vivo' : 'other'),
         isVivoOriginOs: raw['isVivoOriginOs'] as bool? ?? false,
         mayNeedShortcutPermission:
             raw['mayNeedShortcutPermission'] as bool? ?? false,
@@ -45,6 +48,10 @@ class WidgetPinRequestResult {
 
   /// 当前默认桌面包名。
   final String launcherPackage;
+
+  /// 归一化品牌：vivo / xiaomi / oppo / huawei / honor / meizu / samsung / other。
+  /// 原生侧同时参考厂商名、品牌名与桌面包名识别（iQOO、Redmi、一加、realme 等归入母品牌）。
+  final String brand;
 
   /// 是否为 vivo / iQOO（OriginOS），其系统策略仅允许原子组件库认证应用直添，与快捷方式权限无关。
   final bool isVivoOriginOs;
@@ -150,17 +157,45 @@ class WidgetBindingService {
   ///
   /// 返回结构化结果，便于上层区分「系统不支持」「发起成功但被 ROM 静默拦截」等场景，
   /// 并在必要时引导用户手动添加或前往系统权限页开启「桌面快捷方式」。
-  Future<WidgetPinRequestResult> requestPin(String type) async {
+  ///
+  /// [type] 取值：`small` / `medium` / `large`（打卡组件）与
+  /// `time_love` / `time_journal` / `time_milestone` / `time_ticket`（时光主题组件）。
+  Future<WidgetPinRequestResult> requestPin(String type, {String? entryId}) async {
     try {
       final raw = await _channel.invokeMethod<Object?>(
         'requestPinWidget',
-        {'type': type},
+        {'type': type, 'entryId': ?entryId},
       );
       return WidgetPinRequestResult.fromRaw(raw);
     } catch (e) {
       if (kDebugMode) debugPrint('[WIDGET-BINDING] 请求固定小组件失败: $e');
       return const WidgetPinRequestResult(supported: false, requested: false);
     }
+  }
+
+  /// 桌面上「所有」已放置小组件的实例 ID（打卡组件 + 时光主题组件）。
+  ///
+  /// 一键添加前后各取一次做差集，即可精确判断桌面是否真的新增了组件，
+  /// 用来识别「requestPinAppWidget 返回 true 却被 ROM 静默吞掉」的情况。
+  Future<Set<int>> listAllWidgetIds() async {
+    final ids = <int>{
+      for (final b in await listBindings()) b.widgetId,
+    };
+    try {
+      final raw = await _channel.invokeMethod<String>('listTimeWidgetBindings');
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is List) {
+          for (final m in decoded.whereType<Map>()) {
+            final id = (m['widgetId'] as num?)?.toInt();
+            if (id != null) ids.add(id);
+          }
+        }
+      }
+    } catch (e) {
+      if (kDebugMode) debugPrint('[WIDGET-BINDING] 读取时光小组件列表失败（可忽略）: $e');
+    }
+    return ids;
   }
 
   /// 打开本应用的系统应用详情页（用于引导用户开启「桌面快捷方式」等权限）。

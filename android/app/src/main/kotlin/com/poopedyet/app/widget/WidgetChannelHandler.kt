@@ -1,6 +1,7 @@
 package com.poopedyet.app.widget
 
 import android.content.Context
+import com.poopedyet.app.SecureStoreHelper
 import com.poopedyet.app.service.PoopLiveService
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -60,6 +61,68 @@ object WidgetChannelHandler {
                 }
                 WidgetDataProvider.triggerUpdateAll(context)
                 result.success(true)
+                return true
+            }
+
+            "listTimeWidgetBindings" -> {
+                result.success(WidgetDataProvider.buildTimeBindingsJson(context).toString())
+                return true
+            }
+
+            "setTimeWidgetConfig" -> {
+                val widgetId = call.argument<Int>("widgetId")
+                val entryId = call.argument<String>("entryId") ?: ""
+                val template = call.argument<String>("template") ?: "journal"
+                val skinId = call.argument<String>("skinId") ?: ""
+                val displayFormat = call.argument<String>("displayFormat") ?: ""
+                val targetDays = (call.argument<Number>("targetDays")?.toInt() ?: 0).coerceAtLeast(0)
+                if (widgetId == null) {
+                    result.error("INVALID_ARG", "widgetId is null", null)
+                    return true
+                }
+                val safeSkin = TimeWidgetContract.sanitizeSkin(template, skinId, allowEmpty = true)
+                val cfg = JSONObject().apply {
+                    put("entryId", entryId)
+                    put("template", template)
+                    if (safeSkin.isNotEmpty()) put("skinId", safeSkin)
+                    if (TimeWidgetContract.supportsDisplayFormat(template) && displayFormat.isNotEmpty()) {
+                        put("displayFormat", displayFormat)
+                    }
+                    if (TimeWidgetContract.supportsTargetDaysOverride(template) && targetDays > 0) {
+                        put("targetDays", targetDays)
+                    }
+                }
+                WidgetDataProvider.setTimeWidgetConfig(context, widgetId, cfg)
+                WidgetDataProvider.triggerUpdateWidget(context, widgetId)
+                result.success(true)
+                return true
+            }
+
+            "scheduleTimeReminders" -> {
+                val remindersJson = call.argument<String>("remindersJson") ?: "[]"
+                TimeReminderScheduler.rescheduleAll(context, remindersJson)
+                result.success(true)
+                return true
+            }
+
+            "pinTimeWidget" -> {
+                // 兼容旧调用：仍返回 bool；新代码请改用 requestPinWidget(type = time_xxx) 拿结构化结果
+                val template = call.argument<String>("template") ?: "journal"
+                val entryId = call.argument<String>("entryId") ?: ""
+                val r = WidgetPinHelper.request(context, "time_$template", entryId)
+                result.success(r["supported"] == true && r["requested"] == true)
+                return true
+            }
+
+            "encryptSecret" -> {
+                val value = call.argument<String>("value") ?: ""
+                result.success(SecureStoreHelper.encrypt(value))
+                return true
+            }
+
+            "decryptSecret" -> {
+                val value = call.argument<String>("value") ?: ""
+                result.success(SecureStoreHelper.decrypt(value))
                 return true
             }
 

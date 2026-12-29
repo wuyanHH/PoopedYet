@@ -7,9 +7,11 @@ import '../../calendar/calendar_math.dart';
 import '../../calendar/layout.dart';
 import '../../data/database.dart';
 import '../../data/queries.dart';
+import '../../domain/time_entry_calculator.dart';
 import '../../state/calendar_data.dart';
 import '../../state/calendar_view.dart';
 import '../../state/settings.dart';
+import '../../state/time_journal.dart';
 import '../../theme/tokens.dart';
 import '../records/backfill_sheet.dart';
 import '../widgets/rolling_number_text.dart';
@@ -421,6 +423,15 @@ class _MonthPage extends ConsumerWidget {
       monthAnchor.month,
       settings.weekStart,
     );
+    final timeEntries = settings.showTimeJournalOnCalendar
+        ? (ref.watch(timeEntriesProvider).value ?? const <TimeEntry>[])
+        : const <TimeEntry>[];
+    final timeMarkerDays = timeEntries.isEmpty
+        ? const <String>{}
+        : {
+            for (final d in days)
+              if (matchCalendarDayMarkers(timeEntries, d).isNotEmpty) dayKey(d),
+          };
 
     return RepaintBoundary(
       child: Container(
@@ -434,6 +445,7 @@ class _MonthPage extends ConsumerWidget {
           holidays: holidays,
           today: today,
           weekMode: false,
+          timeMarkerDays: timeMarkerDays,
           onSelectDay: onSelectDay,
           onLongPressDay: onLongPressDay,
         ),
@@ -470,6 +482,15 @@ class _WeekPage extends ConsumerWidget {
       (i) => addDays(weekFirst, i),
       growable: false,
     );
+    final timeEntries = settings.showTimeJournalOnCalendar
+        ? (ref.watch(timeEntriesProvider).value ?? const <TimeEntry>[])
+        : const <TimeEntry>[];
+    final timeMarkerDays = timeEntries.isEmpty
+        ? const <String>{}
+        : {
+            for (final d in days)
+              if (matchCalendarDayMarkers(timeEntries, d).isNotEmpty) dayKey(d),
+          };
 
     return RepaintBoundary(
       child: Container(
@@ -483,6 +504,7 @@ class _WeekPage extends ConsumerWidget {
           holidays: holidays,
           today: today,
           weekMode: true,
+          timeMarkerDays: timeMarkerDays,
           onSelectDay: onSelectDay,
           onLongPressDay: onLongPressDay,
         ),

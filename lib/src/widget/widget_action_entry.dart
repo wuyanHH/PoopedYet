@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/database.dart';
 import '../data/record_actions.dart';
+import '../data/security/credential_cipher.dart';
 import '../data/sync/sync_service.dart';
 import 'widget_snapshot_service.dart';
 
@@ -77,9 +78,10 @@ void runWidgetActionEntrypoint() {
 
         SharedPreferences? prefs;
         try {
-          // 先重载跨进程 SharedPreferences，确保快照与云同步读到最新的隐私模式/周起始日等配置
+          // 先重载跨进程 SharedPreferences 并预热凭据缓存，确保快照与云同步读到最新配置
           prefs = await SharedPreferences.getInstance();
           await prefs.reload();
+          await CredentialCipher.hydrate(prefs);
           db ??= AppDatabase();
           await _performAction(db, args);
         } catch (e) {

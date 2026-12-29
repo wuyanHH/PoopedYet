@@ -11,10 +11,14 @@ import '../../data/database.dart';
 import '../../providers.dart';
 import '../../state/calendar_data.dart';
 import '../../state/calendar_view.dart';
+import '../../state/settings.dart';
+import '../../state/time_journal.dart';
 import '../../theme/tokens.dart';
 import '../calendar/swipe_to_navigate.dart';
+import '../time_journal/time_entry_detail_page.dart';
 import '../widgets/brand_widgets.dart';
 import '../widgets/manual_sync_helper.dart';
+import '../widgets/smooth_page_route.dart';
 import 'backfill_sheet.dart';
 import 'create_record_sheet.dart';
 import 'record_card.dart';
@@ -94,6 +98,11 @@ class _DaySectionState extends ConsumerState<DaySection> {
     final holidays =
         ref.watch(holidaysProvider).value ?? const <String, Holiday>{};
     final holiday = holidays[dayKey(day)];
+    final showTimeOnCal =
+        ref.watch(settingsProvider.select((s) => s.showTimeJournalOnCalendar));
+    final dayMarkers = showTimeOnCal
+        ? ref.watch(dayTimeMarkersProvider(day))
+        : const [];
 
     final dayPageKey = ValueKey(
       'day_page_${day.year}_${day.month}_${day.day}',
@@ -197,7 +206,44 @@ class _DaySectionState extends ConsumerState<DaySection> {
 
               const SizedBox(width: 8),
 
-              // 右侧：打卡次数统计胶囊（列表上方的回到今天按钮已收敛至主页全局悬浮按钮）
+              // 右侧：当天纪念日轻量胶囊（如有）+ 打卡次数统计胶囊
+              if (dayMarkers.isNotEmpty) ...[
+                GestureDetector(
+                  onTap: () => Navigator.of(context).push(
+                    smoothPageRoute(
+                      TimeEntryDetailPage(entryId: dayMarkers.first.entry.id),
+                    ),
+                  ),
+                  child: Container(
+                    margin: const EdgeInsets.only(right: 6),
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: t.brandSoft,
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(LucideIcons.heart, size: 10, color: t.brandInk),
+                        const SizedBox(width: 4),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 96),
+                          child: Text(
+                            dayMarkers.first.shortBadge,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: t.brandInk,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
               _CountPill(count: records.length),
             ],
           ),

@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'src/app.dart';
 import 'src/calendar/calendar_math.dart';
+import 'src/data/security/credential_cipher.dart';
 import 'src/legal/third_party_licenses.dart';
 import 'src/state/calendar_data.dart';
 import 'src/state/calendar_view.dart';
@@ -39,8 +40,9 @@ Future<void> main() async {
   // 设置页的「开源许可」才能列出来（OFL 要求随分发附上）。
   registerThirdPartyLicenses();
 
-  // 同步初始化轻量配置，避免首帧前额外预加载启动页插画资源
+  // 同步初始化轻量配置并预热 Keystore 凭据明文缓存（存量明文自动加密迁移）
   final prefs = await SharedPreferences.getInstance();
+  await CredentialCipher.hydrate(prefs);
 
   // 创建根 ProviderContainer 并在首帧前极速并行预热主页本地 SQLite 数据（无启动页且零跳动）
   final container = ProviderContainer(

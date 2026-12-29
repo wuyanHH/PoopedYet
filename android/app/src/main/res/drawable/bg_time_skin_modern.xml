@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 时光小组件皮肤：新式蓝票（高铁冰青天蓝渐变 + 24dp 圆角，仅票根兜底使用） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient
+        android:angle="315"
+        android:startColor="#EBF7FE"
+        android:endColor="#CBE9F8"
+        android:type="linear" />
+    <corners android:radius="24dp" />
+    <stroke
+        android:width="1dp"
+        android:color="#9ACCE6" />
+</shape>

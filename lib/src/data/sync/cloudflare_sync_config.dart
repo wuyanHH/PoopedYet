@@ -1,5 +1,7 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../security/credential_cipher.dart';
+
 /// 活跃云同步后端通道。
 ///
 /// 在统一「云同步」中心中，用户可二选一激活一种云端方案（切换时本地数据完全保留）：
@@ -123,12 +125,12 @@ class CloudflareSyncConfig {
   static CloudflareSyncConfig load(SharedPreferences prefs) {
     final syncAtStr = prefs.getString(_kSyncAt);
     final savedUrl = prefs.getString(_kUrl);
-    final savedToken = prefs.getString(_kToken);
+    final savedToken = CredentialCipher.readSync(prefs, _kToken);
     return CloudflareSyncConfig(
       endpointUrl: (savedUrl != null && savedUrl.isNotEmpty)
           ? savedUrl
           : defaultEndpointUrl,
-      syncToken: (savedToken != null && savedToken.isNotEmpty)
+      syncToken: savedToken.isNotEmpty
           ? savedToken
           : defaultSyncToken,
       autoSync: prefs.getBool(_kAutoSync) ?? true,
@@ -142,7 +144,7 @@ class CloudflareSyncConfig {
 
   Future<void> save(SharedPreferences prefs) async {
     await prefs.setString(_kUrl, endpointUrl.trim());
-    await prefs.setString(_kToken, syncToken.trim());
+    await CredentialCipher.write(prefs, _kToken, syncToken.trim());
     await prefs.setBool(_kAutoSync, autoSync);
     await prefs.setInt(_kSeq, lastServerSeq);
     await prefs.setInt(_kGen, serverGeneration);

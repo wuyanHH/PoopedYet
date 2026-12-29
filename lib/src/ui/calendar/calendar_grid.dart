@@ -26,6 +26,7 @@ class CalendarGrid extends StatelessWidget {
     this.onLongPressDay,
     this.monthAnchor,
     this.weekMode = false,
+    this.timeMarkerDays = const {},
   });
 
   /// 网格里的全部日期，长度恒为 7 的倍数。
@@ -54,6 +55,9 @@ class CalendarGrid extends StatelessWidget {
 
   /// 周视图标记。格高与月视图统一采用紧凑基准高度，不再额外增加留白。
   final bool weekMode;
+
+  /// 命中时光手帐纪念日/目标日的 `dayKey(date)` 集合。
+  final Set<String> timeMarkerDays;
 
   @override
   Widget build(BuildContext context) {
@@ -140,6 +144,7 @@ class CalendarGrid extends StatelessWidget {
       showHolidayTags: settings.showHolidayTags,
       weekendBrandColor: settings.weekendBrandColor,
       maxBadgeRows: badgeRows,
+      hasTimeMarker: timeMarkerDays.contains(key),
       onTap: () => onSelectDay(date),
       onLongPress: onLongPressDay == null ? null : () => onLongPressDay!(date),
     );

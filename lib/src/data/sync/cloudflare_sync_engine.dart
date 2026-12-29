@@ -190,6 +190,15 @@ extension _CloudflareSyncEngine on SyncService {
         await WidgetSyncManager.sync(db);
       }
 
+      // 独立同步时光手帐与无损原图（不影响旧版排便 v2 游标与兼容性）
+      final timeChanged = await const TimeSyncService().syncCloudflare(
+        db: db,
+        prefs: prefs,
+        config: config,
+        runLocalWrite: runLocalWrite,
+      );
+      if (timeChanged) localChanged = true;
+
       final summaryParts = <String>[];
       if (!pullStats.isNoop) summaryParts.add(pullStats.summary);
       if (uploaded) summaryParts.add('推送 ${pushPayload.totalCount} 项变更');

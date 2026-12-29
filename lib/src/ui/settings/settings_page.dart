@@ -8,11 +8,14 @@ import '../../data/database.dart';
 import '../../data/sync/cloudflare_sync_config.dart';
 import '../../data/update/apk_downloader.dart';
 import '../../data/update/app_version.dart';
+import '../../domain/time_entry_calculator.dart';
 import '../../state/backup_state.dart';
 import '../../state/calendar_data.dart';
 import '../../state/calendar_view.dart';
 import '../../state/settings.dart';
+import '../../state/time_journal.dart';
 import '../../theme/tokens.dart';
+import '../time_journal/time_journal_page.dart';
 import '../widgets/settings_widgets.dart';
 import '../widgets/smooth_page_route.dart';
 import '../widgets/update_download_banner.dart';
@@ -44,6 +47,7 @@ class SettingsPage extends ConsumerWidget {
 
     final poopers = ref.watch(activePoopersProvider).value ?? const [];
     final templates = ref.watch(noteTemplatesProvider).value ?? const [];
+    final timeEntries = ref.watch(timeEntriesProvider).value ?? const <TimeEntry>[];
     final syncMode = ref.watch(syncBackendModeProvider);
     final cfConfig = ref.watch(cloudflareSyncConfigProvider);
     final webDavConfig = ref.watch(webDavConfigProvider);
@@ -80,6 +84,15 @@ class SettingsPage extends ConsumerWidget {
                 subtitleWidget: _buildTemplatesPreview(context, templates),
                 trailing: const SettingsChevron(),
                 onTap: () => _push(context, const NoteTemplatePage()),
+              ),
+              SettingsRow(
+                leading: LucideIcons.heart,
+                leadingColor: t.brandInk,
+                leadingBackground: t.brandSoft,
+                title: '时光手帐',
+                subtitleWidget: _buildTimeEntriesPreview(context, timeEntries),
+                trailing: const SettingsChevron(),
+                onTap: () => _push(context, const TimeJournalPage()),
               ),
             ],
           ),
@@ -352,6 +365,76 @@ class SettingsPage extends ConsumerWidget {
         ],
       ),
     ),
+    );
+  }
+
+  Widget _buildTimeEntriesPreview(
+    BuildContext context,
+    List<TimeEntry> entries,
+  ) {
+    final t = context.tokens;
+    if (entries.isEmpty) {
+      return Text(
+        '纪念日 · 10000 天 · 见面票根小组件',
+        style: TextStyle(fontSize: 12, color: t.ink3),
+      );
+    }
+
+    final display = entries.take(2).toList();
+    final remaining = entries.length - display.length;
+
+    return RepaintBoundary(
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final e in display) ...[
+              Builder(builder: (_) {
+                final comp = computeTimeEntry(e);
+                return Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                  decoration: BoxDecoration(
+                    color: e.isPinned ? t.brandSoft : t.paperDeep,
+                    borderRadius: BorderRadius.circular(PoopRadii.pill),
+                    border: Border.all(
+                      color: e.isPinned ? t.brand.withValues(alpha: 0.45) : t.lineSoft,
+                      width: 0.8,
+                    ),
+                  ),
+                  child: Text(
+                    '${e.title} ${comp.primaryDays}天',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: e.isPinned ? FontWeight.w700 : FontWeight.w500,
+                      color: e.isPinned ? t.brandInk : t.ink2,
+                    ),
+                  ),
+                );
+              }),
+              const SizedBox(width: 5),
+            ],
+            if (remaining > 0)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
+                decoration: BoxDecoration(
+                  color: t.paperDeep,
+                  borderRadius: BorderRadius.circular(PoopRadii.pill),
+                  border: Border.all(color: t.lineSoft, width: 0.8),
+                ),
+                child: Text(
+                  '+$remaining',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: t.ink3,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }

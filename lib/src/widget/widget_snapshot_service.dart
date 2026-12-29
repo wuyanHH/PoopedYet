@@ -7,8 +7,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../calendar/calendar_math.dart';
 import '../data/database.dart';
+import '../data/media/media_store.dart';
 import '../data/queries.dart';
 import '../domain/record_state.dart';
+import '../domain/time_entry_calculator.dart';
 import '../theme/tokens.dart';
 import 'widget_snapshot.dart';
 
@@ -331,6 +333,7 @@ class WidgetSnapshotService {
           lastTimeDesc: lastDesc,
           lastTimeStr: memberLastTimeStr,
           hoursSinceLast: memberHoursSinceLast,
+          lastStartedAtMillis: memberMostRecent?.startedAt.millisecondsSinceEpoch,
           lastRemark: memberLastRemark,
           isArchived: pooper.archivedAt != null,
           isLive: memberLive != null,
@@ -401,10 +404,34 @@ class WidgetSnapshotService {
   Future<void> sync() async {
     try {
       final snapshot = await buildSnapshot();
-      final jsonStr = snapshot.toJsonString();
+      final map = snapshot.toJson();
+      final prefs = await SharedPreferences.getInstance();
+      final themeColorName = prefs.getString('settings.themeColor') ?? AppThemeColor.caramel.name;
+      final themeModeName = prefs.getString('settings.themeMode') ?? AppThemeMode.system.name;
+      final themeColor = AppThemeColor.values.firstWhere(
+        (c) => c.name == themeColorName,
+        orElse: () => AppThemeColor.caramel,
+      );
+      map['appTheme'] = {
+        'colorName': themeColor.name,
+        'primaryHex': '#${(themeColor.primaryColor.toARGB32() & 0x00FFFFFF).toRadixString(16).padLeft(6, '0')}',
+        'themeMode': themeModeName,
+      };
+      map['weekStartsOnSunday'] =
+          prefs.getString('settings.weekStart') == WeekStart.sunday.name;
+      map['timeEntries'] = await _buildTimeEntriesPayload();
+      final jsonStr = jsonEncode(map);
       await _channel.invokeMethod('updateSnapshot', {
         'snapshotJson': jsonStr,
       });
+      // 同步调度未来 30 天内的时光手帐本地精准提醒（非 Android 平台静默忽略）
+      try {
+        final rows = await _db.getAllTimeEntries();
+        final reminders = buildUpcomingTimeReminders(rows);
+        await _channel.invokeMethod('scheduleTimeReminders', {
+          'remindersJson': jsonEncode(reminders.map((e) => e.toJson()).toList()),
+        });
+      } catch (_) {}
       if (kDebugMode) {
         debugPrint('[WIDGET-SYNC] 快照同步成功, updatedAt=${snapshot.updatedAt}');
       }
@@ -412,6 +439,74 @@ class WidgetSnapshotService {
       // 在不支持小组件的平台或模拟器不中断主流程
       if (kDebugMode) debugPrint('[WIDGET-SYNC] 同步异常 (可忽略): $e');
     }
+  }
+
+  Future<List<Map<String, dynamic>>> _buildTimeEntriesPayload() async {
+    final rows = await _db.getAllTimeEntries();
+    if (rows.isEmpty) return const [];
+    final mediaStore = MediaStore();
+    final localFiles = await mediaStore.listLocalFiles();
+    final now = DateTime.now();
+
+    return [
+      for (final row in rows)
+        () {
+          final comp = computeTimeEntry(row, now: now);
+          final memberIds = decodeMemberIds(row.memberIdsJson);
+          final rawStyle = TimeWidgetStyle.parse(
+            row.widgetStyleJson,
+            defaultTemplate: defaultTemplateForKind(
+              row.kind,
+              memberCount: memberIds.length,
+            ),
+          );
+          final style = normalizeTimeWidgetStyle(
+            kind: row.kind,
+            style: rawStyle,
+            memberCount: memberIds.length,
+          );
+          final bgPath = (style.bgMediaHash != null &&
+                  localFiles.containsKey(style.bgMediaHash))
+              ? localFiles[style.bgMediaHash]!.path
+              : null;
+          return {
+            'id': row.id,
+            'title': row.title,
+            'kind': row.kind,
+            'calendarType': row.calendarType,
+            'anchorDate': row.anchorDate,
+            'anchorTime': row.anchorTime,
+            'lunarMonth': row.lunarMonth,
+            'lunarDay': row.lunarDay,
+            'lunarIsLeap': row.lunarIsLeap,
+            'repeatRule': row.repeatRule,
+            'includeStartDay': row.includeStartDay,
+            'targetDays': row.targetDays,
+            'autoMilestonesJson': row.autoMilestonesJson,
+            'lastMetDate': row.lastMetDate,
+            'nextMeetDate': row.nextMeetDate,
+            'locationNote': row.locationNote,
+            'memberIds': memberIds,
+            'displayFormat': row.displayFormat,
+            'isPinned': row.isPinned,
+            'widgetStyle': style.toJson(),
+            'bgLocalPath': bgPath,
+            'computed': {
+              'direction': comp.direction.name,
+              'primaryDays': comp.primaryDays,
+              'directionLabel': comp.directionLabel,
+              'ymdText': formatYmdText(comp),
+              'targetDate':
+                  comp.targetDate != null ? formatIsoDate(comp.targetDate!) : null,
+              'progressRatio': comp.progressRatio,
+              'elapsedDays': comp.elapsedDays,
+              'nextMilestoneLabel': comp.nextMilestoneLabel,
+              'lastMetDaysAgo': comp.lastMetDaysAgo,
+              'upcomingTargetIsoDates': comp.upcomingTargetIsoDates,
+            },
+          };
+        }(),
+    ];
   }
 }
 

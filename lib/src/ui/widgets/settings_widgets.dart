@@ -529,49 +529,70 @@ class SettingsSegmented<T> extends StatelessWidget {
             boxShadow: t.brandShadow,
           );
 
-    final Widget indicatorChild = expanded
-        ? FractionallySizedBox(
-            widthFactor: n > 0 ? 1.0 / n : 1.0,
-            heightFactor: 1.0,
-            child: DecoratedBox(decoration: sliderDecoration),
-          )
-        : Container(
-            width: fixedItemWidth,
-            height: itemHeight,
-            decoration: sliderDecoration,
-          );
+    Widget buildTrack(bool effectiveExpanded) {
+      final Widget ic = effectiveExpanded
+          ? FractionallySizedBox(
+              widthFactor: n > 0 ? 1.0 / n : 1.0,
+              heightFactor: 1.0,
+              child: DecoratedBox(decoration: sliderDecoration),
+            )
+          : Container(
+              width: fixedItemWidth,
+              height: itemHeight,
+              decoration: sliderDecoration,
+            );
 
-    final Widget slider = indicatorProgress != null
-        ? Align(
-            alignment: Alignment(alignmentX, 0),
-            child: indicatorChild,
-          )
-        : AnimatedAlign(
-            duration: PoopMotions.switchDuration,
-            curve: PoopMotions.switchCurve,
-            alignment: Alignment(alignmentX, 0),
-            child: indicatorChild,
-          );
+      final Widget s = indicatorProgress != null
+          ? Align(
+              alignment: Alignment(alignmentX, 0),
+              child: ic,
+            )
+          : AnimatedAlign(
+              duration: PoopMotions.switchDuration,
+              curve: PoopMotions.switchCurve,
+              alignment: Alignment(alignmentX, 0),
+              child: ic,
+            );
 
-    return Container(
-      width: expanded ? double.infinity : fixedItemWidth * n + _padding * 2,
-      height: itemHeight + _padding * 2,
-      padding: const EdgeInsets.all(_padding),
-      decoration: BoxDecoration(
-        color: t.paperDeep,
-        borderRadius: BorderRadius.circular(PoopRadii.pill),
-      ),
-      child: Stack(
-        children: [
-          slider,
-          // 上层点击与文字层
-          Row(
-            mainAxisSize: expanded ? MainAxisSize.max : MainAxisSize.min,
-            children: [
-              for (var i = 0; i < n; i++)
-                if (expanded)
-                  Expanded(
-                    child: _SettingsSegmentedItem(
+      return Container(
+        width: effectiveExpanded ? double.infinity : fixedItemWidth * n + _padding * 2,
+        height: itemHeight + _padding * 2,
+        padding: const EdgeInsets.all(_padding),
+        decoration: BoxDecoration(
+          color: t.paperDeep,
+          borderRadius: BorderRadius.circular(PoopRadii.pill),
+        ),
+        child: Stack(
+          children: [
+            s,
+            // 上层点击与文字层
+            Row(
+              mainAxisSize: effectiveExpanded ? MainAxisSize.max : MainAxisSize.min,
+              children: [
+                for (var i = 0; i < n; i++)
+                  if (effectiveExpanded)
+                    Expanded(
+                      child: _SettingsSegmentedItem(
+                        key: itemKeyBuilder?.call(options[i].$2),
+                        label: options[i].$1,
+                        selected: i == validIndex,
+                        selectedTextColor: selectedTextColor,
+                        textColorOverride: indicatorProgress != null
+                            ? Color.lerp(
+                                t.ink3,
+                                selectedTextColor,
+                                (1.0 - (indicatorProgress! - i).abs())
+                                    .clamp(0.0, 1.0),
+                              )
+                            : null,
+                        scaleDownLabel: true,
+                        width: null,
+                        height: itemHeight,
+                        onTap: () => onChanged(options[i].$2),
+                      ),
+                    )
+                  else
+                    _SettingsSegmentedItem(
                       key: itemKeyBuilder?.call(options[i].$2),
                       label: options[i].$1,
                       selected: i == validIndex,
@@ -584,35 +605,28 @@ class SettingsSegmented<T> extends StatelessWidget {
                                   .clamp(0.0, 1.0),
                             )
                           : null,
-                      scaleDownLabel: true,
-                      width: null,
+                      scaleDownLabel: false,
+                      width: fixedItemWidth,
                       height: itemHeight,
                       onTap: () => onChanged(options[i].$2),
                     ),
-                  )
-                else
-                  _SettingsSegmentedItem(
-                    key: itemKeyBuilder?.call(options[i].$2),
-                    label: options[i].$1,
-                    selected: i == validIndex,
-                    selectedTextColor: selectedTextColor,
-                    textColorOverride: indicatorProgress != null
-                        ? Color.lerp(
-                            t.ink3,
-                            selectedTextColor,
-                            (1.0 - (indicatorProgress! - i).abs())
-                                .clamp(0.0, 1.0),
-                          )
-                        : null,
-                    scaleDownLabel: false,
-                    width: fixedItemWidth,
-                    height: itemHeight,
-                    onTap: () => onChanged(options[i].$2),
-                  ),
-            ],
-          ),
-        ],
-      ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
+
+    // 防止在 Column(crossAxisAlignment: stretch) 或 ListView 等紧宽度容器中，
+    // 外层容器被强行拉满而文字 Row 仍按 fixedItemWidth 靠左导致滑块与文字错位。
+    if (expanded) return buildTrack(true);
+    final naturalWidth = fixedItemWidth * n + _padding * 2;
+    return LayoutBuilder(
+      builder: (_, constraints) {
+        final effectiveExpanded =
+            constraints.hasTightWidth && constraints.maxWidth > naturalWidth + 1.0;
+        return buildTrack(effectiveExpanded);
+      },
     );
   }
 }

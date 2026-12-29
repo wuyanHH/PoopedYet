@@ -171,7 +171,7 @@ class SmallWidgetProvider : BasePoopWidgetProvider() {
                 // 统计一律取**这位成员自己的**。
                 val memberData = WidgetRenderHelper.findMember(familyMembers, targetId)
                 val totalCount = if (isSameDay) (memberData?.optInt("todayCount", 0) ?: 0) else 0
-                val hoursSinceLast = memberData?.optInt("hoursSinceLast", -1) ?: -1
+                val hoursSinceLast = WidgetRenderHelper.resolveHoursSinceLast(memberData)
 
                 // 成员区副行：2×2 宽度只有 127dp，放不下「姓名 + 次数胶囊 +
                 // 切换箭头」三件套，所以把次数与「多久之前」合并成一行。

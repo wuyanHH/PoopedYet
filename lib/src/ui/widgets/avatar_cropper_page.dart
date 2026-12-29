@@ -8,6 +8,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../theme/tokens.dart';
 import 'app_notice.dart';
+import 'image_crop_viewport.dart';
 
 /// 屙屎人头像截取编辑器。
 ///
@@ -445,7 +446,7 @@ class _AvatarCropperPageState extends State<AvatarCropperPage> {
                               height: dynamicContentSize.height,
                               child: CustomPaint(
                                 size: dynamicContentSize,
-                                painter: _ImageRenderPainter(
+                                painter: CropImageRenderPainter(
                                   image: _decodedImage!,
                                   quarterTurns: _quarterTurns,
                                 ),
@@ -458,10 +459,13 @@ class _AvatarCropperPageState extends State<AvatarCropperPage> {
                         IgnorePointer(
                           child: CustomPaint(
                             size: Size.infinite,
-                            painter: _CropOverlayPainter(
-                              cropLeft: cropLeft,
-                              cropTop: cropTop,
-                              cropSize: cropSize,
+                            painter: CropOverlayPainter(
+                              cropRect: Rect.fromLTWH(
+                                cropLeft,
+                                cropTop,
+                                cropSize,
+                                cropSize,
+                              ),
                               cropRadius: _cropRadius,
                             ),
                           ),
@@ -572,132 +576,4 @@ class _AvatarCropperPageState extends State<AvatarCropperPage> {
                 ),
     );
   }
-}
-
-/// 纯粹的几何物理原图绘制器，100% 保持原始长宽比，严禁任何拉伸变形
-class _ImageRenderPainter extends CustomPainter {
-  const _ImageRenderPainter({
-    required this.image,
-    required this.quarterTurns,
-  });
-
-  final ui.Image image;
-  final int quarterTurns;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.save();
-    canvas.translate(size.width / 2, size.height / 2);
-    if (quarterTurns != 0) {
-      canvas.rotate(quarterTurns * (math.pi / 2));
-    }
-    final rawW = image.width.toDouble();
-    final rawH = image.height.toDouble();
-    final isOdd = quarterTurns % 2 == 1;
-    final drawW = isOdd ? size.height : size.width;
-    final drawH = isOdd ? size.width : size.height;
-
-    canvas.drawImageRect(
-      image,
-      Rect.fromLTWH(0, 0, rawW, rawH),
-      Rect.fromCenter(center: Offset.zero, width: drawW, height: drawH),
-      Paint()..filterQuality = FilterQuality.high,
-    );
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(covariant _ImageRenderPainter oldDelegate) =>
-      oldDelegate.image != image || oldDelegate.quarterTurns != quarterTurns;
-}
-
-/// 经典半透明遮罩暗房与取景参考框
-class _CropOverlayPainter extends CustomPainter {
-  const _CropOverlayPainter({
-    required this.cropLeft,
-    required this.cropTop,
-    required this.cropSize,
-    required this.cropRadius,
-  });
-
-  final double cropLeft;
-  final double cropTop;
-  final double cropSize;
-  final double cropRadius;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final double left = cropLeft;
-    final double top = cropTop;
-    final Rect cropRect = Rect.fromLTWH(left, top, cropSize, cropSize);
-
-    // 1. 全屏深色遮罩（72% 暗房遮光）
-    final backgroundPath = Path()..addRect(Rect.fromLTWH(0, 0, size.width, size.height));
-
-    // 2. 挖空中间 1:1 视口
-    final cutoutPath = Path()
-      ..addRRect(
-        RRect.fromRectAndRadius(cropRect, Radius.circular(cropRadius)),
-      );
-
-    final overlayPath = Path.combine(
-      PathOperation.difference,
-      backgroundPath,
-      cutoutPath,
-    );
-
-    final darkPaint = Paint()
-      ..color = Colors.black.withValues(alpha: 0.72)
-      ..style = PaintingStyle.fill;
-
-    canvas.drawPath(overlayPath, darkPaint);
-
-    // 3. 绘制细腻的高光白色圆角参考边框
-    final borderPaint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.9)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.8;
-
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(cropRect, Radius.circular(cropRadius)),
-      borderPaint,
-    );
-
-    // 4. 九宫格辅助线（淡白色网格，帮助构图对齐）
-    final gridPaint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.22)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.8;
-
-    final cell = cropSize / 3;
-    // 纵向两条
-    canvas.drawLine(
-      Offset(left + cell, top),
-      Offset(left + cell, top + cropSize),
-      gridPaint,
-    );
-    canvas.drawLine(
-      Offset(left + cell * 2, top),
-      Offset(left + cell * 2, top + cropSize),
-      gridPaint,
-    );
-    // 横向两条
-    canvas.drawLine(
-      Offset(left, top + cell),
-      Offset(left + cropSize, top + cell),
-      gridPaint,
-    );
-    canvas.drawLine(
-      Offset(left, top + cell * 2),
-      Offset(left + cropSize, top + cell * 2),
-      gridPaint,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant _CropOverlayPainter oldDelegate) =>
-      oldDelegate.cropLeft != cropLeft ||
-      oldDelegate.cropTop != cropTop ||
-      oldDelegate.cropSize != cropSize ||
-      oldDelegate.cropRadius != cropRadius;
 }

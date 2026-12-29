@@ -73,6 +73,8 @@ class Settings {
     this.liveIslandEnabled = true,
     this.liveNotificationStyle = LiveNotificationStyle.messaging,
     this.noteTemplateSortMode = NoteTemplateSortMode.manual,
+    this.showTimeJournalInHomeBar = true,
+    this.showTimeJournalOnCalendar = true,
   });
 
   /// 每周起始日。日历网格的偏移量直接依赖它。
@@ -117,6 +119,12 @@ class Settings {
   /// 便便感受标签列表的排序方式（默认手动拖拽顺序，切至按使用量倒序不覆盖原 sortOrder）。
   final NoteTemplateSortMode noteTemplateSortMode;
 
+  /// 是否在首页顶栏显示「时光手帐」入口图标（关闭后仍可从设置页进入）。
+  final bool showTimeJournalInHomeBar;
+
+  /// 是否在首页日历格与日期栏显示纪念日标记与胶囊。
+  final bool showTimeJournalOnCalendar;
+
   Settings copyWith({
     WeekStart? weekStart,
     bool? showBadges,
@@ -131,6 +139,8 @@ class Settings {
     bool? liveIslandEnabled,
     LiveNotificationStyle? liveNotificationStyle,
     NoteTemplateSortMode? noteTemplateSortMode,
+    bool? showTimeJournalInHomeBar,
+    bool? showTimeJournalOnCalendar,
   }) {
     return Settings(
       weekStart: weekStart ?? this.weekStart,
@@ -147,6 +157,10 @@ class Settings {
       liveNotificationStyle:
           liveNotificationStyle ?? this.liveNotificationStyle,
       noteTemplateSortMode: noteTemplateSortMode ?? this.noteTemplateSortMode,
+      showTimeJournalInHomeBar:
+          showTimeJournalInHomeBar ?? this.showTimeJournalInHomeBar,
+      showTimeJournalOnCalendar:
+          showTimeJournalOnCalendar ?? this.showTimeJournalOnCalendar,
     );
   }
 }
@@ -164,6 +178,8 @@ const _kRecordSortOrder = 'settings.recordSortOrder';
 const _kLiveIslandEnabled = 'settings.liveIslandEnabled';
 const _kLiveNotificationStyle = 'settings.liveNotificationStyle';
 const _kNoteTemplateSortMode = 'settings.noteTemplateSortMode';
+const _kShowTimeJournalInHomeBar = 'settings.showTimeJournalInHomeBar';
+const _kShowTimeJournalOnCalendar = 'settings.showTimeJournalOnCalendar';
 
 /// 首启的「已自动创建『我』」提示条是否已被关掉。
 /// 关过就永不再出现。
@@ -224,6 +240,9 @@ class SettingsNotifier extends Notifier<Settings> {
         (e) => e.name == ntsm,
         orElse: () => NoteTemplateSortMode.manual,
       ),
+      showTimeJournalInHomeBar: p.getBool(_kShowTimeJournalInHomeBar) ?? true,
+      showTimeJournalOnCalendar:
+          p.getBool(_kShowTimeJournalOnCalendar) ?? true,
     );
   }
 
@@ -292,6 +311,16 @@ class SettingsNotifier extends Notifier<Settings> {
   void setNoteTemplateSortMode(NoteTemplateSortMode v) {
     state = state.copyWith(noteTemplateSortMode: v);
     _p.setString(_kNoteTemplateSortMode, v.name);
+  }
+
+  void setShowTimeJournalInHomeBar(bool v) {
+    state = state.copyWith(showTimeJournalInHomeBar: v);
+    _p.setBool(_kShowTimeJournalInHomeBar, v);
+  }
+
+  void setShowTimeJournalOnCalendar(bool v) {
+    state = state.copyWith(showTimeJournalOnCalendar: v);
+    _p.setBool(_kShowTimeJournalOnCalendar, v);
   }
 }
 

@@ -74,6 +74,7 @@ class _DataBackupPageState extends ConsumerState<DataBackupPage> {
         includeRecords: filter.records,
         includeTemplates: filter.templates,
         includeSettings: filter.settings,
+        includeTimeEntries: filter.timeEntries,
       );
       final file = await service.exportToFile(data);
       await _loadLocalBackups();
@@ -130,6 +131,7 @@ class _DataBackupPageState extends ConsumerState<DataBackupPage> {
         includeRecords: filter.records,
         includeTemplates: filter.templates,
         includeSettings: filter.settings,
+        includeTimeEntries: filter.timeEntries,
       );
       await service.copyToClipboard(data);
 
@@ -222,6 +224,7 @@ class _DataBackupPageState extends ConsumerState<DataBackupPage> {
       restoreRecords: choice.selection.records,
       restoreTemplates: choice.selection.templates,
       restoreSettings: choice.selection.settings,
+      restoreTimeEntries: choice.selection.timeEntries,
     );
   }
 
@@ -232,6 +235,7 @@ class _DataBackupPageState extends ConsumerState<DataBackupPage> {
     bool restoreRecords = true,
     bool restoreTemplates = true,
     bool restoreSettings = true,
+    bool restoreTimeEntries = true,
   }) async {
     if (_loading) return;
     setState(() => _loading = true);
@@ -249,6 +253,7 @@ class _DataBackupPageState extends ConsumerState<DataBackupPage> {
         restoreRecords: restoreRecords,
         restoreTemplates: restoreTemplates,
         restoreSettings: restoreSettings,
+        restoreTimeEntries: restoreTimeEntries,
       );
 
       _refreshAllProviders();

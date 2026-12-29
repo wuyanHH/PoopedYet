@@ -282,6 +282,7 @@ class WidgetFamilyMember {
     required this.lastTimeDesc,
     this.lastTimeStr,
     this.hoursSinceLast,
+    this.lastStartedAtMillis,
     this.lastRemark,
     this.isArchived = false,
     this.isLive = false,
@@ -303,6 +304,7 @@ class WidgetFamilyMember {
       lastTimeDesc: json['lastTimeDesc'] as String? ?? '',
       lastTimeStr: json['lastTimeStr'] as String?,
       hoursSinceLast: json['hoursSinceLast'] as int?,
+      lastStartedAtMillis: json['lastStartedAtMillis'] as int?,
       lastRemark: json['lastRemark'] as String?,
       isArchived: json['isArchived'] as bool? ?? false,
       isLive: json['isLive'] as bool? ?? false,
@@ -323,6 +325,9 @@ class WidgetFamilyMember {
   final String lastTimeDesc;
   final String? lastTimeStr;
   final int? hoursSinceLast;
+
+  /// 最近一次记录开始时间的 UTC 毫秒时间戳，供原生小组件实时计算「距上次多久」而不卡在快照生成时刻。
+  final int? lastStartedAtMillis;
   final String? lastRemark;
 
   /// 是否已归档。
@@ -359,6 +364,7 @@ class WidgetFamilyMember {
         'lastTimeDesc': lastTimeDesc,
         'lastTimeStr': lastTimeStr,
         'hoursSinceLast': hoursSinceLast,
+        'lastStartedAtMillis': lastStartedAtMillis,
         'lastRemark': lastRemark,
         'isArchived': isArchived,
         'isLive': isLive,

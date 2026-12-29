@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import '../../domain/bristol_scale.dart';
 import '../database.dart';
+import '../sync/time_sync_model.dart';
 import '../tables.dart';
 
 /// 备份数据版本号。
@@ -21,6 +22,7 @@ class BackupMetadata {
     required this.recordCount,
     required this.noteCount,
     required this.templateCount,
+    this.timeEntryCount = 0,
     this.deviceInfo,
   });
 
@@ -31,6 +33,7 @@ class BackupMetadata {
   final int recordCount;
   final int noteCount;
   final int templateCount;
+  final int timeEntryCount;
   final String? deviceInfo;
 
   Map<String, dynamic> toJson() => {
@@ -41,6 +44,7 @@ class BackupMetadata {
         'recordCount': recordCount,
         'noteCount': noteCount,
         'templateCount': templateCount,
+        'timeEntryCount': timeEntryCount,
         if (deviceInfo != null) 'deviceInfo': deviceInfo,
       };
 
@@ -54,6 +58,7 @@ class BackupMetadata {
       recordCount: json['recordCount'] as int? ?? 0,
       noteCount: json['noteCount'] as int? ?? 0,
       templateCount: json['templateCount'] as int? ?? 0,
+      timeEntryCount: json['timeEntryCount'] as int? ?? 0,
       deviceInfo: json['deviceInfo'] as String?,
     );
   }
@@ -433,6 +438,7 @@ class BackupData {
     required this.records,
     required this.notes,
     required this.templates,
+    this.timeEntries = const [],
   });
 
   final BackupMetadata metadata;
@@ -442,6 +448,9 @@ class BackupData {
   final List<BackupNote> notes;
   final List<BackupNoteTemplate> templates;
 
+  /// 时光手帐备份列表（仅非空时输出，完全兼容旧版备份文件与同步协议）。
+  final List<SyncTimeEntry> timeEntries;
+
   Map<String, dynamic> toJson() => {
         'metadata': metadata.toJson(),
         if (settings != null) 'settings': settings,
@@ -449,6 +458,8 @@ class BackupData {
         'records': records.map((e) => e.toJson()).toList(),
         'notes': notes.map((e) => e.toJson()).toList(),
         'templates': templates.map((e) => e.toJson()).toList(),
+        if (timeEntries.isNotEmpty)
+          'timeEntries': timeEntries.map((e) => e.toJson()).toList(),
       };
 
   String toPrettyJson() =>
@@ -466,6 +477,7 @@ class BackupData {
             recordCount: (json['records'] as List?)?.length ?? 0,
             noteCount: (json['notes'] as List?)?.length ?? 0,
             templateCount: (json['templates'] as List?)?.length ?? 0,
+            timeEntryCount: (json['timeEntries'] as List?)?.length ?? 0,
           );
 
     List<T> parseList<T>(String key, T Function(Map<String, dynamic>) mapper) =>
@@ -484,6 +496,9 @@ class BackupData {
       records: parseList('records', BackupRecord.fromJson),
       notes: parseList('notes', BackupNote.fromJson),
       templates: parseList('templates', BackupNoteTemplate.fromJson),
+      timeEntries: parseList('timeEntries', SyncTimeEntry.fromJson)
+          .where((e) => e.id.isNotEmpty && e.title.isNotEmpty)
+          .toList(),
     );
   }
 }

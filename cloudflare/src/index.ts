@@ -13,10 +13,15 @@
 export interface Env {
   DB: D1Database;
   SYNC_TOKEN?: string;
+  /** 可选 R2 存储桶：未配置时自动降级使用 D1 sync_media_chunks（512KB 二进制分片）。 */
+  MEDIA_BUCKET?: R2Bucket;
 }
 
 const PROTOCOL_VERSION = 2;
 const MAX_BODY_BYTES = 10 * 1024 * 1024; // 10 MB 上限，防止超大负载触发 Worker 内存上限
+const MAX_MEDIA_BYTES = 20 * 1024 * 1024; // 20 MB 单张无损原图上限
+const MAX_MEDIA_CHUNK_BYTES = 512 * 1024; // 512 KB D1 二进制分片上限
+const MEDIA_HASH_RE = /^[a-f0-9]{64}$/;
 
 export interface SyncPooperPayload {
   id: string;
@@ -61,7 +66,34 @@ export interface SyncTemplatePayload {
   updatedAtMs: number;
 }
 
-export type SyncEntityType = 'pooper' | 'record' | 'note' | 'template';
+export interface SyncTimeEntryPayload {
+  id: string;
+  title: string;
+  kind: string;
+  calendarType: string;
+  anchorDate: string;
+  anchorTime?: string | null;
+  lunarYear?: number | null;
+  lunarMonth?: number | null;
+  lunarDay?: number | null;
+  lunarIsLeap?: boolean;
+  repeatRule: string;
+  includeStartDay: boolean;
+  targetDays?: number | null;
+  autoMilestonesJson?: string | null;
+  lastMetDate?: string | null;
+  nextMeetDate?: string | null;
+  locationNote?: string | null;
+  memberIdsJson?: string | null;
+  displayFormat: string;
+  isPinned: boolean;
+  widgetStyleJson?: string | null;
+  sortOrder: number;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export type SyncEntityType = 'pooper' | 'record' | 'note' | 'template' | 'time_entry';
 
 export interface SyncTombstonePayload {
   entityType: SyncEntityType;
@@ -74,6 +106,7 @@ export interface SyncChangesPayload {
   records: SyncRecordPayload[];
   notes: SyncNotePayload[];
   templates: SyncTemplatePayload[];
+  timeEntries?: SyncTimeEntryPayload[];
   tombstones: SyncTombstonePayload[];
 }
 
@@ -87,6 +120,7 @@ const VALID_ENTITY_TYPES = new Set<SyncEntityType>([
   'record',
   'note',
   'template',
+  'time_entry',
 ]);
 
 function jsonResponse(data: unknown, status = 200): Response {
@@ -101,6 +135,21 @@ function jsonResponse(data: unknown, status = 200): Response {
 
 function errorResponse(code: string, message: string, status: number): Response {
   return jsonResponse({ ok: false, error: code, message }, status);
+}
+
+/** 计算原始字节数组的 64 位小写 SHA-256 十六进制摘要（用于媒体端到端完整性校验）。 */
+async function sha256HexOfBytes(buf: Uint8Array): Promise<string> {
+  const exactBuf = buf.buffer.slice(
+    buf.byteOffset,
+    buf.byteOffset + buf.byteLength,
+  ) as ArrayBuffer;
+  const digest = await crypto.subtle.digest('SHA-256', exactBuf);
+  const view = new Uint8Array(digest);
+  let hex = '';
+  for (let i = 0; i < view.length; i++) {
+    hex += view[i].toString(16).padStart(2, '0');
+  }
+  return hex;
 }
 
 /**
@@ -332,6 +381,64 @@ async function ensureSchemaUpgraded(db: D1Database): Promise<void> {
     }
   }
 
+  // 安全创建时光手帐与无损原图分片表（存量 D1 实例零破坏升级）
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS time_entries (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'event',
+        calendar_type TEXT NOT NULL DEFAULT 'solar',
+        anchor_date TEXT NOT NULL,
+        anchor_time TEXT,
+        lunar_year INTEGER,
+        lunar_month INTEGER,
+        lunar_day INTEGER,
+        lunar_is_leap INTEGER NOT NULL DEFAULT 0,
+        repeat_rule TEXT NOT NULL DEFAULT 'none',
+        include_start_day INTEGER NOT NULL DEFAULT 1,
+        target_days INTEGER,
+        auto_milestones_json TEXT,
+        last_met_date TEXT,
+        next_meet_date TEXT,
+        location_note TEXT,
+        member_ids_json TEXT,
+        display_format TEXT NOT NULL DEFAULT 'days',
+        is_pinned INTEGER NOT NULL DEFAULT 0,
+        widget_style_json TEXT,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        seq INTEGER NOT NULL
+      )`,
+    )
+    .run();
+  await db
+    .prepare('CREATE INDEX IF NOT EXISTS ix_d1_time_entries_seq ON time_entries (seq)')
+    .run();
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS sync_media_meta (
+        hash TEXT PRIMARY KEY,
+        mime_type TEXT NOT NULL,
+        total_bytes INTEGER NOT NULL,
+        total_chunks INTEGER NOT NULL,
+        storage TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      )`,
+    )
+    .run();
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS sync_media_chunks (
+        hash TEXT NOT NULL,
+        chunk_index INTEGER NOT NULL,
+        data BLOB NOT NULL,
+        PRIMARY KEY (hash, chunk_index)
+      )`,
+    )
+    .run();
+
   upgradedDbs.add(db as unknown as object);
 }
 
@@ -346,6 +453,12 @@ async function handlePull(db: D1Database, url: URL): Promise<Response> {
   const parsedGen =
     clientGenRaw !== null ? Number.parseInt(clientGenRaw, 10) : Number.NaN;
   const clientGen = Number.isFinite(parsedGen) ? parsedGen : null;
+
+  const includeParam = url.searchParams.get('include') ?? '';
+  const includeTimeEntries = includeParam
+    .split(',')
+    .map((s) => s.trim())
+    .includes('time_entries');
 
   const { serverSeq, generation } = await readMeta(db);
 
@@ -367,33 +480,36 @@ async function handlePull(db: D1Database, url: URL): Promise<Response> {
   let pageMaxSeq = serverSeq;
   let hasMore = false;
   if (batchLimit !== null && serverSeq > effectiveSince) {
+    const unionParts = [
+      'SELECT seq FROM poopers WHERE seq > ? AND seq <= ?',
+      'SELECT seq FROM poop_records WHERE seq > ? AND seq <= ?',
+      'SELECT seq FROM poop_notes WHERE seq > ? AND seq <= ?',
+      'SELECT seq FROM note_templates WHERE seq > ? AND seq <= ?',
+      'SELECT seq FROM sync_tombstones WHERE seq > ? AND seq <= ?',
+    ];
+    const bindArgs: number[] = [
+      effectiveSince,
+      serverSeq,
+      effectiveSince,
+      serverSeq,
+      effectiveSince,
+      serverSeq,
+      effectiveSince,
+      serverSeq,
+      effectiveSince,
+      serverSeq,
+    ];
+    if (includeTimeEntries) {
+      unionParts.push('SELECT seq FROM time_entries WHERE seq > ? AND seq <= ?');
+      bindArgs.push(effectiveSince, serverSeq);
+    }
+    bindArgs.push(batchLimit + 1);
+
     const seqRowsRes = await db
       .prepare(
-        `SELECT seq FROM (
-           SELECT seq FROM poopers WHERE seq > ? AND seq <= ?
-           UNION
-           SELECT seq FROM poop_records WHERE seq > ? AND seq <= ?
-           UNION
-           SELECT seq FROM poop_notes WHERE seq > ? AND seq <= ?
-           UNION
-           SELECT seq FROM note_templates WHERE seq > ? AND seq <= ?
-           UNION
-           SELECT seq FROM sync_tombstones WHERE seq > ? AND seq <= ?
-         ) ORDER BY seq ASC LIMIT ?`,
+        `SELECT seq FROM (\n           ${unionParts.join('\n           UNION\n           ')}\n         ) ORDER BY seq ASC LIMIT ?`,
       )
-      .bind(
-        effectiveSince,
-        serverSeq,
-        effectiveSince,
-        serverSeq,
-        effectiveSince,
-        serverSeq,
-        effectiveSince,
-        serverSeq,
-        effectiveSince,
-        serverSeq,
-        batchLimit + 1,
-      )
+      .bind(...bindArgs)
       .all<{ seq: number }>();
     const seqRows = seqRowsRes.results ?? [];
     if (seqRows.length > batchLimit) {
@@ -472,12 +588,52 @@ async function handlePull(db: D1Database, url: URL): Promise<Response> {
       createdAtMs: Number(r.created_at),
       updatedAtMs: Number(r.updated_at),
     })),
-    tombstones: (tombstonesRes.results as Record<string, unknown>[]).map((r) => ({
+    tombstones: [],
+  };
+
+  const tombstonesAll = (tombstonesRes.results as Record<string, unknown>[])
+    .map((r) => ({
       entityType: String(r.entity_type) as SyncEntityType,
       entityId: String(r.entity_id),
       deletedAtMs: Number(r.deleted_at),
-    })),
-  };
+    }))
+    .filter((t) => includeTimeEntries || t.entityType !== 'time_entry');
+
+  if (includeTimeEntries) {
+    const timeRes = await db
+      .prepare(
+        'SELECT id, title, kind, calendar_type, anchor_date, anchor_time, lunar_year, lunar_month, lunar_day, lunar_is_leap, repeat_rule, include_start_day, target_days, auto_milestones_json, last_met_date, next_meet_date, location_note, member_ids_json, display_format, is_pinned, widget_style_json, sort_order, created_at, updated_at FROM time_entries WHERE seq > ? AND seq <= ? ORDER BY seq ASC, id ASC',
+      )
+      .bind(effectiveSince, pageMaxSeq)
+      .all<Record<string, unknown>>();
+    changes.timeEntries = (timeRes.results ?? []).map((r) => ({
+      id: String(r.id),
+      title: String(r.title),
+      kind: String(r.kind ?? 'event'),
+      calendarType: String(r.calendar_type ?? 'solar'),
+      anchorDate: String(r.anchor_date),
+      anchorTime: r.anchor_time as string | null,
+      lunarYear: r.lunar_year == null ? null : Number(r.lunar_year),
+      lunarMonth: r.lunar_month == null ? null : Number(r.lunar_month),
+      lunarDay: r.lunar_day == null ? null : Number(r.lunar_day),
+      lunarIsLeap: Number(r.lunar_is_leap ?? 0) === 1,
+      repeatRule: String(r.repeat_rule ?? 'none'),
+      includeStartDay: Number(r.include_start_day ?? 1) === 1,
+      targetDays: r.target_days == null ? null : Number(r.target_days),
+      autoMilestonesJson: r.auto_milestones_json as string | null,
+      lastMetDate: r.last_met_date as string | null,
+      nextMeetDate: r.next_meet_date as string | null,
+      locationNote: r.location_note as string | null,
+      memberIdsJson: r.member_ids_json as string | null,
+      displayFormat: String(r.display_format ?? 'days'),
+      isPinned: Number(r.is_pinned ?? 0) === 1,
+      widgetStyleJson: r.widget_style_json as string | null,
+      sortOrder: Number(r.sort_order ?? 0),
+      createdAtMs: Number(r.created_at),
+      updatedAtMs: Number(r.updated_at),
+    }));
+  }
+  changes.tombstones = tombstonesAll;
 
   return jsonResponse({
     ok: true,
@@ -516,10 +672,16 @@ async function handlePush(db: D1Database, request: Request): Promise<Response> {
   const records = Array.isArray(rawChanges.records) ? rawChanges.records : [];
   const notes = Array.isArray(rawChanges.notes) ? rawChanges.notes : [];
   const templates = Array.isArray(rawChanges.templates) ? rawChanges.templates : [];
+  const timeEntries = Array.isArray(rawChanges.timeEntries) ? rawChanges.timeEntries : [];
   const tombstones = Array.isArray(rawChanges.tombstones) ? rawChanges.tombstones : [];
 
   const totalItems =
-    poopers.length + records.length + notes.length + templates.length + tombstones.length;
+    poopers.length +
+    records.length +
+    notes.length +
+    templates.length +
+    timeEntries.length +
+    tombstones.length;
   if (totalItems === 0) {
     const { serverSeq, generation } = await readMeta(db);
     return jsonResponse({
@@ -655,6 +817,12 @@ async function handlePush(db: D1Database, request: Request): Promise<Response> {
       statements.push(
         db
           .prepare('DELETE FROM note_templates WHERE id = ? AND updated_at <= ?')
+          .bind(entityId, deletedAtMs),
+      );
+    } else if (entityType === 'time_entry') {
+      statements.push(
+        db
+          .prepare('DELETE FROM time_entries WHERE id = ? AND updated_at <= ?')
           .bind(entityId, deletedAtMs),
       );
     }
@@ -900,6 +1068,97 @@ async function handlePush(db: D1Database, request: Request): Promise<Response> {
     );
   }
 
+  // 5.5 处理时光手帐条目（LWW 原子写入，免疫旧端覆盖）
+  for (const raw of timeEntries) {
+    if (!raw || typeof raw !== 'object') continue;
+    const id = asNonEmptyString(raw.id);
+    const title = asNonEmptyString(raw.title);
+    const anchorDate = asNonEmptyString(raw.anchorDate);
+    if (!id || !title || !anchorDate) continue;
+    const updatedAt = asFiniteInt(raw.updatedAtMs, nowMs);
+    const createdAt = asFiniteInt(raw.createdAtMs, updatedAt);
+
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO time_entries (
+             id, title, kind, calendar_type, anchor_date, anchor_time,
+             lunar_year, lunar_month, lunar_day, lunar_is_leap,
+             repeat_rule, include_start_day, target_days, auto_milestones_json,
+             last_met_date, next_meet_date, location_note, member_ids_json,
+             display_format, is_pinned, widget_style_json, sort_order,
+             created_at, updated_at, seq
+           )
+           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+           WHERE NOT EXISTS (
+             SELECT 1 FROM sync_tombstones
+             WHERE entity_type = 'time_entry' AND entity_id = ? AND deleted_at >= ?
+           )
+           ON CONFLICT(id) DO UPDATE SET
+             title = excluded.title,
+             kind = excluded.kind,
+             calendar_type = excluded.calendar_type,
+             anchor_date = excluded.anchor_date,
+             anchor_time = excluded.anchor_time,
+             lunar_year = excluded.lunar_year,
+             lunar_month = excluded.lunar_month,
+             lunar_day = excluded.lunar_day,
+             lunar_is_leap = excluded.lunar_is_leap,
+             repeat_rule = excluded.repeat_rule,
+             include_start_day = excluded.include_start_day,
+             target_days = excluded.target_days,
+             auto_milestones_json = excluded.auto_milestones_json,
+             last_met_date = excluded.last_met_date,
+             next_meet_date = excluded.next_meet_date,
+             location_note = excluded.location_note,
+             member_ids_json = excluded.member_ids_json,
+             display_format = excluded.display_format,
+             is_pinned = excluded.is_pinned,
+             widget_style_json = excluded.widget_style_json,
+             sort_order = excluded.sort_order,
+             updated_at = excluded.updated_at,
+             seq = excluded.seq
+           WHERE excluded.updated_at > time_entries.updated_at`,
+        )
+        .bind(
+          id,
+          title,
+          asNonEmptyString(raw.kind) ?? 'event',
+          asNonEmptyString(raw.calendarType) ?? 'solar',
+          anchorDate,
+          asOptionalString(raw.anchorTime),
+          asOptionalInt(raw.lunarYear),
+          asOptionalInt(raw.lunarMonth),
+          asOptionalInt(raw.lunarDay),
+          raw.lunarIsLeap ? 1 : 0,
+          asNonEmptyString(raw.repeatRule) ?? 'none',
+          raw.includeStartDay === false ? 0 : 1,
+          asOptionalInt(raw.targetDays),
+          asOptionalString(raw.autoMilestonesJson),
+          asOptionalString(raw.lastMetDate),
+          asOptionalString(raw.nextMeetDate),
+          asOptionalString(raw.locationNote),
+          asOptionalString(raw.memberIdsJson),
+          asNonEmptyString(raw.displayFormat) ?? 'days',
+          raw.isPinned ? 1 : 0,
+          asOptionalString(raw.widgetStyleJson),
+          asFiniteInt(raw.sortOrder, 0),
+          createdAt,
+          updatedAt,
+          batchSeq,
+          id,
+          updatedAt,
+        ),
+      // 若时光手帐比旧墓碑更晚恢复/重建，清理该条目的过期墓碑避免死墓碑长期堆积
+      db
+        .prepare(
+          `DELETE FROM sync_tombstones
+           WHERE entity_type = 'time_entry' AND entity_id = ? AND deleted_at < ?`,
+        )
+        .bind(id, updatedAt),
+    );
+  }
+
   const BATCH_CHUNK_SIZE = 80;
   if (statements.length > 0) {
     // 分批提交，防止全量首次推送超出 D1 单次 batch 语句上限
@@ -959,6 +1218,296 @@ async function handlePush(db: D1Database, request: Request): Promise<Response> {
   });
 }
 
+/**
+ * 处理无损原图二进制媒体路由（R2 优先 + D1 512KB 二进制分片自动兜底）：
+ * - GET  /v2/media/:hash/meta          查询媒体是否存在与分片信息
+ * - PUT  /v2/media/:hash               R2 直接流式写；≤512KB 时 D1 可一步直写
+ * - GET  /v2/media/:hash               R2 直接流式读；≤1 片 D1 直接返回二进制
+ * - PUT  /v2/media/:hash/chunks/:idx   D1 分片上传（原始二进制，单片 ≤ 512KB）
+ * - GET  /v2/media/:hash/chunks/:idx   D1 分片下载（原始二进制）
+ * - POST /v2/media/:hash/commit        D1 分片提交校验
+ */
+async function handleMediaRequest(
+  env: Env,
+  request: Request,
+  path: string,
+  _url: URL,
+): Promise<Response | null> {
+  const metaMatch = /^\/v2\/media\/([a-f0-9]{64})\/meta$/.exec(path);
+  const chunkMatch = /^\/v2\/media\/([a-f0-9]{64})\/chunks\/(\d+)$/.exec(path);
+  const commitMatch = /^\/v2\/media\/([a-f0-9]{64})\/commit$/.exec(path);
+  const baseMatch = /^\/v2\/media\/([a-f0-9]{64})$/.exec(path);
+
+  if (!metaMatch && !chunkMatch && !commitMatch && !baseMatch) return null;
+  await ensureSchemaUpgraded(env.DB);
+  const db = env.DB;
+
+  if (metaMatch && request.method === 'GET') {
+    const hash = metaMatch[1];
+    const storageMode = env.MEDIA_BUCKET ? 'r2' : 'd1_chunks';
+    const maxSingleBytes = env.MEDIA_BUCKET ? MAX_MEDIA_BYTES : MAX_MEDIA_CHUNK_BYTES;
+    const row = await db
+      .prepare('SELECT hash, mime_type, total_bytes, total_chunks, storage FROM sync_media_meta WHERE hash = ?')
+      .bind(hash)
+      .first<{ hash: string; mime_type: string; total_bytes: number; total_chunks: number; storage: string }>();
+    if (!row) {
+      if (env.MEDIA_BUCKET) {
+        const obj = await env.MEDIA_BUCKET.head(hash);
+        if (obj) {
+          return jsonResponse({
+            ok: true,
+            exists: true,
+            hash,
+            mimeType: obj.httpMetadata?.contentType ?? 'application/octet-stream',
+            totalBytes: obj.size,
+            totalChunks: 1,
+            storage: 'r2',
+            storageMode,
+            maxSingleBytes,
+          });
+        }
+      }
+      return jsonResponse({ ok: true, exists: false, hash, storageMode, maxSingleBytes });
+    }
+    return jsonResponse({
+      ok: true,
+      exists: true,
+      hash: row.hash,
+      mimeType: row.mime_type,
+      totalBytes: Number(row.total_bytes),
+      totalChunks: Number(row.total_chunks),
+      storage: row.storage,
+      storageMode,
+      maxSingleBytes,
+    });
+  }
+
+  if (chunkMatch) {
+    const hash = chunkMatch[1];
+    const idx = Number.parseInt(chunkMatch[2], 10);
+    if (!Number.isFinite(idx) || idx < 0 || idx > 128) {
+      return errorResponse('INVALID_CHUNK_INDEX', '分片索引不合法', 400);
+    }
+    if (request.method === 'PUT') {
+      const buf = new Uint8Array(await request.arrayBuffer());
+      if (buf.byteLength === 0 || buf.byteLength > MAX_MEDIA_CHUNK_BYTES) {
+        return errorResponse('INVALID_CHUNK_SIZE', '分片大小必须在 1B ~ 512KB 之间', 413);
+      }
+      await db
+        .prepare('INSERT OR REPLACE INTO sync_media_chunks (hash, chunk_index, data) VALUES (?, ?, ?)')
+        .bind(hash, idx, buf)
+        .run();
+      return jsonResponse({ ok: true, hash, chunkIndex: idx, bytes: buf.byteLength });
+    }
+    if (request.method === 'GET') {
+      const row = await db
+        .prepare('SELECT data FROM sync_media_chunks WHERE hash = ? AND chunk_index = ?')
+        .bind(hash, idx)
+        .first<{ data: ArrayBuffer | Uint8Array | number[] }>();
+      if (!row) return errorResponse('NOT_FOUND', '未找到媒体分片', 404);
+      const bytes = row.data instanceof Uint8Array
+        ? row.data
+        : row.data instanceof ArrayBuffer
+          ? new Uint8Array(row.data)
+          : new Uint8Array(row.data);
+      return new Response(
+        bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
+        {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'Cache-Control': 'private, max-age=31536000, immutable',
+          },
+        },
+      );
+    }
+    return errorResponse('METHOD_NOT_ALLOWED', '不支持的请求方法', 405);
+  }
+
+  if (commitMatch && request.method === 'POST') {
+    const hash = commitMatch[1];
+    const body = (await request.json().catch(() => null)) as {
+      mimeType?: string;
+      totalBytes?: number;
+      totalChunks?: number;
+    } | null;
+    const totalBytes = asFiniteInt(body?.totalBytes, 0);
+    const totalChunks = asFiniteInt(body?.totalChunks, 0);
+    const mimeType = asNonEmptyString(body?.mimeType) ?? 'application/octet-stream';
+    if (totalBytes <= 0 || totalBytes > MAX_MEDIA_BYTES || totalChunks <= 0) {
+      return errorResponse('INVALID_MEDIA_META', '媒体元信息不合法或超过 20MB 上限', 400);
+    }
+    // 先清理可能历史残留的高序号脏分片，避免重传较小内容时永久触发 409 死锁
+    await db
+      .prepare('DELETE FROM sync_media_chunks WHERE hash = ? AND chunk_index >= ?')
+      .bind(hash, totalChunks)
+      .run();
+    const statsRow = await db
+      .prepare(
+        'SELECT COUNT(*) AS cnt, MIN(chunk_index) AS min_idx, MAX(chunk_index) AS max_idx, COALESCE(SUM(LENGTH(data)), 0) AS sum_bytes FROM sync_media_chunks WHERE hash = ?',
+      )
+      .bind(hash)
+      .first<{ cnt: number; min_idx: number | null; max_idx: number | null; sum_bytes: number }>();
+    const actualCount = Number(statsRow?.cnt ?? 0);
+    const minIdx = statsRow?.min_idx == null ? -1 : Number(statsRow.min_idx);
+    const maxIdx = statsRow?.max_idx == null ? -1 : Number(statsRow.max_idx);
+    const sumBytes = Number(statsRow?.sum_bytes ?? 0);
+    if (
+      actualCount !== totalChunks ||
+      minIdx !== 0 ||
+      maxIdx !== totalChunks - 1 ||
+      sumBytes !== totalBytes
+    ) {
+      return errorResponse(
+        'INCOMPLETE_OR_MISMATCH_CHUNKS',
+        `分片校验失败：count=${actualCount}/${totalChunks}, range=${minIdx}..${maxIdx}, bytes=${sumBytes}/${totalBytes}`,
+        409,
+      );
+    }
+    // 合并分片校验整体 SHA-256，防止残缺/错位数据入库污染其他端
+    const chunksRes = await db
+      .prepare('SELECT data FROM sync_media_chunks WHERE hash = ? ORDER BY chunk_index ASC')
+      .bind(hash)
+      .all<{ data: ArrayBuffer | Uint8Array | number[] }>();
+    const merged = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const row of chunksRes.results ?? []) {
+      const part = row.data instanceof Uint8Array
+        ? row.data
+        : row.data instanceof ArrayBuffer
+          ? new Uint8Array(row.data)
+          : new Uint8Array(row.data);
+      if (offset + part.byteLength > totalBytes) {
+        return errorResponse('INCOMPLETE_OR_MISMATCH_CHUNKS', '分片合并总长度溢出', 409);
+      }
+      merged.set(part, offset);
+      offset += part.byteLength;
+    }
+    if (offset !== totalBytes) {
+      return errorResponse('INCOMPLETE_OR_MISMATCH_CHUNKS', '分片合并总长度不匹配', 409);
+    }
+    const actualHash = await sha256HexOfBytes(merged);
+    if (actualHash !== hash) {
+      return errorResponse('HASH_MISMATCH', '合并后的媒体内容与 SHA-256 哈希不符', 400);
+    }
+    await db
+      .prepare(
+        'INSERT OR REPLACE INTO sync_media_meta (hash, mime_type, total_bytes, total_chunks, storage, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      )
+      .bind(hash, mimeType, totalBytes, totalChunks, 'd1_chunks', Date.now())
+      .run();
+    return jsonResponse({ ok: true, hash, storage: 'd1_chunks', totalBytes, totalChunks });
+  }
+
+  if (baseMatch) {
+    const hash = baseMatch[1];
+    if (!MEDIA_HASH_RE.test(hash)) {
+      return errorResponse('INVALID_HASH', '非法的 SHA-256 哈希', 400);
+    }
+    if (request.method === 'PUT') {
+      const contentType = request.headers.get('Content-Type') ?? 'application/octet-stream';
+      const declaredLen = Number.parseInt(request.headers.get('Content-Length') ?? '0', 10);
+      if (declaredLen > MAX_MEDIA_BYTES) {
+        return errorResponse('PAYLOAD_TOO_LARGE', '单张原图不能超过 20 MB', 413);
+      }
+      // 未开通 R2 时：先按 Content-Length 秒拒 >512KB 请求，绝不把大原图整块读入 Worker 内存
+      if (!env.MEDIA_BUCKET && declaredLen > MAX_MEDIA_CHUNK_BYTES) {
+        return errorResponse('USE_CHUNKED_UPLOAD', '请使用 /chunks/:index 分片上传接口', 413);
+      }
+      if (env.MEDIA_BUCKET) {
+        const buf = new Uint8Array(await request.arrayBuffer());
+        if (buf.byteLength === 0 || buf.byteLength > MAX_MEDIA_BYTES) {
+          return errorResponse('INVALID_MEDIA_SIZE', '原图大小不合法或超过 20 MB', 413);
+        }
+        const actualHash = await sha256HexOfBytes(buf);
+        if (actualHash !== hash) {
+          return errorResponse('HASH_MISMATCH', '上传内容与 SHA-256 哈希不符', 400);
+        }
+        await env.MEDIA_BUCKET.put(hash, buf, { httpMetadata: { contentType } });
+        await db
+          .prepare(
+            'INSERT OR REPLACE INTO sync_media_meta (hash, mime_type, total_bytes, total_chunks, storage, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+          )
+          .bind(hash, contentType, buf.byteLength, 1, 'r2', Date.now())
+          .run();
+        return jsonResponse({ ok: true, hash, storage: 'r2', totalBytes: buf.byteLength });
+      }
+      // 未开通 R2 时：≤512KB 支持单步写入 D1；超过则提示客户端走分片上传协议
+      const buf = new Uint8Array(await request.arrayBuffer());
+      if (buf.byteLength === 0) {
+        return errorResponse('EMPTY_BODY', '原图内容为空', 400);
+      }
+      if (buf.byteLength > MAX_MEDIA_CHUNK_BYTES) {
+        return errorResponse('USE_CHUNKED_UPLOAD', '请使用 /chunks/:index 分片上传接口', 413);
+      }
+      const actualHash = await sha256HexOfBytes(buf);
+      if (actualHash !== hash) {
+        return errorResponse('HASH_MISMATCH', '上传内容与 SHA-256 哈希不符', 400);
+      }
+      await db.batch([
+        db
+          .prepare('INSERT OR REPLACE INTO sync_media_chunks (hash, chunk_index, data) VALUES (?, 0, ?)')
+          .bind(hash, buf),
+        db
+          .prepare(
+            'INSERT OR REPLACE INTO sync_media_meta (hash, mime_type, total_bytes, total_chunks, storage, created_at) VALUES (?, ?, ?, 1, ?, ?)',
+          )
+          .bind(hash, contentType, buf.byteLength, 'd1_chunks', Date.now()),
+      ]);
+      return jsonResponse({ ok: true, hash, storage: 'd1_chunks', totalBytes: buf.byteLength, totalChunks: 1 });
+    }
+    if (request.method === 'GET') {
+      if (env.MEDIA_BUCKET) {
+        const obj = await env.MEDIA_BUCKET.get(hash);
+        if (obj) {
+          return new Response(obj.body, {
+            status: 200,
+            headers: {
+              'Content-Type': obj.httpMetadata?.contentType ?? 'application/octet-stream',
+              'Cache-Control': 'private, max-age=31536000, immutable',
+            },
+          });
+        }
+      }
+      const meta = await db
+        .prepare('SELECT mime_type, total_chunks FROM sync_media_meta WHERE hash = ?')
+        .bind(hash)
+        .first<{ mime_type: string; total_chunks: number }>();
+      if (!meta) return errorResponse('NOT_FOUND', '未找到媒体文件', 404);
+      if (Number(meta.total_chunks) === 1) {
+        const chunk = await db
+          .prepare('SELECT data FROM sync_media_chunks WHERE hash = ? AND chunk_index = 0')
+          .bind(hash)
+          .first<{ data: ArrayBuffer | Uint8Array | number[] }>();
+        if (!chunk) return errorResponse('NOT_FOUND', '媒体内容缺失', 404);
+        const bytes = chunk.data instanceof Uint8Array
+          ? chunk.data
+          : chunk.data instanceof ArrayBuffer
+            ? new Uint8Array(chunk.data)
+            : new Uint8Array(chunk.data);
+        return new Response(
+          bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
+          {
+            status: 200,
+            headers: {
+              'Content-Type': meta.mime_type,
+              'Cache-Control': 'private, max-age=31536000, immutable',
+            },
+          },
+        );
+      }
+      return jsonResponse({
+        ok: false,
+        error: 'USE_CHUNKED_DOWNLOAD',
+        totalChunks: Number(meta.total_chunks),
+        mimeType: meta.mime_type,
+      }, 409);
+    }
+  }
+
+  return null;
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -997,6 +1546,10 @@ export default {
       if (request.method === 'POST' && path === '/v2/push') {
         return await handlePush(env.DB, request);
       }
+
+      // 无损原图二进制媒体路由（R2 优先 + D1 512KB 分片自动兜底）
+      const mediaResp = await handleMediaRequest(env, request, path, url);
+      if (mediaResp !== null) return mediaResp;
 
       return errorResponse('NOT_FOUND', `未知接口：${request.method} ${path}`, 404);
     } catch (error) {

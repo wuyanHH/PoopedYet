@@ -1,5 +1,7 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../security/credential_cipher.dart';
+
 /// 默认 WebDAV 云端备份文件夹名称（纯名称，不带前后斜杠）。
 const String kDefaultRemoteFolder = 'pooped_yet';
 
@@ -109,7 +111,7 @@ class WebDavConfig {
     return WebDavConfig(
       serverUrl: prefs.getString(_kUrl) ?? '',
       username: prefs.getString(_kUser) ?? '',
-      password: prefs.getString(_kPass) ?? '',
+      password: CredentialCipher.readSync(prefs, _kPass),
       remotePath: cleanP,
       allowSelfSignedCert: prefs.getBool(_kCert) ?? false,
       autoSync: prefs.getBool(_kAutoSync) ?? true,
@@ -121,7 +123,7 @@ class WebDavConfig {
   Future<void> save(SharedPreferences prefs) async {
     await prefs.setString(_kUrl, serverUrl.trim());
     await prefs.setString(_kUser, username.trim());
-    await prefs.setString(_kPass, password);
+    await CredentialCipher.write(prefs, _kPass, password);
     await prefs.setString(_kPath, cleanFolderName);
     await prefs.setBool(_kCert, allowSelfSignedCert);
     await prefs.setBool(_kAutoSync, autoSync);

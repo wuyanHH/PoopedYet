@@ -602,3 +602,43 @@ drift 的 `DateTime` 编码、`ux_active_record` 唯一索引（一个人同时�
 | 冷启动点开屙 / 完成不丢动作 | ✅ | `WidgetActionRunner` 主线程初始化 + `WidgetActionReceiver.goAsync()` + 超时兜底 |
 | 冷启动 Deep Link 不丢 | ✅ | 拉取式握手：`getPendingDeepLink` 才算就绪；resume 补拉 |
 | Android 锁屏实时胶囊 / iOS 灵动岛 | 🟡 | Android `PoopLiveService` 前台实时通知胶囊已落地；本仓库暂无 iOS 工程 |
+
+---
+
+## 9. 时光手帐桌面小组件体系（v1.3.2）
+
+> 本节记录与打卡小组件并列的**时光手帐（Time Journal）**小组件完整契约，对应实现为：
+> - 契约单一真理源：`lib/src/domain/time_entry_calculator.dart` ↔ `android/app/src/main/kotlin/com/poopedyet/app/widget/TimeWidgetContract.kt`
+> - 原生渲染：`TimeWidgetRenderer.kt`（普通皮肤与票根）+ `TimeSpecialThemeRenderer.kt`（四大专属艺术主题全幅 Canvas 直绘）
+> - Flutter 同构预览：`lib/src/ui/time_journal/time_card_preview.dart` + `time_special_theme_card.dart`
+
+### 9.1 8 款互补规格与三档响应式路由
+
+| 模板 ID | 中文名 | 默认互补入口（Provider） | 缩放与切换能力 |
+|---|---|---|---|
+| `love` | 相恋时光 | 4×2（`TimeLoveWidgetProvider`） / 2×2（`TimeLoveSquareWidgetProvider`） | 全量 `horizontal\|vertical` 自由缩放，右上角三点随时切换风格 |
+| `journal` | 手帐倒数 | 2×2（`TimeJournalWidgetProvider`） / 4×2（`TimeJournalWideWidgetProvider`） | 同上 |
+| `milestone` | 里程碑进度 | 4×2（`TimeMilestoneWidgetProvider`） / 2×2（`TimeMilestoneSquareWidgetProvider`） | 同上 |
+| `ticket` | 见面票根 | 4×2（`TimeTicketWidgetProvider`） / 2×2（`TimeTicketSquareWidgetProvider`） | 同上（支持 5201314 彩蛋真实条形码/二维码） |
+
+- **三档 `RemoteViews(SizeF -> ...)` 映射**（Android 12+，低版本按 `minWidth` / `maxHeight` 兜底）：
+  - `SizeF(110f, 110f)` → `widget_time_square.xml`（2×2 方卡）
+  - `SizeF(230f, 110f)` → `widget_time_wide.xml`（4×2 宽卡）
+  - `SizeF(230f, 230f)` → `widget_time_large.xml`（4×4 大卡）
+- **预览图原则**：桌面选择器使用 `android:previewImage` 对应比例高清 `.webp`（避免空壳 `previewLayout` 在 OriginOS 等桌面上渲染空白框）。
+
+### 9.2 专属主题皮肤契约（严格按模板隔离）
+
+- **通用氛围皮肤（7 款）**：`follow_app`、`paper`、`rose`、`matcha`、`starry`、`glass`、`photo`（双尺寸独立裁剪框 `bgCropRect` / `bgCropRectSquare` + ExifInterface 扶正 + `BitmapRegionDecoder` 局部解码）。
+- **相恋时光专属（`love`）**：`love_letter`（情书邮戳）、`love_vinyl`（黑胶情歌）。
+- **手帐倒数专属（`journal`）**：`journal_calendar`（复古撕页日历，4×4 内嵌真实高亮迷你月历）。
+- **里程碑进度专属（`milestone`）**：`milestone_odometer`（机械里程表，翻页滚轮数字格 + 游标刻度槽 + 4×4 精确 100 格灯阵）。
+- **见面票根专属（`ticket`）**：`ticket_modern`（新式蓝票）、`ticket_vintage`（老式红票）、`ticket_boarding`（登机牌，顶带文字与飞机图标在底图 `Canvas` 共用中线直画）。
+
+### 9.3 布局防重叠与字号基线
+
+- **右上角三点按钮硬避让**：`2×2 (600×600)` 留 `x ≥ 446, y ≤ 146`；`4×2 (960×462)` 留 `x ≥ 830, y ≤ 120`；`4×4 (900×900)` 留 `x ≥ 770, y ≤ 130`。
+- **相恋卡头像与呼吸感**：2×2 采用上/中/下三段式分布（`layout_weight="1"` 撑开中段，头像 `36dp`，极限总高 `≤122dp`）；4×2 将方向词与大数字同行底部对齐（头像 `40dp`，极限总高 `≤121dp`）。
+- **专属主题性能防护**：`TimeWidgetRenderer.bindContent` 命中 `isSpecialArtSkin(skinId)` 时提前拦截并直接 `return`，跳过普通模板冗余位图生成；所有直绘底图通过内容指纹（含头像 base64 首尾采样）缓存至 `cacheDir/time_widgets`。
+- **字号可读性基线**：按真机 `dp` 换算，`2×2` 辅文 ≥ `30~36px`（`7.8~9.3sp`），`4×2` ≥ `26~32px`（`8.7~10.7sp`），`4×4` ≥ `25~30px`（`8.9~10.7sp`）。
+

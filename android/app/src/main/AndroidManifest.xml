@@ -4,6 +4,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- 实时如厕灵动胶囊与前台计时通知权限 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
@@ -160,6 +161,149 @@
         <!-- 应用内一键添加小组件（requestPinAppWidget）的系统成功回执接收端 -->
         <receiver
             android:name=".widget.WidgetPinReceiver"
+            android:exported="false" />
+
+        <!-- 时光手帐小组件配置浮层（支持系统添加时配置与桌面原地换条目/换皮肤） -->
+        <activity
+            android:name=".widget.TimeWidgetConfigActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:theme="@style/Theme.PoopedYet.WidgetConfig">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <!-- 桌面点击时光小组件右上角专用的独立任务栈浮层（不拉起主 App） -->
+        <activity
+            android:name=".widget.TimeWidgetFloatConfigActivity"
+            android:allowTaskReparenting="false"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:finishOnTaskLaunch="true"
+            android:launchMode="singleInstance"
+            android:taskAffinity="${applicationId}.time_widget_float"
+            android:theme="@style/Theme.PoopedYet.WidgetConfig" />
+
+        <!-- 时光手帐 4 款可自由缩放桌面小组件 -->
+        <receiver
+            android:name=".widget.TimeLoveWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_time_love_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/time_widget_love_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.TimeJournalWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_time_journal_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/time_widget_journal_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.TimeMilestoneWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_time_milestone_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/time_widget_milestone_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.TimeTicketWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_time_ticket_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/time_widget_ticket_info" />
+        </receiver>
+
+        <!-- 时光手帐 4 款互补固定规格小组件（与上方 4 款组成完整 4×2 / 2×2 矩阵） -->
+        <receiver
+            android:name=".widget.TimeLoveSquareWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_time_love_sq_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/time_widget_love_square_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.TimeJournalWideWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_time_journal_wide_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/time_widget_journal_wide_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.TimeMilestoneSquareWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_time_milestone_sq_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/time_widget_milestone_square_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.TimeTicketSquareWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_time_ticket_sq_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/time_widget_ticket_square_info" />
+        </receiver>
+
+        <!-- 时光手帐小组件系统日期/时间/时区变化及开机/覆盖升级自动恢复接收器 -->
+        <receiver
+            android:name=".widget.TimeWidgetMidnightReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 时光手帐小组件内部定时跨零点闹钟接收器（禁止外部进程伪造广播） -->
+        <receiver
+            android:name=".widget.TimeWidgetAlarmReceiver"
+            android:exported="false" />
+
+        <!-- 时光手帐本地精准提醒通知接收器 -->
+        <receiver
+            android:name=".widget.TimeReminderReceiver"
             android:exported="false" />
 
         <!-- 实时如厕状态栏灵动胶囊 & 锁屏前台计时服务 -->

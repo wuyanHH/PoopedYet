@@ -26,6 +26,7 @@ import com.poopedyet.app.widget.SmallWidgetProvider
 import com.poopedyet.app.widget.WidgetActionRunner
 import com.poopedyet.app.widget.WidgetChannelHandler
 import com.poopedyet.app.widget.WidgetDataProvider
+import com.poopedyet.app.widget.WidgetPinHelper
 import com.poopedyet.app.widget.WidgetPinReceiver
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -186,78 +187,10 @@ class MainActivity : FlutterActivity() {
                     result.success(link)
                 }
                 "requestPinWidget" -> {
+                    // 打卡 3 款与时光主题 4 款统一走 WidgetPinHelper，并附带品牌识别用于被拦截时的精准引导
                     val type = call.argument<String>("type") ?: "small"
-                    val manufacturer = Build.MANUFACTURER.orEmpty()
-                    val launcherPackage = runCatching {
-                        val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-                        packageManager.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
-                            ?.activityInfo
-                            ?.packageName
-                            .orEmpty()
-                    }.getOrDefault("")
-                    val lowerTag = "${manufacturer.lowercase()} ${launcherPackage.lowercase()}"
-                    // vivo OriginOS 限制未接入原子组件开放平台的应用直接 pin，与「桌面快捷方式」权限无关
-                    val isVivoOriginOs = listOf("vivo", "iqoo", "bbk").any { lowerTag.contains(it) }
-                    val mayNeedShortcutPermission = listOf(
-                        "xiaomi", "redmi", "poco", "miui",
-                        "oppo", "oneplus", "realme", "heytap",
-                        "huawei", "honor", "meizu",
-                    ).any { lowerTag.contains(it) }
-
-                    fun pinResult(supported: Boolean, requested: Boolean) = mapOf(
-                        "supported" to supported,
-                        "requested" to requested,
-                        "manufacturer" to manufacturer,
-                        "launcherPackage" to launcherPackage,
-                        "isVivoOriginOs" to isVivoOriginOs,
-                        "mayNeedShortcutPermission" to mayNeedShortcutPermission,
-                    )
-
-                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-                        result.success(pinResult(supported = false, requested = false))
-                    } else {
-                        try {
-                            val manager = AppWidgetManager.getInstance(this)
-                            if (!manager.isRequestPinAppWidgetSupported) {
-                                result.success(pinResult(supported = false, requested = false))
-                            } else {
-                                val provider = when (type) {
-                                    "medium" -> ComponentName(this, MediumWidgetProvider::class.java)
-                                    "large" -> ComponentName(this, LargeWidgetProvider::class.java)
-                                    else -> ComponentName(this, SmallWidgetProvider::class.java)
-                                }
-                                // Android 14+ 要求与 FLAG_MUTABLE 搭配的 PendingIntent 必须是显式 Intent，
-                                // 否则直接抛 IllegalArgumentException；FLAG_MUTABLE 用于接收系统回填的 EXTRA_APPWIDGET_ID。
-                                val callbackIntent = Intent(this, WidgetPinReceiver::class.java).apply {
-                                    `package` = packageName
-                                    action = WidgetPinReceiver.ACTION_SYSTEM_PIN_SUCCESS
-                                    putExtra(WidgetPinReceiver.EXTRA_WIDGET_TYPE, type)
-                                }
-                                val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
-                                } else {
-                                    PendingIntent.FLAG_UPDATE_CURRENT
-                                }
-                                val requestCode = when (type) {
-                                    "medium" -> 2002
-                                    "large" -> 2003
-                                    else -> 2001
-                                }
-                                val successCallback = PendingIntent.getBroadcast(
-                                    this,
-                                    requestCode,
-                                    callbackIntent,
-                                    piFlags,
-                                )
-                                // extras 传 null，避免定制 ROM 的 ConfirmActivity 解析手构 RemoteViews Parcelable 失败；
-                                // 预览直接交由 XML 中声明的 android:previewLayout 与 android:previewImage 提供。
-                                val requested = manager.requestPinAppWidget(provider, null, successCallback)
-                                result.success(pinResult(supported = true, requested = requested))
-                            }
-                        } catch (_: Exception) {
-                            result.success(pinResult(supported = false, requested = false))
-                        }
-                    }
+                    val entryId = call.argument<String>("entryId")
+                    result.success(WidgetPinHelper.request(this, type, entryId))
                 }
                 "goToHomeScreen" -> {
                     val opened = runCatching {

@@ -14,7 +14,14 @@ import '../state/sync_state.dart';
 import 'widget_snapshot_service.dart';
 
 /// 桌面小组件 / 快捷磁贴请求主界面执行的 UI 动作
-enum WidgetUiAction { backfill, createNew }
+enum WidgetUiAction {
+  backfill,
+  createNew,
+  openTimeJournal,
+  openTimeEntry,
+  confirmTimeMeeting,
+  openTimeStudio,
+}
 
 /// 桌面小组件成功钉到桌面时的递增信号（由原生 `WidgetPinReceiver` 经统一通道派发）。
 class WidgetPinnedSignalNotifier extends Notifier<int> {
@@ -34,11 +41,26 @@ class WidgetActionTriggerNotifier extends Notifier<WidgetUiAction?> {
   @override
   WidgetUiAction? build() => null;
 
-  void trigger(WidgetUiAction action) {
+  String? pendingTimeEntryId;
+  bool pendingAutoPickPhoto = false;
+  int? pendingWidgetId;
+
+  void trigger(
+    WidgetUiAction action, {
+    String? entryId,
+    bool autoPickPhoto = false,
+    int? widgetId,
+  }) {
+    pendingTimeEntryId = entryId;
+    pendingAutoPickPhoto = autoPickPhoto;
+    pendingWidgetId = widgetId;
     state = action;
   }
 
   void clear() {
+    pendingTimeEntryId = null;
+    pendingAutoPickPhoto = false;
+    pendingWidgetId = null;
     state = null;
   }
 }
@@ -181,6 +203,30 @@ class WidgetDeepLinkHandler with WidgetsBindingObserver {
               .trigger(WidgetUiAction.createNew);
           if (kDebugMode) debugPrint('[WIDGET-DEEPLINK] 触发呼起新建记录底表');
         }
+      } else if (uri.host == 'time_journal') {
+        _ref
+            .read(widgetActionTriggerProvider.notifier)
+            .trigger(WidgetUiAction.openTimeJournal);
+      } else if (uri.host == 'time_entry') {
+        final entryId = uri.queryParameters['id'];
+        _ref
+            .read(widgetActionTriggerProvider.notifier)
+            .trigger(WidgetUiAction.openTimeEntry, entryId: entryId);
+      } else if (uri.host == 'time_studio') {
+        final entryId = uri.queryParameters['id'];
+        final pickPhoto = uri.queryParameters['pickPhoto'] == '1';
+        final widgetId = int.tryParse(uri.queryParameters['widgetId'] ?? '');
+        _ref.read(widgetActionTriggerProvider.notifier).trigger(
+              WidgetUiAction.openTimeStudio,
+              entryId: entryId,
+              autoPickPhoto: pickPhoto,
+              widgetId: widgetId,
+            );
+      } else if (uri.host == 'time_meeting_confirm') {
+        final entryId = uri.queryParameters['id'];
+        _ref
+            .read(widgetActionTriggerProvider.notifier)
+            .trigger(WidgetUiAction.confirmTimeMeeting, entryId: entryId);
       } else if (uri.host == 'calendar') {
         // 定位日历某天（支持指定日期与默认今天）
         final dateStr = uri.queryParameters['date'];

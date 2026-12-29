@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/database.dart';
 import '../data/queries.dart';
+import '../data/security/credential_cipher.dart';
 import '../data/sync/cloudflare_sync_config.dart';
 import '../data/sync/sync_merger.dart';
 import '../data/sync/sync_service.dart';
@@ -241,6 +242,7 @@ class AutoSyncCoordinator with WidgetsBindingObserver {
             db.poopNotes,
             db.noteTemplates,
             db.syncTombstones,
+            db.timeEntries,
           ]),
         )
         .listen((_) {
@@ -457,6 +459,7 @@ class AutoSyncCoordinator with WidgetsBindingObserver {
     try {
       final prefs = _ref.read(sharedPrefsProvider);
       await prefs.reload();
+      await CredentialCipher.hydrate(prefs);
       if (!_started) return;
       _ref.read(syncBackendModeProvider.notifier).reloadFromPrefs();
       _ref.read(cloudflareSyncConfigProvider.notifier).reloadFromPrefs();

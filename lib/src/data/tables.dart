@@ -152,6 +152,7 @@ abstract final class SyncEntityTypes {
   static const String record = 'record';
   static const String note = 'note';
   static const String template = 'template';
+  static const String timeEntry = 'time_entry';
 
   /// 墓碑在 `sync_outbox` 中的队列类型前缀：
   /// 与活实体主键隔离，确保 NTP 时钟回拨时删除操作仍通过 Outbox 可靠送达云端。
@@ -197,6 +198,80 @@ class SyncOutbox extends Table {
 
   @override
   Set<Column> get primaryKey => {entityType, entityId};
+}
+
+/// 时光手帐条目（纪念日 / 第 N 天里程碑 / 见面记录）。
+///
+/// 纯日期字段一律采用无时区 `yyyy-MM-dd` 文本存储，免疫跨时区与夏令时漂移。
+/// 关联成员使用可空 JSON 数组，不建外键级联删除，避免彻底删除成员时连带抹掉纪念日。
+@DataClassName('TimeEntry')
+class TimeEntries extends Table {
+  TextColumn get id => text().clientDefault(newId)();
+
+  /// 事件标题（如「我们在一起」「距出生满 10,000 天」）。
+  TextColumn get title => text().withLength(min: 1, max: 60)();
+
+  /// 类型：`'event'`（重要日子） | `'milestone'`（第 N 天目标） | `'meeting'`（见面记录）。
+  TextColumn get kind => text().withDefault(const Constant('event'))();
+
+  /// 历法：`'solar'`（公历） | `'lunar'`（农历）。
+  TextColumn get calendarType => text().withDefault(const Constant('solar'))();
+
+  /// 无时区基准/目标日期（`yyyy-MM-dd`）。
+  TextColumn get anchorDate => text()();
+
+  /// 可选精确时间（`HH:mm`），仅开启「天+小时」等需要精确时分时使用。
+  TextColumn get anchorTime => text().nullable()();
+
+  /// 农历锚点字段（`calendarType == 'lunar'` 时生效）。
+  IntColumn get lunarYear => integer().nullable()();
+  IntColumn get lunarMonth => integer().nullable()();
+  IntColumn get lunarDay => integer().nullable()();
+  BoolColumn get lunarIsLeap => boolean().withDefault(const Constant(false))();
+
+  /// 重复规则：`'none'` | `'yearly'` | `'monthly'`。
+  TextColumn get repeatRule => text().withDefault(const Constant('none'))();
+
+  /// 天数口径：true = 含起始日（当天算第 1 天），false = 纯日期差。
+  BoolColumn get includeStartDay =>
+      boolean().withDefault(const Constant(true))();
+
+  /// `milestone` 模式的目标天数（如 `10000`）。
+  IntColumn get targetDays => integer().nullable()();
+
+  /// `event` 模式可选的自动派生里程碑 JSON 数组（如 `[100,520,1000,10000]`）。
+  TextColumn get autoMilestonesJson => text().nullable()();
+
+  /// `meeting` 模式：上次见面日期（`yyyy-MM-dd`）。
+  TextColumn get lastMetDate => text().nullable()();
+
+  /// `meeting` 模式：下次约定见面日期（`yyyy-MM-dd`）。
+  TextColumn get nextMeetDate => text().nullable()();
+
+  /// 地点或行程备注（如「上海 ⇄ 杭州西湖」）。
+  TextColumn get locationNote => text().nullable()();
+
+  /// 关联成员 ID 的 JSON 数组（最多 2 位，用于双人头像展示）。
+  TextColumn get memberIdsJson => text().nullable()();
+
+  /// 展示格式：`'days'`（纯天数） | `'ymd'`（年·月·天） | `'dh'`（天+小时）。
+  TextColumn get displayFormat => text().withDefault(const Constant('days'))();
+
+  /// 是否置顶为「时光手帐」主页英雄卡。
+  BoolColumn get isPinned => boolean().withDefault(const Constant(false))();
+
+  /// 桌面小组件默认装扮 JSON（`template` / `skinId` / `bgMediaHash` / `bgCropRect` / `scrimOpacity`）。
+  TextColumn get widgetStyleJson => text().nullable()();
+
+  IntColumn get sortOrder => integer().withDefault(const Constant(0))();
+
+  DateTimeColumn get createdAt => dateTime().clientDefault(DateTime.now)();
+
+  /// 最后一次业务修改时间戳（UTC 毫秒），用于多端 LWW 冲突裁决。
+  IntColumn get updatedAtMs => integer().clientDefault(nowEpochMs)();
+
+  @override
+  Set<Column> get primaryKey => {id};
 }
 
 /// 中国法定节假日 / 调休上班日。打包进 APK，只读。

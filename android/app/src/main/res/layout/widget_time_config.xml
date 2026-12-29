@@ -1,0 +1,281 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ═══════════════════════════════════════════════════════════════════
+     桌面时光小组件 · 现代贴底配置抽屉 (Bottom Sheet)
+     ───────────────────────────────────────────────────────────────────
+     视觉语言与「选择屙屎人」(widget_config.xml) 100% 统一：
+       · 全屏透明窗口 + 同步淡入淡出遮罩 + 顶部 26dp 圆角贴底抽屉；
+       · 条目列表使用 MaxHeightScrollView 自适应收缩（1 条紧贴、多条滚动）；
+       · 清晰划分「火车票专属主题（真车票版面）」与「通用氛围皮肤」分区；
+       · 全量使用 @color/widget_* 自动适配日夜间模式。
+     ═══════════════════════════════════════════════════════════════════ -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/time_config_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <View
+        android:id="@+id/time_config_scrim"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:alpha="0"
+        android:background="@color/widget_scrim"
+        android:clickable="true"
+        android:focusable="true" />
+
+    <LinearLayout
+        android:id="@+id/time_config_card"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:background="@drawable/bg_config_sheet"
+        android:clickable="true"
+        android:elevation="18dp"
+        android:focusable="true"
+        android:orientation="vertical"
+        android:paddingStart="20dp"
+        android:paddingEnd="20dp"
+        android:paddingTop="10dp"
+        android:paddingBottom="18dp">
+
+        <!-- 顶部拖拽把手与标题区（支持下滑手势收起） -->
+        <LinearLayout
+            android:id="@+id/time_config_drag_area"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingBottom="10dp">
+
+            <View
+                android:layout_width="36dp"
+                android:layout_height="4dp"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginBottom="14dp"
+                android:background="@drawable/bg_sheet_handle" />
+
+            <TextView
+                android:id="@+id/tv_time_config_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium"
+                android:text="配置时光小组件"
+                android:textColor="@color/widget_ink"
+                android:textSize="19sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tv_time_config_subtitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="选择要展示的日子与专属外观"
+                android:textColor="@color/widget_ink_3"
+                android:textSize="12.5sp" />
+        </LinearLayout>
+
+        <!-- 自适应滚动主体（内容少时紧贴，内容多时封顶滚动） -->
+        <com.poopedyet.app.widget.MaxHeightScrollView
+            android:id="@+id/time_config_body_scroll"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:overScrollMode="never"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <!-- 0. 组件展示类型（随时可在 相恋 / 倒数 / 进度 / 票根 间自由切换） -->
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingTop="4dp"
+                    android:paddingBottom="8dp"
+                    android:text="组件风格（随时可切换）"
+                    android:textColor="@color/widget_ink_2"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:id="@+id/time_config_template_row"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    android:orientation="horizontal" />
+
+                <!-- 1. 展示的日子（内部高度严格随条目数收缩） -->
+                <TextView
+                    android:id="@+id/tv_section_entries"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingTop="2dp"
+                    android:paddingBottom="8dp"
+                    android:text="选择展示的日子"
+                    android:textColor="@color/widget_ink_2"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <com.poopedyet.app.widget.MaxHeightScrollView
+                    android:id="@+id/time_config_entry_scroll"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:overScrollMode="never"
+                    android:scrollbars="none">
+
+                    <LinearLayout
+                        android:id="@+id/time_config_entry_list"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
+                </com.poopedyet.app.widget.MaxHeightScrollView>
+
+                <!-- 2. 专属主题区（按当前所选模板动态展示：情书/黑胶、撕页日历、机械里程表、车票/登机牌） -->
+                <LinearLayout
+                    android:id="@+id/section_train_skins"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:id="@+id/tv_section_special_skins"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:paddingBottom="8dp"
+                        android:text="专属主题（推荐）"
+                        android:textColor="@color/widget_ink_2"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:id="@+id/time_config_train_skin_row"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal" />
+                </LinearLayout>
+
+                <!-- 3. 通用氛围皮肤区 -->
+                <TextView
+                    android:id="@+id/tv_section_general_skins"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:paddingBottom="8dp"
+                    android:text="氛围皮肤"
+                    android:textColor="@color/widget_ink_2"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:id="@+id/time_config_general_skin_container"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+
+                <!-- 4. 展示格式区（仅 love / journal 槽位显现） -->
+                <LinearLayout
+                    android:id="@+id/section_display_format"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:paddingBottom="8dp"
+                        android:text="展示格式"
+                        android:textColor="@color/widget_ink_2"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:id="@+id/time_config_format_row"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal" />
+                </LinearLayout>
+
+                <!-- 5. 独立目标天数区（仅 milestone 里程碑进度卡槽位显现） -->
+                <LinearLayout
+                    android:id="@+id/section_target_days"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:paddingBottom="8dp"
+                        android:text="目标天数（单个小组件独立设置）"
+                        android:textColor="@color/widget_ink_2"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:id="@+id/time_config_target_days_container"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
+
+                    <EditText
+                        android:id="@+id/et_time_config_target_days"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_member_row"
+                        android:hint="或输入自定义天数（留空跟随事件）"
+                        android:importantForAutofill="no"
+                        android:inputType="number"
+                        android:maxLength="6"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:singleLine="true"
+                        android:textColor="@color/widget_ink"
+                        android:textColorHint="@color/widget_ink_3"
+                        android:textSize="13sp" />
+                </LinearLayout>
+            </LinearLayout>
+        </com.poopedyet.app.widget.MaxHeightScrollView>
+
+        <!-- 底部固定操作栏 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/time_config_btn_cancel"
+                android:layout_width="0dp"
+                android:layout_height="46dp"
+                android:layout_weight="1"
+                android:layout_marginEnd="10dp"
+                android:background="@drawable/bg_btn_ghost"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="center"
+                android:text="取消"
+                android:textColor="@color/widget_ink"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/time_config_btn_save"
+                android:layout_width="0dp"
+                android:layout_height="46dp"
+                android:layout_weight="1.35"
+                android:background="@drawable/bg_time_pill"
+                android:backgroundTint="@color/widget_brand_fill"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="center"
+                android:text="保存生效"
+                android:textColor="@color/widget_on_brand"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

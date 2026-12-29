@@ -9,4 +9,21 @@
     <string name="widget_large_desc">全员今日状态、最新便签与快捷工作台</string>
     <!-- 下拉控制中心快捷磁贴名称 -->
     <string name="qs_tile_label">屙了么</string>
+    <!-- 时光手帐 8 款桌面小组件（支持 4×2 / 2×2 双默认规格、自由调整大小与随时切换展示风格） -->
+    <string name="widget_time_love_name">时光 · 相恋时长 (4×2)</string>
+    <string name="widget_time_love_desc">双人头像、相恋天数与下个里程碑进度条，支持自由缩放与切换风格</string>
+    <string name="widget_time_love_sq_name">时光 · 相恋时长 (2×2)</string>
+    <string name="widget_time_love_sq_desc">双人头像与相恋天数，默认 2×2 方卡，支持自由缩放与切换风格</string>
+    <string name="widget_time_journal_name">时光 · 手帐倒数 (2×2)</string>
+    <string name="widget_time_journal_desc">纸胶带手帐风，适配任意正数/倒数与农历生日，支持自由缩放与切换风格</string>
+    <string name="widget_time_journal_wide_name">时光 · 手帐倒数 (4×2)</string>
+    <string name="widget_time_journal_wide_desc">纸胶带手帐风宽卡，大号倒数天数，支持自由缩放与切换风格</string>
+    <string name="widget_time_milestone_name">时光 · 里程碑进度 (4×2)</string>
+    <string name="widget_time_milestone_desc">专为出生 10,000 天等目标打造，进度条版，支持自由缩放与切换风格</string>
+    <string name="widget_time_milestone_sq_name">时光 · 里程碑进度 (2×2)</string>
+    <string name="widget_time_milestone_sq_desc">专为出生 10,000 天等目标打造，圆环版，支持自由缩放与切换风格</string>
+    <string name="widget_time_ticket_name">时光 · 见面票根 (4×2)</string>
+    <string name="widget_time_ticket_desc">火车票/登机牌/撕口票根宽卡造型，支持自由缩放与切换风格</string>
+    <string name="widget_time_ticket_sq_name">时光 · 见面票根 (2×2)</string>
+    <string name="widget_time_ticket_sq_desc">紧凑重逢倒数与快速打卡按钮，默认 2×2 方卡，支持自由缩放与切换风格</string>
 </resources>

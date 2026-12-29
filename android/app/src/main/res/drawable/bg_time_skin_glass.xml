@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 时光小组件皮肤：通透磨砂（冰雾半透明质感 + 亮白高光细描边，在桌面壁纸上真正通透） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient
+        android:angle="315"
+        android:startColor="#C4EFF5FA"
+        android:endColor="#A6DCE7F2"
+        android:type="linear" />
+    <corners android:radius="24dp" />
+    <stroke
+        android:width="1.2dp"
+        android:color="#EEFFFFFF" />
+</shape>

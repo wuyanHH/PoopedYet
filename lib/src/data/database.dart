@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 
+import '../domain/time_entry_calculator.dart';
 import '../widget/widget_snapshot_service.dart';
 import 'tables.dart';
 
@@ -21,6 +23,7 @@ part 'database.g.dart';
     Holidays,
     SyncTombstones,
     SyncOutbox,
+    TimeEntries,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -34,7 +37,7 @@ class AppDatabase extends _$AppDatabase {
   final bool enableWidgetSync;
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 5;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -77,6 +80,10 @@ class AppDatabase extends _$AppDatabase {
       );
       await customStatement(
         'CREATE INDEX IF NOT EXISTS ix_tombstones_deleted ON sync_tombstones(deleted_at_ms)',
+      );
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS ix_time_entries_sort '
+        'ON time_entries(is_pinned DESC, sort_order ASC, created_at DESC)',
       );
 
       await _seedDefaults();
@@ -147,6 +154,14 @@ class AppDatabase extends _$AppDatabase {
         // v4：为 poop_records 增加可空的布里斯托分型列（1..7 或 NULL），存量数据自动无损保留。
         await customStatement(
           'ALTER TABLE poop_records ADD COLUMN bristol_type INTEGER',
+        );
+      }
+      if (from < 5) {
+        // v5：新增时光手帐表（纪念日 / 第 N 天里程碑 / 见面记录），存量数据完全无损。
+        await m.createTable(timeEntries);
+        await customStatement(
+          'CREATE INDEX IF NOT EXISTS ix_time_entries_sort '
+          'ON time_entries(is_pinned DESC, sort_order ASC, created_at DESC)',
         );
       }
     },
@@ -554,6 +569,24 @@ class AppDatabase extends _$AppDatabase {
 
       await (delete(poopers)..where((t) => t.id.equals(id))).go();
 
+      // 剥离时光手帐中对已彻底删除成员的引用，绝不连带删除纪念日。
+      final allTimeEntries = await select(timeEntries).get();
+      for (final entry in allTimeEntries) {
+        final rawIds = entry.memberIdsJson;
+        if (rawIds == null || rawIds.isEmpty) continue;
+        final decoded = _decodeStringList(rawIds);
+        if (!decoded.contains(id)) continue;
+        final filtered = decoded.where((e) => e != id).toList();
+        final nextTs = nextUpdatedAtMs(entry.updatedAtMs);
+        await (update(timeEntries)..where((t) => t.id.equals(entry.id))).write(
+          TimeEntriesCompanion(
+            memberIdsJson: Value(filtered.isEmpty ? null : jsonEncode(filtered)),
+            updatedAtMs: Value(nextTs),
+          ),
+        );
+        await markSyncOutbox(SyncEntityTypes.timeEntry, entry.id, atMs: nextTs);
+      }
+
       // 保证始终至少有一个可用的默认屙屎人（若删除了唯一的默认人或最后一个人，自动提拔或补齐兜底人「我」）
       await ensureDefaultPooper();
 
@@ -599,5 +632,275 @@ class AppDatabase extends _$AppDatabase {
     // 「跟随默认成员」的小组件全靠这份默认值，不同步的话换了默认人
     // 桌面上那些组件还显示着旧的人（头像自然也不对）。
     unawaited(WidgetSyncManager.sync(this));
+  }
+
+  // ==========================================================================
+  //  时光手帐 CRUD（支持纪念日 / 第 N 天里程碑 / 见面记录）
+  // ==========================================================================
+
+  /// 监听全部时光手帐条目（置顶优先，其次按 sortOrder 与创建时间倒序）。
+  Stream<List<TimeEntry>> watchAllTimeEntries() {
+    return (select(timeEntries)
+          ..orderBy([
+            (t) => OrderingTerm.desc(t.isPinned),
+            (t) => OrderingTerm.asc(t.sortOrder),
+            (t) => OrderingTerm.desc(t.createdAt),
+          ]))
+        .watch();
+  }
+
+  /// 一次性查询全部时光手帐条目。
+  Future<List<TimeEntry>> getAllTimeEntries() {
+    return (select(timeEntries)
+          ..orderBy([
+            (t) => OrderingTerm.desc(t.isPinned),
+            (t) => OrderingTerm.asc(t.sortOrder),
+            (t) => OrderingTerm.desc(t.createdAt),
+          ]))
+        .get();
+  }
+
+  /// 按 ID 查询单条时光手帐。
+  Future<TimeEntry?> getTimeEntryById(String id) {
+    return (select(timeEntries)..where((t) => t.id.equals(id)))
+        .getSingleOrNull();
+  }
+
+  /// 新建或更新一条时光手帐并记入 Outbox，同时触发桌面小组件快照同步。
+  Future<String> upsertTimeEntry(TimeEntriesCompanion entry) async {
+    final savedId = await transaction(() async {
+      final entryId = entry.id.present ? entry.id.value : newId();
+      final existing = await (select(timeEntries)
+            ..where((t) => t.id.equals(entryId)))
+          .getSingleOrNull();
+      final ts = nextUpdatedAtMs(existing?.updatedAtMs);
+      final normalized = entry.copyWith(
+        id: Value(entryId),
+        updatedAtMs: Value(ts),
+      );
+      if (existing == null) {
+        await into(timeEntries).insert(normalized);
+      } else {
+        await (update(timeEntries)..where((t) => t.id.equals(entryId)))
+            .write(normalized);
+      }
+      await markSyncOutbox(SyncEntityTypes.timeEntry, entryId, atMs: ts);
+      return entryId;
+    });
+    unawaited(WidgetSyncManager.sync(this));
+    return savedId;
+  }
+
+  /// 切换某条时光手帐的置顶状态。
+  Future<void> setTimeEntryPinned(String id, bool pinned) async {
+    await transaction(() async {
+      final existing = await (select(timeEntries)
+            ..where((t) => t.id.equals(id)))
+          .getSingleOrNull();
+      if (existing == null || existing.isPinned == pinned) return;
+      final ts = nextUpdatedAtMs(existing.updatedAtMs);
+      await (update(timeEntries)..where((t) => t.id.equals(id))).write(
+        TimeEntriesCompanion(
+          isPinned: Value(pinned),
+          updatedAtMs: Value(ts),
+        ),
+      );
+      await markSyncOutbox(SyncEntityTypes.timeEntry, id, atMs: ts);
+    });
+    unawaited(WidgetSyncManager.sync(this));
+  }
+
+  /// 见面打卡：更新 `lastMetDate` / 可选下次见面日期，并将本次重逢归档为一张历史票根。
+  Future<void> recordTimeMeeting({
+    required String id,
+    required String metDateIso,
+    String? nextMeetDateIso,
+    bool updateNextMeetDate = false,
+    String? fromCity,
+    String? toCity,
+    String? trainNo,
+    String? memo,
+    bool appendHistory = true,
+  }) async {
+    await transaction(() async {
+      final existing = await (select(timeEntries)
+            ..where((t) => t.id.equals(id)))
+          .getSingleOrNull();
+      if (existing == null) return;
+      final ts = nextUpdatedAtMs(existing.updatedAtMs);
+
+      String? nextLocation = existing.locationNote;
+      final fc = (fromCity ?? '').trim();
+      final tc = (toCity ?? '').trim();
+      if (fc.isNotEmpty || tc.isNotEmpty) {
+        nextLocation = (fc.isNotEmpty && tc.isNotEmpty)
+            ? '$fc ⇄ $tc'
+            : (fc.isNotEmpty ? fc : tc);
+      }
+
+      String? nextStyleJson = existing.widgetStyleJson;
+      if (appendHistory) {
+        final style = TimeWidgetStyle.parse(
+          existing.widgetStyleJson,
+          defaultTemplate: 'ticket',
+        );
+        final (fallbackFrom, fallbackTo) = splitRouteCities(existing.locationNote);
+        final rec = MeetingTicketRecord(
+          id: 'tk_${ts}_${style.extras.meetingHistory.length}',
+          dateIso: metDateIso,
+          fromCity: fc.isNotEmpty ? fc : fallbackFrom,
+          toCity: tc.isNotEmpty ? tc : fallbackTo,
+          trainNo: (trainNo ?? '').trim().isNotEmpty
+              ? trainNo!.trim()
+              : style.extras.trainNo,
+          memo: (memo ?? '').trim(),
+        );
+        final updatedHistory = [rec, ...style.extras.meetingHistory];
+        updatedHistory.sort((a, b) => b.dateIso.compareTo(a.dateIso));
+        final nextExtras = style.extras.copyWith(
+          trainNo: (trainNo ?? '').trim().isNotEmpty
+              ? trainNo!.trim()
+              : style.extras.trainNo,
+          meetingHistory: updatedHistory,
+        );
+        nextStyleJson = style.copyWith(extras: nextExtras).toJsonString();
+      }
+
+      // 若未填新的下次见面日期，但原有约定日期已履约（<= 本次打卡日期），自动清空旧约定避免小组件卡在「就是今天 · 0 天」
+      final shouldClearOldNext = !updateNextMeetDate &&
+          existing.nextMeetDate != null &&
+          existing.nextMeetDate!.isNotEmpty &&
+          existing.nextMeetDate!.compareTo(metDateIso) <= 0;
+
+      await (update(timeEntries)..where((t) => t.id.equals(id))).write(
+        TimeEntriesCompanion(
+          lastMetDate: Value(metDateIso),
+          nextMeetDate: updateNextMeetDate
+              ? Value(nextMeetDateIso)
+              : (shouldClearOldNext
+                  ? const Value(null)
+                  : Value(existing.nextMeetDate)),
+          locationNote: Value(nextLocation),
+          widgetStyleJson: Value(nextStyleJson),
+          updatedAtMs: Value(ts),
+        ),
+      );
+      await markSyncOutbox(SyncEntityTypes.timeEntry, id, atMs: ts);
+    });
+    unawaited(WidgetSyncManager.sync(this));
+  }
+
+  /// 仅更新某条时光手帐的 `extras`（如补录/删除历史见面票根、修改提醒开关）。
+  Future<void> updateTimeEntryExtras(
+    String id,
+    TimeEntryExtras extras,
+  ) async {
+    await transaction(() async {
+      final existing = await (select(timeEntries)
+            ..where((t) => t.id.equals(id)))
+          .getSingleOrNull();
+      if (existing == null) return;
+      final ts = nextUpdatedAtMs(existing.updatedAtMs);
+      final style = TimeWidgetStyle.parse(existing.widgetStyleJson);
+      final nextStyleJson = style.copyWith(extras: extras).toJsonString();
+      await (update(timeEntries)..where((t) => t.id.equals(id))).write(
+        TimeEntriesCompanion(
+          widgetStyleJson: Value(nextStyleJson),
+          updatedAtMs: Value(ts),
+        ),
+      );
+      await markSyncOutbox(SyncEntityTypes.timeEntry, id, atMs: ts);
+    });
+    unawaited(WidgetSyncManager.sync(this));
+  }
+
+  /// 仅更新某条时光手帐的外观装扮字段（template / skinId / 背景图 / 裁剪 / 暗角），
+  /// 在事务内无条件保留数据库最新行的 `extras`（票根历史、备注与提醒），防止并发覆盖伴侣新数据。
+  Future<void> updateTimeEntryAppearance(
+    String id,
+    TimeWidgetStyle appearance,
+  ) async {
+    await transaction(() async {
+      final existing = await (select(timeEntries)
+            ..where((t) => t.id.equals(id)))
+          .getSingleOrNull();
+      if (existing == null) return;
+      final ts = nextUpdatedAtMs(existing.updatedAtMs);
+      final latestExtras = TimeWidgetStyle.parse(existing.widgetStyleJson).extras;
+      final nextStyleJson =
+          appearance.copyWith(extras: latestExtras).toJsonString();
+      await (update(timeEntries)..where((t) => t.id.equals(id))).write(
+        TimeEntriesCompanion(
+          widgetStyleJson: Value(nextStyleJson),
+          updatedAtMs: Value(ts),
+        ),
+      );
+      await markSyncOutbox(SyncEntityTypes.timeEntry, id, atMs: ts);
+    });
+    unawaited(WidgetSyncManager.sync(this));
+  }
+
+  /// 仅更新某条时光手帐的桌面小组件默认装扮 JSON。
+  Future<void> updateTimeEntryWidgetStyle(
+    String id,
+    String? widgetStyleJson,
+  ) async {
+    await transaction(() async {
+      final existing = await (select(timeEntries)
+            ..where((t) => t.id.equals(id)))
+          .getSingleOrNull();
+      if (existing == null) return;
+      final ts = nextUpdatedAtMs(existing.updatedAtMs);
+      await (update(timeEntries)..where((t) => t.id.equals(id))).write(
+        TimeEntriesCompanion(
+          widgetStyleJson: Value(widgetStyleJson),
+          updatedAtMs: Value(ts),
+        ),
+      );
+      await markSyncOutbox(SyncEntityTypes.timeEntry, id, atMs: ts);
+    });
+    unawaited(WidgetSyncManager.sync(this));
+  }
+
+  /// 物理删除一条时光手帐并写入 `time_entry` 墓碑 + Outbox。
+  Future<void> deleteTimeEntry(String id) async {
+    await transaction(() async {
+      final existing = await (select(timeEntries)
+            ..where((t) => t.id.equals(id)))
+          .getSingleOrNull();
+      if (existing == null) return;
+      final ts = nextUpdatedAtMs(existing.updatedAtMs);
+      await (delete(timeEntries)..where((t) => t.id.equals(id))).go();
+      await recordSyncTombstone(SyncEntityTypes.timeEntry, id, atMs: ts);
+    });
+    unawaited(WidgetSyncManager.sync(this));
+  }
+
+  /// 读取全部时光手帐中引用的无损原图 SHA-256 哈希集合（用于孤儿文件清理与同步）。
+  Future<Set<String>> collectReferencedMediaHashes() async {
+    final rows = await select(timeEntries).get();
+    final hashes = <String>{};
+    for (final row in rows) {
+      final raw = row.widgetStyleJson;
+      if (raw == null || raw.isEmpty) continue;
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map<String, dynamic>) {
+          final h = decoded['bgMediaHash'];
+          if (h is String && h.isNotEmpty) hashes.add(h);
+        }
+      } catch (_) {}
+    }
+    return hashes;
+  }
+
+  static List<String> _decodeStringList(String raw) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        return decoded.whereType<String>().toList();
+      }
+    } catch (_) {}
+    return const [];
   }
 }

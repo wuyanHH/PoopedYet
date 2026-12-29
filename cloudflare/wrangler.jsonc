@@ -30,6 +30,15 @@
     }
   ],
 
+  // 可选：如需启用 Cloudflare R2 存储 0 压缩原图，取消下方注释并创建对应 Bucket。
+  // 未启用时 Worker 会自动降级使用 D1 的 sync_media_chunks（512KB 二进制分片），同样支持无损原图同步。
+  // "r2_buckets": [
+  //   {
+  //     "binding": "MEDIA_BUCKET",
+  //     "bucket_name": "poopedyet-media"
+  //   }
+  // ],
+
   // 关闭默认的 *.workers.dev 与预览地址，仅保留下方专属自定义域名入口
   "workers_dev": false,
   "preview_urls": false,

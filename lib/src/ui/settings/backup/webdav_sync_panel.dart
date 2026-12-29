@@ -285,6 +285,7 @@ class _WebDavSyncPanelState extends ConsumerState<WebDavSyncPanel> {
         restoreRecords: choice.selection.records,
         restoreTemplates: choice.selection.templates,
         restoreSettings: choice.selection.settings,
+        restoreTimeEntries: choice.selection.timeEntries,
       );
     } catch (e) {
       if (mounted) showSyncSnack(context, '拉取云端备份失败：$e', isError: true);
@@ -300,6 +301,7 @@ class _WebDavSyncPanelState extends ConsumerState<WebDavSyncPanel> {
     required bool restoreRecords,
     required bool restoreTemplates,
     required bool restoreSettings,
+    required bool restoreTimeEntries,
   }) async {
     setState(() => _syncing = true);
     try {
@@ -316,6 +318,7 @@ class _WebDavSyncPanelState extends ConsumerState<WebDavSyncPanel> {
         restoreRecords: restoreRecords,
         restoreTemplates: restoreTemplates,
         restoreSettings: restoreSettings,
+        restoreTimeEntries: restoreTimeEntries,
       );
 
       invalidateAllSyncDataProviders(ref);

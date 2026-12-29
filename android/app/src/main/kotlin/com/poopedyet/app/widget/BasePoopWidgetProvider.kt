@@ -24,7 +24,28 @@ abstract class BasePoopWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray,
     ) {
+        // 即使桌面上仅放置打卡小组件，也确保跨零点自动刷新闹钟被调度
+        TimeWidgetMidnightReceiver.scheduleNextMidnightRefresh(context)
         refreshWidgets(context, appWidgetManager, appWidgetIds)
+    }
+
+    override fun onRestored(
+        context: Context,
+        oldWidgetIds: IntArray,
+        newWidgetIds: IntArray,
+    ) {
+        super.onRestored(context, oldWidgetIds, newWidgetIds)
+        // 换机/桌面备份恢复时迁移各实例的成员绑定，避免重启后丢失专属绑定
+        for (i in oldWidgetIds.indices) {
+            val oldId = oldWidgetIds[i]
+            val newId = newWidgetIds.getOrNull(i) ?: continue
+            if (oldId == newId || newId == AppWidgetManager.INVALID_APPWIDGET_ID) continue
+            val boundPooper = WidgetDataProvider.getWidgetPooperId(context, oldId)
+            if (boundPooper != null) {
+                WidgetDataProvider.setWidgetPooperId(context, newId, boundPooper)
+                WidgetDataProvider.clearWidgetPooperId(context, oldId)
+            }
+        }
     }
 
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {

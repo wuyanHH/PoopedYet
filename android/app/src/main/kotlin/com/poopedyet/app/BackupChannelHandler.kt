@@ -2,11 +2,15 @@ package com.poopedyet.app
 
 import android.app.Activity
 import android.content.ClipData
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -74,6 +78,11 @@ internal class BackupChannelHandler(activity: Activity) {
                 result = result,
             )
             "pickFile" -> pickFile(result)
+            "saveImageToGallery" -> saveImageToGallery(
+                filePath = call.argument<String>("path"),
+                displayName = call.argument<String>("displayName") ?: "poopedyet_poster.png",
+                result = result,
+            )
             else -> result.notImplemented()
         }
     }
@@ -89,6 +98,61 @@ internal class BackupChannelHandler(activity: Activity) {
         synchronized(inFlightResults) {
             inFlightResults.add(result)
         }
+    }
+
+    private fun saveImageToGallery(
+        filePath: String?,
+        displayName: String,
+        result: MethodChannel.Result,
+    ) {
+        if (filePath.isNullOrBlank()) {
+            result.error("INVALID_ARG", "path is null", null)
+            return
+        }
+        val localAppCtx = appCtx
+        trackResult(result)
+        Thread {
+            try {
+                val src = File(filePath)
+                if (!src.exists()) {
+                    mainHandler.post {
+                        finishResult(inFlightResults, result) { it.error("NOT_FOUND", "图片文件不存在", null) }
+                    }
+                    return@Thread
+                }
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        put(
+                            MediaStore.Images.Media.RELATIVE_PATH,
+                            "${Environment.DIRECTORY_PICTURES}/PoopedYet",
+                        )
+                        put(MediaStore.Images.Media.IS_PENDING, 1)
+                    }
+                }
+                val resolver = localAppCtx.contentResolver
+                val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: throw IllegalStateException("无法创建相册条目")
+                resolver.openOutputStream(uri)?.use { out ->
+                    src.inputStream().use { inp -> inp.copyTo(out) }
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    values.clear()
+                    values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                }
+                mainHandler.post {
+                    finishResult(inFlightResults, result) { it.success(true) }
+                }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    finishResult(inFlightResults, result) {
+                        it.error("SAVE_FAILED", e.message ?: "保存相册失败", null)
+                    }
+                }
+            }
+        }.start()
     }
 
     private fun shareFile(

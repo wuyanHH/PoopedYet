@@ -34,11 +34,23 @@ class LunarDate {
     '廿一', '廿二', '廿三', '廿四', '廿五', '廿六', '廿七', '廿八', '廿九', '三十'
   ];
 
+  /// 农历月中文名静态格式化方法（带下标安全保护，如「八月」或「闰八月」）。
+  static String monthLabel(int month, {bool isLeap = false}) {
+    final m = month.clamp(1, 12);
+    return '${isLeap ? "闰" : ""}${_monthNames[m - 1]}月';
+  }
+
+  /// 农历日中文名静态格式化方法（带下标安全保护，如「廿七」）。
+  static String dayLabel(int day) {
+    final d = day.clamp(1, 30);
+    return _dayNames[d - 1];
+  }
+
   /// 农历月中文名（如「八月」或「闰八月」）
-  String get monthName => '${isLeap ? "闰" : ""}${_monthNames[month - 1]}月';
+  String get monthName => monthLabel(month, isLeap: isLeap);
 
   /// 农历日中文名（如「廿七」）
-  String get dayName => _dayNames[day - 1];
+  String get dayName => dayLabel(day);
 
   /// 农历完整显示（优先显示传统大节日，其次「八月廿七」）
   String get displayName => lunarFestival ?? '$monthName$dayName';
@@ -168,4 +180,135 @@ LunarDate solarToLunar(DateTime date) {
     isLeap: ((packed >> 21) & 1) != 0,
     lunarFestival: _festivals[(packed >> 22) & 0x7],
   );
+}
+
+/// 将 Howard Hinnant 整数公历日序号还原为无时区纯本地 `DateTime(y, m, d)`。
+DateTime _civilFromDays(int z) {
+  final adj = z + 719468;
+  final era = (adj >= 0 ? adj : adj - 146096) ~/ 146097;
+  final doe = adj - era * 146097;
+  final yoe = (doe - doe ~/ 1460 + doe ~/ 36524 - doe ~/ 146096) ~/ 365;
+  var y = yoe + era * 400;
+  final doy = doe - (365 * yoe + yoe ~/ 4 - yoe ~/ 100);
+  final mp = (5 * doy + 2) ~/ 153;
+  final d = doy - (153 * mp + 2) ~/ 5 + 1;
+  final m = mp < 10 ? mp + 3 : mp - 9;
+  if (m <= 2) y += 1;
+  return DateTime(y, m, d);
+}
+
+/// 查询指定农历年份的闰月月份（1~12）；无闰月或超出 1900~2100 年范围返回 0。
+int lunarLeapMonth(int lunarYear) {
+  if (lunarYear < 1900 || lunarYear > 2100) return 0;
+  return _lunarInfo[lunarYear - 1900] & 0xf;
+}
+
+/// 按自然顺序返回指定农历年份的所有月份列表（平年 12 项，闰年 13 项）。
+///
+/// 闰月紧接在对应平月之后（例如 `二月` 后紧跟 `闰二月`），便于 UI 滚轮直接展示而无需外置闰月开关。
+List<({int month, bool isLeap, String label})> lunarMonthsOfYear(
+  int lunarYear,
+) {
+  final leap = lunarLeapMonth(lunarYear);
+  final result = <({int month, bool isLeap, String label})>[];
+  for (var m = 1; m <= 12; m++) {
+    result.add((month: m, isLeap: false, label: LunarDate.monthLabel(m)));
+    if (leap == m) {
+      result.add((
+        month: m,
+        isLeap: true,
+        label: LunarDate.monthLabel(m, isLeap: true),
+      ));
+    }
+  }
+  return result;
+}
+
+/// 查询指定农历年份下某月的天数（返回 29/30；若请求闰月且当年无该闰月则返回 0）。
+int lunarMonthDays(int lunarYear, int lunarMonth, {bool isLeap = false}) {
+  if (lunarYear < 1900 || lunarYear > 2100 || lunarMonth < 1 || lunarMonth > 12) {
+    return 0;
+  }
+  final info = _lunarInfo[lunarYear - 1900];
+  if (isLeap) {
+    final leapMonth = info & 0xf;
+    if (leapMonth != lunarMonth) return 0;
+    return (info & 0x10000) != 0 ? 30 : 29;
+  }
+  return (info & (0x10000 >> lunarMonth)) != 0 ? 30 : 29;
+}
+
+/// 农历转公历（覆盖 1900 ~ 2100 年）。
+///
+/// 边界策略：
+/// - 若指定 `isLeap = true` 但目标农历年无该闰月，自动回落至同月平月；
+/// - 若目标日为 30 而当年该月仅 29 天，`fallbackToLastDayOfMonth = true` 时自动回落至 29 日。
+DateTime? lunarToSolar(
+  int lunarYear,
+  int lunarMonth, {
+  required int lunarDay,
+  bool isLeap = false,
+  bool fallbackToLastDayOfMonth = true,
+}) {
+  if (lunarYear < 1900 || lunarYear > 2100 || lunarMonth < 1 || lunarMonth > 12) {
+    return null;
+  }
+  if (lunarDay < 1 || lunarDay > 30) return null;
+
+  var actualLeap = isLeap;
+  var daysInMonth = lunarMonthDays(lunarYear, lunarMonth, isLeap: actualLeap);
+  if (daysInMonth == 0 && actualLeap) {
+    actualLeap = false;
+    daysInMonth = lunarMonthDays(lunarYear, lunarMonth, isLeap: false);
+  }
+  if (daysInMonth == 0) return null;
+
+  final actualDay = lunarDay > daysInMonth
+      ? (fallbackToLastDayOfMonth ? daysInMonth : -1)
+      : lunarDay;
+  if (actualDay <= 0) return null;
+
+  // 在预计算的紧凑农历表中通过年份起始估算做 O(1) 近邻扫描（最多 ~384 步）。
+  final approxStart =
+      _daysFromCivil(lunarYear, 1, 15) - _minCivilDay;
+  var i = (approxStart - 10).clamp(0, _maxOffset);
+  final end = (approxStart + 430).clamp(0, _maxOffset);
+
+  for (; i <= end; i++) {
+    final packed = _packedLunarTable[i];
+    final y = packed & 0xFFF;
+    if (y > lunarYear) break;
+    if (y != lunarYear) continue;
+    final m = (packed >> 12) & 0xF;
+    final d = (packed >> 16) & 0x1F;
+    final leap = ((packed >> 21) & 1) != 0;
+    if (m == lunarMonth && d == actualDay && leap == actualLeap) {
+      return _civilFromDays(_minCivilDay + i);
+    }
+  }
+  return null;
+}
+
+/// 计算从 [fromDate] 起（含当天）下一次指定农历月日的公历日期。
+DateTime? nextLunarOccurrence({
+  required int lunarMonth,
+  required int lunarDay,
+  bool isLeap = false,
+  required DateTime fromDate,
+}) {
+  final today = DateTime(fromDate.year, fromDate.month, fromDate.day);
+  final fromLunar = solarToLunar(today);
+  for (var y = fromLunar.year; y <= fromLunar.year + 2 && y <= 2100; y++) {
+    final candidate = lunarToSolar(
+      y,
+      lunarMonth,
+      lunarDay: lunarDay,
+      isLeap: isLeap,
+      fallbackToLastDayOfMonth: true,
+    );
+    if (candidate != null && !candidate.isBefore(today)) {
+      return candidate;
+    }
+  }
+  return null;
 }

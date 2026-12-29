@@ -1051,4 +1051,226 @@ describe('Cloudflare Sync Worker D1 增量同步与冲突裁决端到端', () =>
     const rec = pull.data.changes.records.find((r: any) => r.id === 'r_up');
     assert.equal(rec.bristolType, 3);
   });
+
+  it('timeEntries 增量同步与旧版客户端隔离兼容（不传 include=time_entries 不下发）', async () => {
+    const db = createInMemoryD1();
+    const baseMs = Date.now();
+
+    const push1 = await callApi(db, '/v2/push', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientId: 'dev-time',
+        changes: {
+          timeEntries: [
+            {
+              id: 'te_1',
+              title: '我们在一起',
+              kind: 'event',
+              calendarType: 'solar',
+              anchorDate: '2025-07-26',
+              repeatRule: 'none',
+              includeStartDay: true,
+              displayFormat: 'days',
+              isPinned: true,
+              sortOrder: 0,
+              createdAtMs: baseMs,
+              updatedAtMs: baseMs + 100,
+            },
+          ],
+          tombstones: [
+            {
+              entityType: 'time_entry',
+              entityId: 'te_deleted',
+              deletedAtMs: baseMs + 200,
+            },
+          ],
+        },
+      }),
+    });
+    assert.equal(push1.status, 200);
+
+    // 旧版客户端不传 include：不应返回 timeEntries 或 time_entry 墓碑
+    const oldPull = await callApi(db, '/v2/pull?since=0', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    assert.equal(oldPull.status, 200);
+    assert.equal(oldPull.data.changes.timeEntries, undefined);
+    assert.ok(!oldPull.data.changes.tombstones.some((t: any) => t.entityType === 'time_entry'));
+
+    // 新版客户端带 include=time_entries：完整返回条目与墓碑
+    const newPull = await callApi(db, '/v2/pull?since=0&include=time_entries', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    assert.equal(newPull.status, 200);
+    assert.equal(newPull.data.changes.timeEntries.length, 1);
+    assert.equal(newPull.data.changes.timeEntries[0].title, '我们在一起');
+    assert.ok(newPull.data.changes.tombstones.some((t: any) => t.entityType === 'time_entry' && t.entityId === 'te_deleted'));
+
+    // 删后以更晚 updatedAtMs 复活同 ID 时光手帐，必须清理过期墓碑
+    const revivePush = await callApi(db, '/v2/push', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientId: 'dev-time',
+        changes: {
+          timeEntries: [
+            {
+              id: 'te_deleted',
+              title: '已恢复的纪念日',
+              kind: 'event',
+              calendarType: 'solar',
+              anchorDate: '2025-07-26',
+              repeatRule: 'none',
+              includeStartDay: true,
+              displayFormat: 'days',
+              isPinned: false,
+              sortOrder: 0,
+              createdAtMs: baseMs,
+              updatedAtMs: baseMs + 500,
+            },
+          ],
+        },
+      }),
+    });
+    assert.equal(revivePush.status, 200);
+    const afterRevive = await callApi(db, '/v2/pull?since=0&include=time_entries', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    assert.ok(afterRevive.data.changes.timeEntries.some((e: any) => e.id === 'te_deleted'));
+    assert.ok(!afterRevive.data.changes.tombstones.some((t: any) => t.entityType === 'time_entry' && t.entityId === 'te_deleted'));
+  });
+
+  it('无损原图 D1 分片兜底：分片上传 → commit → meta → 逐片下载逐字节一致', async () => {
+    const db = createInMemoryD1();
+    const chunk0 = new Uint8Array([1, 2, 3, 4, 5]);
+    const chunk1 = new Uint8Array([6, 7, 8, 9, 10]);
+    const fullBytes = new Uint8Array([...chunk0, ...chunk1]);
+    const hashBuf = await crypto.subtle.digest('SHA-256', fullBytes);
+    const hash = Array.from(new Uint8Array(hashBuf))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+
+    const p0 = await worker.fetch(
+      new Request(`https://sync.example.com/v2/media/${hash}/chunks/0`, {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/octet-stream',
+        },
+        body: chunk0,
+      }),
+      { DB: db, SYNC_TOKEN: token },
+    );
+    assert.equal(p0.status, 200);
+
+    const p1 = await worker.fetch(
+      new Request(`https://sync.example.com/v2/media/${hash}/chunks/1`, {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/octet-stream',
+        },
+        body: chunk1,
+      }),
+      { DB: db, SYNC_TOKEN: token },
+    );
+    assert.equal(p1.status, 200);
+
+    // 模拟历史残留的高序号脏分片，验证 commit 会自动清理而不报 409 死锁
+    const pStale = await worker.fetch(
+      new Request(`https://sync.example.com/v2/media/${hash}/chunks/5`, {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/octet-stream',
+        },
+        body: new Uint8Array([99, 98, 97]),
+      }),
+      { DB: db, SYNC_TOKEN: token },
+    );
+    assert.equal(pStale.status, 200);
+
+    const commit = await callApi(db, `/v2/media/${hash}/commit`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        mimeType: 'image/png',
+        totalBytes: 10,
+        totalChunks: 2,
+      }),
+    });
+    assert.equal(commit.status, 200);
+    assert.equal(commit.data.storage, 'd1_chunks');
+
+    // 校验错误 hash 的单步上传返回 400 HASH_MISMATCH
+    const mismatchPut = await worker.fetch(
+      new Request(`https://sync.example.com/v2/media/${'c'.repeat(64)}`, {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'image/png',
+        },
+        body: chunk0,
+      }),
+      { DB: db, SYNC_TOKEN: token },
+    );
+    assert.equal(mismatchPut.status, 400);
+    const mismatchBody = (await mismatchPut.json()) as any;
+    assert.equal(mismatchBody.error, 'HASH_MISMATCH');
+
+    const meta = await callApi(db, `/v2/media/${hash}/meta`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    assert.equal(meta.status, 200);
+    assert.equal(meta.data.exists, true);
+    assert.equal(meta.data.totalChunks, 2);
+    assert.equal(meta.data.storageMode, 'd1_chunks');
+    assert.equal(meta.data.maxSingleBytes, 512 * 1024);
+
+    // 校验 commit 字节总和不匹配时拒绝提交（409）
+    const badCommit = await callApi(db, `/v2/media/${hash}/commit`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        mimeType: 'image/png',
+        totalBytes: 999,
+        totalChunks: 2,
+      }),
+    });
+    assert.equal(badCommit.status, 409);
+
+    // 校验未开 R2 且 Content-Length > 512KB 时直接秒回 413
+    const oversizePut = await worker.fetch(
+      new Request(`https://sync.example.com/v2/media/${'b'.repeat(64)}`, {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'image/jpeg',
+          'Content-Length': String(600 * 1024),
+        },
+        body: new Uint8Array(1),
+      }),
+      { DB: db, SYNC_TOKEN: token },
+    );
+    assert.equal(oversizePut.status, 413);
+
+    const d0 = await worker.fetch(
+      new Request(`https://sync.example.com/v2/media/${hash}/chunks/0`, {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      { DB: db, SYNC_TOKEN: token },
+    );
+    assert.equal(d0.status, 200);
+    assert.deepEqual(new Uint8Array(await d0.arrayBuffer()), chunk0);
+
+    const d1 = await worker.fetch(
+      new Request(`https://sync.example.com/v2/media/${hash}/chunks/1`, {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      { DB: db, SYNC_TOKEN: token },
+    );
+    assert.equal(d1.status, 200);
+    assert.deepEqual(new Uint8Array(await d1.arrayBuffer()), chunk1);
+  });
 });

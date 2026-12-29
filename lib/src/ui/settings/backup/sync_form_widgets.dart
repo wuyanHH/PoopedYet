@@ -17,12 +17,14 @@ class BackupCategorySelection {
     required this.records,
     required this.templates,
     required this.settings,
+    this.timeEntries = true,
   });
 
   final bool poopers;
   final bool records;
   final bool templates;
   final bool settings;
+  final bool timeEntries;
 }
 
 /// 刷新同步/恢复相关的全部 UI 缓存 Provider（含首页日历、当日列表、历史记录与详情页）。
@@ -276,12 +278,14 @@ Future<BackupCategorySelection?> showBackupExportCategoryDialog(
   var records = true;
   var templates = true;
   var settings = true;
+  var timeEntries = true;
 
   return showDialog<BackupCategorySelection>(
     context: context,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setDialogState) {
-        final hasAny = poopers || records || templates || settings;
+        final hasAny =
+            poopers || records || templates || settings || timeEntries;
 
         return Dialog(
           backgroundColor: t.surface,
@@ -366,6 +370,15 @@ Future<BackupCategorySelection?> showBackupExportCategoryDialog(
                         ),
                         Divider(height: 1, thickness: 0.8, color: t.lineSoft),
                         BackupCategoryCheckboxRow(
+                          icon: LucideIcons.calendarHeart,
+                          title: '时光手帐与纪念日',
+                          subtitle: '包含纪念日、里程碑与见面票根墙',
+                          checked: timeEntries,
+                          onChanged: (v) =>
+                              setDialogState(() => timeEntries = v ?? true),
+                        ),
+                        Divider(height: 1, thickness: 0.8, color: t.lineSoft),
+                        BackupCategoryCheckboxRow(
                           icon: LucideIcons.slidersHorizontal,
                           title: '应用偏好设置',
                           subtitle: '包含周起始日、日历字号与主题外观',
@@ -399,6 +412,7 @@ Future<BackupCategorySelection?> showBackupExportCategoryDialog(
                                     records: records,
                                     templates: templates,
                                     settings: settings,
+                                    timeEntries: timeEntries,
                                   ),
                                 )
                             : null,
@@ -433,6 +447,7 @@ Future<({BackupCategorySelection selection, bool overrideAll})?>
   var restoreRecords = data.records.isNotEmpty || data.notes.isNotEmpty;
   var restoreTemplates = data.templates.isNotEmpty;
   var restoreSettings = data.settings != null;
+  var restoreTimeEntries = data.timeEntries.isNotEmpty;
   var confirmingOverride = false;
 
   return showDialog<({BackupCategorySelection selection, bool overrideAll})>(
@@ -443,6 +458,7 @@ Future<({BackupCategorySelection selection, bool overrideAll})?>
             (restoreRecords &&
                 (data.records.isNotEmpty || data.notes.isNotEmpty)) ||
             (restoreTemplates && data.templates.isNotEmpty) ||
+            (restoreTimeEntries && data.timeEntries.isNotEmpty) ||
             (restoreSettings && data.settings != null);
 
         return Dialog(
@@ -567,6 +583,20 @@ Future<({BackupCategorySelection selection, bool overrideAll})?>
                       ),
                       Divider(height: 1, thickness: 0.8, color: t.lineSoft),
                       BackupCategoryCheckboxRow(
+                        icon: LucideIcons.calendarHeart,
+                        title: '时光手帐与纪念日',
+                        subtitle: data.timeEntries.isEmpty
+                            ? '未包含时光手帐数据'
+                            : '共 ${data.timeEntries.length} 条记录',
+                        checked:
+                            restoreTimeEntries && data.timeEntries.isNotEmpty,
+                        enabled: data.timeEntries.isNotEmpty,
+                        onChanged: (v) => setDialogState(
+                          () => restoreTimeEntries = v ?? true,
+                        ),
+                      ),
+                      Divider(height: 1, thickness: 0.8, color: t.lineSoft),
+                      BackupCategoryCheckboxRow(
                         icon: LucideIcons.slidersHorizontal,
                         title: '应用偏好设置',
                         subtitle: data.settings == null
@@ -611,6 +641,7 @@ Future<({BackupCategorySelection selection, bool overrideAll})?>
                                   records: restoreRecords,
                                   templates: restoreTemplates,
                                   settings: restoreSettings,
+                                  timeEntries: restoreTimeEntries,
                                 ),
                                 overrideAll: false,
                               ))
@@ -646,6 +677,7 @@ Future<({BackupCategorySelection selection, bool overrideAll})?>
                                     records: restoreRecords,
                                     templates: restoreTemplates,
                                     settings: restoreSettings,
+                                    timeEntries: restoreTimeEntries,
                                   ),
                                   overrideAll: true,
                                 ));

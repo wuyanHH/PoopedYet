@@ -30,6 +30,12 @@ object WidgetDataProvider {
     /** 单个小组件实例的成员绑定键前缀，后接 appWidgetId。 */
     private const val KEY_PREFIX_WIDGET_POOPER = "widget_pooper_"
 
+    /** 单个时光小组件实例的 JSON 配置键前缀，后接 appWidgetId。 */
+    private const val KEY_PREFIX_TIME_CFG = "widget_time_cfg_"
+
+    /** 应用内一键钉选时光小组件时的临时待绑定配置键前缀，后接 templateId。 */
+    private const val KEY_PREFIX_TIME_PENDING_PIN = "widget_time_pending_pin_"
+
     private val snapshotLock = Any()
     private val widgetUpdateExecutor = Executors.newSingleThreadExecutor()
 
@@ -228,6 +234,25 @@ object WidgetDataProvider {
         if (largeIds.isNotEmpty()) {
             LargeWidgetProvider.updateWidgets(context, appWidgetManager, largeIds)
         }
+
+        // 同步刷新 8 款时光手帐主题桌面小组件（全部响应式，拖大拖小自动切换宽卡/方卡）
+        val timeProviders = listOf(
+            TimeLoveWidgetProvider::class.java to "love",
+            TimeLoveSquareWidgetProvider::class.java to "love",
+            TimeJournalWidgetProvider::class.java to "journal",
+            TimeJournalWideWidgetProvider::class.java to "journal",
+            TimeMilestoneWidgetProvider::class.java to "milestone",
+            TimeMilestoneSquareWidgetProvider::class.java to "milestone",
+            TimeTicketWidgetProvider::class.java to "ticket",
+            TimeTicketSquareWidgetProvider::class.java to "ticket",
+        )
+        val snapshot = getSnapshot(context)
+        for ((clazz, template) in timeProviders) {
+            val ids = appWidgetManager.getAppWidgetIds(ComponentName(context, clazz))
+            for (id in ids) {
+                BaseTimeWidgetProvider.updateOne(context, appWidgetManager, id, template, snapshot, null)
+            }
+        }
     }
 
     /** 仅精准刷新指定小组件实例，避免桌面其他小组件无谓重绘引起闪烁。 */
@@ -242,6 +267,18 @@ object WidgetDataProvider {
                 MediumWidgetProvider.updateWidgets(context, appWidgetManager, intArrayOf(appWidgetId))
             LargeWidgetProvider::class.java.name ->
                 LargeWidgetProvider.updateWidgets(context, appWidgetManager, intArrayOf(appWidgetId))
+            TimeLoveWidgetProvider::class.java.name,
+            TimeLoveSquareWidgetProvider::class.java.name ->
+                BaseTimeWidgetProvider.updateOne(context, appWidgetManager, appWidgetId, "love", getSnapshot(context), null)
+            TimeJournalWidgetProvider::class.java.name,
+            TimeJournalWideWidgetProvider::class.java.name ->
+                BaseTimeWidgetProvider.updateOne(context, appWidgetManager, appWidgetId, "journal", getSnapshot(context), null)
+            TimeMilestoneWidgetProvider::class.java.name,
+            TimeMilestoneSquareWidgetProvider::class.java.name ->
+                BaseTimeWidgetProvider.updateOne(context, appWidgetManager, appWidgetId, "milestone", getSnapshot(context), null)
+            TimeTicketWidgetProvider::class.java.name,
+            TimeTicketSquareWidgetProvider::class.java.name ->
+                BaseTimeWidgetProvider.updateOne(context, appWidgetManager, appWidgetId, "ticket", getSnapshot(context), null)
             else -> triggerUpdateAll(context)
         }
     }
@@ -326,5 +363,111 @@ object WidgetDataProvider {
             }
         }
         return result
+    }
+
+    // ───────────────────── 时光手帐小组件配置读写 ─────────────────────
+
+    fun getTimeWidgetConfig(context: Context, appWidgetId: Int): JSONObject? {
+        val sp = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = sp.getString(KEY_PREFIX_TIME_CFG + appWidgetId, null) ?: return null
+        return runCatching { JSONObject(raw) }.getOrNull()
+    }
+
+    fun setTimeWidgetConfig(context: Context, appWidgetId: Int, cfg: JSONObject) {
+        val sp = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        sp.edit().putString(KEY_PREFIX_TIME_CFG + appWidgetId, cfg.toString()).apply()
+    }
+
+    fun clearTimeWidgetConfig(context: Context, appWidgetId: Int) {
+        val sp = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        sp.edit().remove(KEY_PREFIX_TIME_CFG + appWidgetId).apply()
+    }
+
+    fun savePendingTimePinConfig(context: Context, template: String, cfg: JSONObject) {
+        val sp = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        sp.edit().putString(KEY_PREFIX_TIME_PENDING_PIN + template, cfg.toString()).apply()
+    }
+
+    fun consumePendingTimePinConfig(context: Context, template: String): JSONObject? {
+        val sp = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val key = KEY_PREFIX_TIME_PENDING_PIN + template
+        val raw = sp.getString(key, null) ?: return null
+        sp.edit().remove(key).apply()
+        return runCatching { JSONObject(raw) }.getOrNull()
+    }
+
+    fun buildTimeBindingsJson(context: Context): JSONArray {
+        val appWidgetManager = AppWidgetManager.getInstance(context)
+        val snapshot = getSnapshot(context)
+        val timeEntries = snapshot?.optJSONArray("timeEntries")
+        val providers = listOf(
+            Triple(TimeLoveWidgetProvider::class.java, "love", "相恋时光 (4×2)"),
+            Triple(TimeLoveSquareWidgetProvider::class.java, "love", "相恋时光 (2×2)"),
+            Triple(TimeJournalWidgetProvider::class.java, "journal", "手帐倒数 (2×2)"),
+            Triple(TimeJournalWideWidgetProvider::class.java, "journal", "手帐倒数 (4×2)"),
+            Triple(TimeMilestoneWidgetProvider::class.java, "milestone", "里程碑进度 (4×2)"),
+            Triple(TimeMilestoneSquareWidgetProvider::class.java, "milestone", "里程碑进度 (2×2)"),
+            Triple(TimeTicketWidgetProvider::class.java, "ticket", "见面票根 (4×2)"),
+            Triple(TimeTicketSquareWidgetProvider::class.java, "ticket", "见面票根 (2×2)"),
+        )
+        val out = JSONArray()
+        for ((clazz, template, label) in providers) {
+            val ids = appWidgetManager.getAppWidgetIds(ComponentName(context, clazz))
+            for (id in ids) {
+                val cfg = getTimeWidgetConfig(context, id)
+                // 允许用户随时切换组件类型（优先取用户配置中的合法 template，未配置则回落 Provider 默认槽位）
+                val configuredTpl = cfg?.optString("template", "").orEmpty()
+                val effectiveTemplate = if (configuredTpl in setOf("love", "journal", "milestone", "ticket")) {
+                    configuredTpl
+                } else {
+                    template
+                }
+                val entryId = cfg?.optString("entryId", "").orEmpty()
+                var entryTitle = ""
+                if (timeEntries != null && entryId.isNotEmpty()) {
+                    for (i in 0 until timeEntries.length()) {
+                        val item = timeEntries.optJSONObject(i) ?: continue
+                        if (item.optString("id") == entryId &&
+                            TimeWidgetContract.entryMatchesTemplate(item, effectiveTemplate)
+                        ) {
+                            entryTitle = item.optString("title", "")
+                            break
+                        }
+                    }
+                }
+                val safeSkin = TimeWidgetContract.sanitizeSkin(
+                    effectiveTemplate,
+                    cfg?.optString("skinId", ""),
+                    allowEmpty = true,
+                )
+                out.put(
+                    JSONObject().apply {
+                        put("widgetId", id)
+                        put("template", effectiveTemplate)
+                        put("templateLabel", TimeWidgetContract.templateLabel(effectiveTemplate))
+                        put("entryId", if (entryTitle.isNotEmpty()) entryId else "")
+                        put("entryTitle", entryTitle)
+                        put("skinId", safeSkin)
+                        put(
+                            "displayFormat",
+                            if (TimeWidgetContract.supportsDisplayFormat(effectiveTemplate)) {
+                                cfg?.optString("displayFormat", "") ?: ""
+                            } else {
+                                ""
+                            },
+                        )
+                        put(
+                            "targetDays",
+                            if (TimeWidgetContract.supportsTargetDaysOverride(effectiveTemplate)) {
+                                (cfg?.optInt("targetDays", 0) ?: 0).coerceAtLeast(0)
+                            } else {
+                                0
+                            },
+                        )
+                    },
+                )
+            }
+        }
+        return out
     }
 }
