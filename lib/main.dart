@@ -13,6 +13,7 @@ import 'src/legal/third_party_licenses.dart';
 import 'src/state/calendar_data.dart';
 import 'src/state/calendar_view.dart';
 import 'src/state/settings.dart';
+import 'src/state/time_journal.dart';
 import 'src/widget/widget_action_entry.dart';
 
 /// 桌面小组件「开屙 / 完成」的**后台入口**（原生按这个名字调用）。
@@ -62,6 +63,7 @@ Future<void> main() async {
       container.read(dayRecordsProvider(today).future),
       container.read(staleRecordsProvider.future),
       container.read(monthBadgesProvider(normalizeMonth(today)).future),
+      container.read(timeEntriesProvider.future),
     ];
     if (settings.defaultCalendarMode == CalendarMode.week) {
       final weekFirst = weekDaysOf(today, settings.weekStart).first;

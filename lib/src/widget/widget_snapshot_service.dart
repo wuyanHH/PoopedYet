@@ -52,11 +52,15 @@ class WidgetSnapshotService {
     // 每个人同时最多挂一条（由 ux_active_record 唯一索引保证），
     // 而每个小组件只该看自己绑定那位的状态：家里有人开屙就把所有组件的
     // 按钮都变成「完成」，点下去会结束别人的计时。
+    // 同时过滤超过 24 小时仍未结束的陈旧记录，避免伴侣端离线/未同步时
+    // 桌面小组件与灵动胶囊长期卡死在「正在如厕」（但不篡改对方数据库行）。
+    final activeCutoff = now.subtract(kAutoConvergeAfter);
     final activeRecords = await (_db.select(_db.poopRecords)
           ..where(
             (t) =>
                 t.endedAt.isNull() &
-                t.endUnknown.equals(false),
+                t.endUnknown.equals(false) &
+                t.startedAt.isBiggerThanValue(activeCutoff),
           )
           ..orderBy([(t) => OrderingTerm.desc(t.startedAt)]))
         .get();
@@ -400,8 +404,11 @@ class WidgetSnapshotService {
     );
   }
 
-  /// 同步快照到系统小组件
-  Future<void> sync() async {
+  /// 同步快照到系统小组件。
+  ///
+  /// [deferStopLiveService] 为 `true` 时，原生侧在更新完桌面快照后暂不停止
+  /// `PoopLiveService`，供后台「完成打卡」引擎在云同步完成前保持前台保活。
+  Future<void> sync({bool deferStopLiveService = false}) async {
     try {
       final snapshot = await buildSnapshot();
       final map = snapshot.toJson();
@@ -419,10 +426,14 @@ class WidgetSnapshotService {
       };
       map['weekStartsOnSunday'] =
           prefs.getString('settings.weekStart') == WeekStart.sunday.name;
+      // 同步全局桌面角落编辑按钮（三点）默认显隐，供各时光小组件在 follow 模式下读取
+      map['showWidgetConfigButton'] =
+          prefs.getBool('settings.showWidgetConfigButton') ?? true;
       map['timeEntries'] = await _buildTimeEntriesPayload();
       final jsonStr = jsonEncode(map);
       await _channel.invokeMethod('updateSnapshot', {
         'snapshotJson': jsonStr,
+        'deferStopLiveService': deferStopLiveService,
       });
       // 同步调度未来 30 天内的时光手帐本地精准提醒（非 Android 平台静默忽略）
       try {
@@ -451,7 +462,6 @@ class WidgetSnapshotService {
     return [
       for (final row in rows)
         () {
-          final comp = computeTimeEntry(row, now: now);
           final memberIds = decodeMemberIds(row.memberIdsJson);
           final rawStyle = TimeWidgetStyle.parse(
             row.widgetStyleJson,
@@ -469,45 +479,88 @@ class WidgetSnapshotService {
                   localFiles.containsKey(style.bgMediaHash))
               ? localFiles[style.bgMediaHash]!.path
               : null;
-          return {
-            'id': row.id,
-            'title': row.title,
-            'kind': row.kind,
-            'calendarType': row.calendarType,
-            'anchorDate': row.anchorDate,
-            'anchorTime': row.anchorTime,
-            'lunarMonth': row.lunarMonth,
-            'lunarDay': row.lunarDay,
-            'lunarIsLeap': row.lunarIsLeap,
-            'repeatRule': row.repeatRule,
-            'includeStartDay': row.includeStartDay,
-            'targetDays': row.targetDays,
-            'autoMilestonesJson': row.autoMilestonesJson,
-            'lastMetDate': row.lastMetDate,
-            'nextMeetDate': row.nextMeetDate,
-            'locationNote': row.locationNote,
-            'memberIds': memberIds,
-            'displayFormat': row.displayFormat,
-            'isPinned': row.isPinned,
-            'widgetStyle': style.toJson(),
-            'bgLocalPath': bgPath,
-            'computed': {
-              'direction': comp.direction.name,
-              'primaryDays': comp.primaryDays,
-              'directionLabel': comp.directionLabel,
-              'ymdText': formatYmdText(comp),
-              'targetDate':
-                  comp.targetDate != null ? formatIsoDate(comp.targetDate!) : null,
-              'progressRatio': comp.progressRatio,
-              'elapsedDays': comp.elapsedDays,
-              'nextMilestoneLabel': comp.nextMilestoneLabel,
-              'lastMetDaysAgo': comp.lastMetDaysAgo,
-              'upcomingTargetIsoDates': comp.upcomingTargetIsoDates,
-            },
-          };
+          return buildTimeEntryWidgetPayload(
+            entry: row,
+            style: style,
+            bgLocalPath: bgPath,
+            now: now,
+          );
         }(),
     ];
   }
+}
+
+/// 将单条时光手帐记录序列化为与 Android 原生 `TimeWidgetRenderer` 完全对齐的 JSON 契约。
+///
+/// 桌面快照同步与 App 内实时原生预览共用本函数，彻底杜绝字段漂移。
+Map<String, dynamic> buildTimeEntryWidgetPayload({
+  required TimeEntry entry,
+  required TimeWidgetStyle style,
+  String? bgLocalPath,
+  DateTime? now,
+}) {
+  final memberIds = decodeMemberIds(entry.memberIdsJson);
+  final effectiveStyle = normalizeTimeWidgetStyle(
+    kind: entry.kind,
+    style: style,
+    memberCount: memberIds.length,
+  );
+  final comp = computeTimeEntry(entry, now: now);
+  return {
+    'id': entry.id,
+    'title': entry.title,
+    'kind': entry.kind,
+    'calendarType': entry.calendarType,
+    'anchorDate': entry.anchorDate,
+    'anchorTime': entry.anchorTime,
+    'lunarMonth': entry.lunarMonth,
+    'lunarDay': entry.lunarDay,
+    'lunarIsLeap': entry.lunarIsLeap,
+    'repeatRule': entry.repeatRule,
+    'includeStartDay': entry.includeStartDay,
+    'targetDays': entry.targetDays,
+    'autoMilestonesJson': entry.autoMilestonesJson,
+    'lastMetDate': entry.lastMetDate,
+    'nextMeetDate': entry.nextMeetDate,
+    'locationNote': entry.locationNote,
+    'memberIds': memberIds,
+    'displayFormat': entry.displayFormat,
+    'isPinned': entry.isPinned,
+    'widgetStyle': effectiveStyle.toJson(),
+    'bgLocalPath': bgLocalPath,
+    'computed': {
+      'direction': comp.direction.name,
+      'primaryDays': comp.primaryDays,
+      'directionLabel': comp.directionLabel,
+      'ymdText': formatYmdText(comp),
+      'targetDate':
+          comp.targetDate != null ? formatIsoDate(comp.targetDate!) : null,
+      'progressRatio': comp.progressRatio,
+      'elapsedDays': comp.elapsedDays,
+      'nextMilestoneLabel': comp.nextMilestoneLabel,
+      'lastMetDaysAgo': comp.lastMetDaysAgo,
+      'upcomingTargetIsoDates': comp.upcomingTargetIsoDates,
+    },
+  };
+}
+
+/// 将单名成员序列化为 Android 原生头像渲染所需的最简 JSON 对象（复用 `encodeAvatarBase64` 缓存）。
+Map<String, dynamic> buildPooperWidgetMemberPayload(Pooper pooper) {
+  final scheme = avatarColorFor(pooper.id);
+  final bgHex =
+      '#${(scheme.bg.toARGB32() & 0x00FFFFFF).toRadixString(16).padLeft(6, '0')}';
+  final fgHex =
+      '#${(scheme.fg.toARGB32() & 0x00FFFFFF).toRadixString(16).padLeft(6, '0')}';
+  return {
+    'id': pooper.id,
+    'name': pooper.name,
+    'iconKey': pooper.iconKey,
+    'avatarBase64': encodeAvatarBase64(pooper.id, pooper.avatarBlob),
+    'initial': initialOf(pooper.name),
+    'colorBg': bgHex,
+    'colorFg': fgHex,
+    'isArchived': pooper.archivedAt != null,
+  };
 }
 
 /// 全局快照同步门面，按调用方传入的 [AppDatabase] 绑定，并带有串行合并锁防止并发旧快照覆盖新快照。
@@ -516,6 +569,7 @@ class WidgetSyncManager {
   static AppDatabase? _boundDb;
   static Future<void>? _inFlight;
   static bool _pendingAgain = false;
+  static bool _pendingDeferStop = true;
 
   static void initialize(AppDatabase db) {
     if (!db.enableWidgetSync) return;
@@ -523,18 +577,22 @@ class WidgetSyncManager {
     _service = WidgetSnapshotService(db);
   }
 
-  static Future<void> sync(AppDatabase db) async {
+  static Future<void> sync(
+    AppDatabase db, {
+    bool deferStopLiveService = false,
+  }) async {
     if (!db.enableWidgetSync) return;
     if (!identical(_boundDb, db) || _service == null) {
       _boundDb = db;
       _service = WidgetSnapshotService(db);
     }
 
-    // 用 while 循环取代递归：并发等待者醒来后只要仍有在途同步或待补跑请求，就继续等待最新一轮完成，
-    // 既避免切库吞任务，也保证每个调用方 await 返回时新快照均已落地。
+    // 用 while 循环取代递归：并发等待者醒来后只要仍有在途同步或待补跑请求，就继续等待最新一轮完成；
+    // 合并时只要任一请求要求立即收敛停止前台服务（deferStopLiveService == false），即以 false 为准。
     while (true) {
       if (_inFlight != null) {
         _pendingAgain = true;
+        if (!deferStopLiveService) _pendingDeferStop = false;
         await _inFlight;
         if (_inFlight != null || (_pendingAgain && identical(_boundDb, db))) {
           continue;
@@ -542,11 +600,14 @@ class WidgetSyncManager {
         return;
       }
 
+      _pendingDeferStop = deferStopLiveService;
       final activeDb = _boundDb ?? db;
       Future<void> runLoop() async {
         do {
           _pendingAgain = false;
-          await _service?.sync();
+          final currentDefer = _pendingDeferStop;
+          _pendingDeferStop = true;
+          await _service?.sync(deferStopLiveService: currentDefer);
         } while (_pendingAgain && identical(_boundDb, activeDb));
       }
 

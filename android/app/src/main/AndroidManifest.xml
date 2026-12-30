@@ -328,6 +328,12 @@
             </intent-filter>
         </service>
 
+        <!-- 后台离线/弱网变更可靠补推任务（Android 原生 JobScheduler，联网自动静默补传） -->
+        <service
+            android:name=".service.SyncRetryJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <!-- 本地备份文件安全共享 FileProvider -->
         <provider
             android:name="androidx.core.content.FileProvider"

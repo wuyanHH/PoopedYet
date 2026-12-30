@@ -32,6 +32,19 @@ internal object WidgetRenderHelper {
     fun todayDateKey(now: Date = Date()): String =
         SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now)
 
+    /** 离屏预览模式下将进行中毫秒数格式化为静态计时文本（`MM:SS` 或 `H:MM:SS`）。 */
+    fun formatElapsedForPreview(elapsedMs: Long): String {
+        val totalSeconds = (elapsedMs.coerceAtLeast(0L) / 1000L)
+        val hours = totalSeconds / 3600L
+        val minutes = (totalSeconds % 3600L) / 60L
+        val seconds = totalSeconds % 60L
+        return if (hours > 0L) {
+            String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+        } else {
+            String.format(Locale.US, "%02d:%02d", minutes, seconds)
+        }
+    }
+
     /** 统一按 `widgetId * 100 + slot` 分配独立 requestCode，杜绝多实例覆盖碰撞。 */
     fun widgetRequestCode(widgetId: Int, slot: Int): Int =
         widgetId * 100 + (slot % 100)

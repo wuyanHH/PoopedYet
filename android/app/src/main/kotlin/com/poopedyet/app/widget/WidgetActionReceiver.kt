@@ -70,4 +70,7 @@ class WidgetActionReceiver : BroadcastReceiver() {
 sealed interface PendingWidgetAction {
     data class Start(val pooperId: String) : PendingWidgetAction
     data class Finish(val recordId: String, val pooperId: String = "") : PendingWidgetAction
+
+    /** 仅执行一次后台排便增量同步（供 SyncRetryJobService 复用单引擎串行队列）。 */
+    data object SyncOnly : PendingWidgetAction
 }

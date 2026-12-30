@@ -746,7 +746,11 @@ class TimeSpecialThemeCard extends StatelessWidget {
                         children: [
                           digitBoxes(14.5, 22, 16),
                           const SizedBox(height: 3),
-                          Text('${comp.directionLabel}天', style: const TextStyle(fontSize: 8.5, color: muted)),
+                          // 修复「还剩天 / 已经天 / 就是今天天」文案拼接错误，与原生保持 100% 一致
+                          Text(
+                            comp.directionLabel == '就是今天' ? '就是今天' : '${comp.directionLabel} · 天',
+                            style: const TextStyle(fontSize: 8.5, color: muted),
+                          ),
                         ],
                       ),
                     ],
@@ -853,14 +857,22 @@ class TimeSpecialThemeCard extends StatelessWidget {
                         ),
                       ],
                     ),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
+                    // 方向词置翻页格上方，右侧仅展示「天」（与原生 4×4 机械里程表保持 100% 一致）
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        digitBoxes(34, 48, 36),
-                        const SizedBox(width: 6),
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 4),
-                          child: Text('${comp.directionLabel}天', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: amber)),
+                        Text(comp.directionLabel, style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: amber)),
+                        const SizedBox(height: 4),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            digitBoxes(34, 48, 36),
+                            const SizedBox(width: 6),
+                            const Padding(
+                              padding: EdgeInsets.only(bottom: 4),
+                              child: Text('天', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: amber)),
+                            ),
+                          ],
                         ),
                       ],
                     ),

@@ -40,6 +40,7 @@ class HistoryFilterPage extends ConsumerStatefulWidget {
 class _HistoryFilterPageState extends ConsumerState<HistoryFilterPage> {
   late final TextEditingController _kw;
   late Set<String> _pooperIds;
+  late HistoryRecordStatus _status;
   DateTime? _from;
   DateTime? _to;
 
@@ -51,6 +52,7 @@ class _HistoryFilterPageState extends ConsumerState<HistoryFilterPage> {
     final f = ref.read(historyFilterProvider);
     _kw = TextEditingController(text: f.keyword);
     _pooperIds = {...f.pooperIds};
+    _status = f.status;
     _from = f.from;
     _to = f.to;
   }
@@ -67,11 +69,13 @@ class _HistoryFilterPageState extends ConsumerState<HistoryFilterPage> {
         keyword: _kw.text,
         from: _from,
         to: _to,
+        status: _status,
       ).normalized();
 
   void _reset() => setState(() {
         _kw.clear();
         _pooperIds = {};
+        _status = HistoryRecordStatus.all;
         _from = null;
         _to = null;
       });
@@ -96,6 +100,7 @@ class _HistoryFilterPageState extends ConsumerState<HistoryFilterPage> {
           builder: (_, val, _) {
             final isEmpty = val.text.trim().isEmpty &&
                 _pooperIds.isEmpty &&
+                _status == HistoryRecordStatus.all &&
                 _from == null &&
                 _to == null;
             return TextButton(
@@ -188,6 +193,15 @@ class _HistoryFilterPageState extends ConsumerState<HistoryFilterPage> {
             }),
           ),
 
+          // ---------------- 记录状态 ----------------
+          SettingsSectionLabel(
+            '记录状态${_status == HistoryRecordStatus.all ? ' · 全部' : ' · ${_status.label}'}',
+          ),
+          _StatusChipsRow(
+            selected: _status,
+            onChanged: (next) => setState(() => _status = next),
+          ),
+
           // ---------------- 打卡成员 ----------------
           SettingsSectionLabel(
             '打卡成员${_pooperIds.isEmpty ? ' · 全部' : ' · 已选 ${_pooperIds.length}'}',
@@ -251,6 +265,7 @@ class _HistoryFilterSheet extends ConsumerStatefulWidget {
 class _HistoryFilterSheetState extends ConsumerState<_HistoryFilterSheet> {
   late final TextEditingController _kw;
   late Set<String> _pooperIds;
+  late HistoryRecordStatus _status;
   DateTime? _from;
   DateTime? _to;
 
@@ -260,6 +275,7 @@ class _HistoryFilterSheetState extends ConsumerState<_HistoryFilterSheet> {
     final f = ref.read(historyFilterProvider);
     _kw = TextEditingController(text: f.keyword);
     _pooperIds = {...f.pooperIds};
+    _status = f.status;
     _from = f.from;
     _to = f.to;
   }
@@ -275,11 +291,13 @@ class _HistoryFilterSheetState extends ConsumerState<_HistoryFilterSheet> {
         keyword: _kw.text,
         from: _from,
         to: _to,
+        status: _status,
       ).normalized();
 
   void _reset() => setState(() {
         _kw.clear();
         _pooperIds = {};
+        _status = HistoryRecordStatus.all;
         _from = null;
         _to = null;
       });
@@ -302,6 +320,7 @@ class _HistoryFilterSheetState extends ConsumerState<_HistoryFilterSheet> {
         builder: (_, val, _) {
           final isEmpty = val.text.trim().isEmpty &&
               _pooperIds.isEmpty &&
+              _status == HistoryRecordStatus.all &&
               _from == null &&
               _to == null;
           return Row(
@@ -409,6 +428,13 @@ class _HistoryFilterSheetState extends ConsumerState<_HistoryFilterSheet> {
               }),
             ),
             SettingsSectionLabel(
+              '记录状态${_status == HistoryRecordStatus.all ? ' · 全部' : ' · ${_status.label}'}',
+            ),
+            _StatusChipsRow(
+              selected: _status,
+              onChanged: (next) => setState(() => _status = next),
+            ),
+            SettingsSectionLabel(
               '打卡成员${_pooperIds.isEmpty ? ' · 全部' : ' · 已选 ${_pooperIds.length}'}',
             ),
             if (all.isEmpty)
@@ -449,6 +475,37 @@ class _HistoryFilterSheetState extends ConsumerState<_HistoryFilterSheet> {
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// 记录状态筛选胶囊组（全部 / 已完成 / 进行中 / 未记结束）。
+class _StatusChipsRow extends StatelessWidget {
+  const _StatusChipsRow({
+    required this.selected,
+    required this.onChanged,
+  });
+
+  final HistoryRecordStatus selected;
+  final ValueChanged<HistoryRecordStatus> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final status in HistoryRecordStatus.values)
+            _QuickRangeChip(
+              key: ValueKey('filterStatus:${status.name}'),
+              label: status.label,
+              selected: selected == status,
+              onTap: () => onChanged(status),
+            ),
+        ],
       ),
     );
   }

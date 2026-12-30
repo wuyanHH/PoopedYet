@@ -49,14 +49,18 @@ void main() {
     String? note2,
     DateTime? end,
     bool active = false,
+    bool endUnknown = false,
   }) async {
     final r = await db.into(db.poopRecords).insertReturning(
           PoopRecordsCompanion.insert(
             pooperId: pid,
             startedAt: start,
             endedAt: Value(
-              active ? null : (end ?? start.add(const Duration(minutes: 10))),
+              (active || endUnknown)
+                  ? null
+                  : (end ?? start.add(const Duration(minutes: 10))),
             ),
+            endUnknown: Value(endUnknown),
           ),
         );
     for (final (i, n) in [note, note2].whereType<String>().indexed) {
@@ -404,6 +408,93 @@ void main() {
       expect(f.pooperIds, {'x'});
       f.togglePooper('x', (v) => f = v);
       expect(f.pooperIds, isEmpty);
+    });
+
+    test('记录状态过滤参与相等性、activeCount 与 normalized', () {
+      expect(
+        const HistoryFilter(status: HistoryRecordStatus.ongoing).isEmpty,
+        isFalse,
+      );
+      expect(
+        const HistoryFilter(status: HistoryRecordStatus.ongoing).activeCount,
+        1,
+      );
+      expect(
+        const HistoryFilter(status: HistoryRecordStatus.done),
+        isNot(const HistoryFilter(status: HistoryRecordStatus.ongoing)),
+      );
+      final f = HistoryFilter(
+        from: DateTime(2026, 10, 20),
+        to: DateTime(2026, 10, 5),
+        status: HistoryRecordStatus.endUnknown,
+      ).normalized();
+      expect(f.status, HistoryRecordStatus.endUnknown);
+      expect(f.from, DateTime(2026, 10, 5));
+      expect(f.to, DateTime(2026, 10, 20));
+    });
+  });
+
+  group('按记录状态筛选（已完成 / 进行中 / 未记结束）', () {
+    test('精准区分 done / ongoing / endUnknown 并同步统计 countRecords', () async {
+      // 1. 已完成
+      await rec(
+        dogId,
+        DateTime(2026, 10, 10, 9, 0),
+        end: DateTime(2026, 10, 10, 9, 10),
+      );
+      // 2. 进行中（endedAt == null && endUnknown == false）
+      await rec(
+        dogId,
+        DateTime(2026, 10, 11, 9, 15),
+        active: true,
+      );
+      // 3. 未记结束（endUnknown == true）
+      await rec(
+        dogId,
+        DateTime(2026, 10, 9, 18, 55),
+        endUnknown: true,
+      );
+
+      final all = await db.searchRecords(const HistoryFilter());
+      expect(all, hasLength(3));
+      expect(await db.countRecords(const HistoryFilter()), 3);
+
+      final done = await db.searchRecords(
+        const HistoryFilter(status: HistoryRecordStatus.done),
+      );
+      expect(done, hasLength(1));
+      expect(done.single.record.endedAt, isNotNull);
+      expect(
+        await db.countRecords(
+          const HistoryFilter(status: HistoryRecordStatus.done),
+        ),
+        1,
+      );
+
+      final ongoing = await db.searchRecords(
+        const HistoryFilter(status: HistoryRecordStatus.ongoing),
+      );
+      expect(ongoing, hasLength(1));
+      expect(ongoing.single.record.endedAt, isNull);
+      expect(ongoing.single.record.endUnknown, isFalse);
+      expect(
+        await db.countRecords(
+          const HistoryFilter(status: HistoryRecordStatus.ongoing),
+        ),
+        1,
+      );
+
+      final unknown = await db.searchRecords(
+        const HistoryFilter(status: HistoryRecordStatus.endUnknown),
+      );
+      expect(unknown, hasLength(1));
+      expect(unknown.single.record.endUnknown, isTrue);
+      expect(
+        await db.countRecords(
+          const HistoryFilter(status: HistoryRecordStatus.endUnknown),
+        ),
+        1,
+      );
     });
   });
 }

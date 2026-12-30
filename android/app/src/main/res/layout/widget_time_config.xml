@@ -239,6 +239,39 @@
                         android:textColorHint="@color/widget_ink_3"
                         android:textSize="13sp" />
                 </LinearLayout>
+
+                <!-- 6. 角落设置按钮（三点入口）三态策略：跟随系统 / 始终显示 / 隐藏 -->
+                <LinearLayout
+                    android:id="@+id/section_config_btn_mode"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="角落设置按钮（三点入口）"
+                        android:textColor="@color/widget_ink_2"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tv_config_btn_mode_hint"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:paddingBottom="8dp"
+                        android:text="当前系统默认：显示 · 隐藏后可长按小组件编辑"
+                        android:textColor="@color/widget_ink_3"
+                        android:textSize="11sp" />
+
+                    <LinearLayout
+                        android:id="@+id/time_config_btn_mode_row"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal" />
+                </LinearLayout>
             </LinearLayout>
         </com.poopedyet.app.widget.MaxHeightScrollView>
 

@@ -209,9 +209,12 @@ class WidgetDeepLinkHandler with WidgetsBindingObserver {
             .trigger(WidgetUiAction.openTimeJournal);
       } else if (uri.host == 'time_entry') {
         final entryId = uri.queryParameters['id'];
-        _ref
-            .read(widgetActionTriggerProvider.notifier)
-            .trigger(WidgetUiAction.openTimeEntry, entryId: entryId);
+        final widgetId = int.tryParse(uri.queryParameters['widgetId'] ?? '');
+        _ref.read(widgetActionTriggerProvider.notifier).trigger(
+              WidgetUiAction.openTimeEntry,
+              entryId: entryId,
+              widgetId: widgetId,
+            );
       } else if (uri.host == 'time_studio') {
         final entryId = uri.queryParameters['id'];
         final pickPhoto = uri.queryParameters['pickPhoto'] == '1';

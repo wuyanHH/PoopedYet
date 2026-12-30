@@ -60,9 +60,10 @@
         android:visibility="gone">
 
         <LinearLayout
+            android:id="@+id/row_lg_top"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:paddingEnd="28dp"
+            android:paddingEnd="18dp"
             android:orientation="horizontal"
             android:gravity="center_vertical">
 
@@ -223,19 +224,19 @@
             android:textSize="13sp" />
     </LinearLayout>
 
-    <!-- 右上角独立配置入口 -->
+    <!-- 右上角独立配置入口（28dp 贴角热区 + 14dp 极简纯三点图标） -->
     <FrameLayout
         android:id="@+id/btn_time_config"
-        android:layout_width="34dp"
-        android:layout_height="34dp"
+        android:layout_width="28dp"
+        android:layout_height="28dp"
         android:layout_gravity="top|end"
-        android:layout_marginTop="4dp"
-        android:layout_marginEnd="4dp">
+        android:layout_marginTop="2dp"
+        android:layout_marginEnd="2dp">
 
         <ImageView
             android:id="@+id/iv_time_config_icon"
-            android:layout_width="18dp"
-            android:layout_height="18dp"
+            android:layout_width="14dp"
+            android:layout_height="14dp"
             android:layout_gravity="center"
             android:src="@drawable/ic_time_widget_more" />
     </FrameLayout>

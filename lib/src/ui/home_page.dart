@@ -72,13 +72,21 @@ class HomePage extends ConsumerWidget {
         } else if (next == WidgetUiAction.openTimeEntry && entryId != null && entryId.isNotEmpty) {
           Navigator.of(context).popUntil((route) => route.isFirst);
           Navigator.of(context).push(
-            smoothPageRoute(TimeEntryDetailPage(entryId: entryId)),
+            smoothPageRoute(
+              TimeEntryDetailPage(
+                entryId: entryId,
+                sourceWidgetId: sourceWidgetId,
+              ),
+              instantPush: true,
+            ),
           );
         } else if (next == WidgetUiAction.openTimeStudio) {
           final db = ref.read(databaseProvider);
           Navigator.of(context).popUntil((route) => route.isFirst);
           if (entryId == null || entryId.isEmpty) {
-            Navigator.of(context).push(smoothPageRoute(const TimeJournalPage()));
+            Navigator.of(context).push(
+              smoothPageRoute(const TimeJournalPage(), instantPush: true),
+            );
             return;
           }
           (db.select(db.timeEntries)..where((t) => t.id.equals(entryId)))
@@ -93,10 +101,13 @@ class HomePage extends ConsumerWidget {
                     autoPickPhoto: autoPickPhoto,
                     sourceWidgetId: sourceWidgetId,
                   ),
+                  instantPush: true,
                 ),
               );
             } else {
-              Navigator.of(context).push(smoothPageRoute(const TimeJournalPage()));
+              Navigator.of(context).push(
+                smoothPageRoute(const TimeJournalPage(), instantPush: true),
+              );
             }
           });
         } else if (next == WidgetUiAction.openTimeJournal ||
@@ -108,6 +119,7 @@ class HomePage extends ConsumerWidget {
                 autoConfirmMeetingEntryId:
                     next == WidgetUiAction.confirmTimeMeeting ? entryId : null,
               ),
+              instantPush: true,
             ),
           );
         }
@@ -402,7 +414,7 @@ class _AppBar extends ConsumerWidget {
             20,
             20,
             20,
-            bottomInset > 0 ? bottomInset + 14 : 20,
+            bottomInset > 0 ? bottomInset + 4 : 14,
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,

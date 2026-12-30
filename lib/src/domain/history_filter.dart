@@ -1,5 +1,24 @@
 import '../calendar/calendar_math.dart';
 
+/// 明细页记录状态过滤枚举：便于快速筛出「已完成 / 进行中 / 未记结束」记录以排查异常数据。
+enum HistoryRecordStatus {
+  /// 不限状态（默认）。
+  all('全部'),
+
+  /// 已有结束时间且非未记结束。
+  done('已完成'),
+
+  /// 尚未结束且未标记未记结束（含正在进行与超时未结束，便于排查漏传或忘点结束的记录）。
+  ongoing('进行中'),
+
+  /// 已标记为「未记结束」（时长不详）。
+  endUnknown('未记结束');
+
+  const HistoryRecordStatus(this.label);
+
+  final String label;
+}
+
 /// 历史检索的筛选条件（视觉稿 ⑦）。
 ///
 /// 做成不可变值对象，是为了让它能直接被 Riverpod 的 `family` 当 key ——
@@ -10,6 +29,7 @@ class HistoryFilter {
     this.keyword = '',
     this.from,
     this.to,
+    this.status = HistoryRecordStatus.all,
   });
 
   /// 选中的屙屎人。**空集合 = 不限**（不是"谁都不选"）。
@@ -30,8 +50,15 @@ class HistoryFilter {
   /// 显然包含那天 23:00 的记录。
   final DateTime? to;
 
+  /// 记录状态过滤（默认全部）。
+  final HistoryRecordStatus status;
+
   bool get isEmpty =>
-      pooperIds.isEmpty && keyword.trim().isEmpty && from == null && to == null;
+      pooperIds.isEmpty &&
+      keyword.trim().isEmpty &&
+      from == null &&
+      to == null &&
+      status == HistoryRecordStatus.all;
 
   /// 实际上会参与筛选的条件数（用来在入口上显示"已筛选 N 项"）。
   int get activeCount {
@@ -39,6 +66,7 @@ class HistoryFilter {
     if (pooperIds.isNotEmpty) n++;
     if (keyword.trim().isNotEmpty) n++;
     if (from != null || to != null) n++;
+    if (status != HistoryRecordStatus.all) n++;
     return n;
   }
 
@@ -47,6 +75,7 @@ class HistoryFilter {
     String? keyword,
     DateTime? from,
     DateTime? to,
+    HistoryRecordStatus? status,
     bool clearFrom = false,
     bool clearTo = false,
   }) {
@@ -55,6 +84,7 @@ class HistoryFilter {
       keyword: keyword ?? this.keyword,
       from: clearFrom ? null : (from ?? this.from),
       to: clearTo ? null : (to ?? this.to),
+      status: status ?? this.status,
     );
   }
 
@@ -82,6 +112,7 @@ class HistoryFilter {
         keyword: keyword,
         from: t,
         to: f,
+        status: status,
       );
     }
     return HistoryFilter(
@@ -89,6 +120,7 @@ class HistoryFilter {
       keyword: keyword,
       from: f,
       to: t,
+      status: status,
     );
   }
 
@@ -105,7 +137,8 @@ class HistoryFilter {
       _sameSet(pooperIds, other.pooperIds) &&
       keyword.trim() == other.keyword.trim() &&
       _sameDay(from, other.from) &&
-      _sameDay(to, other.to);
+      _sameDay(to, other.to) &&
+      status == other.status;
 
   @override
   int get hashCode => Object.hash(
@@ -113,6 +146,7 @@ class HistoryFilter {
         keyword.trim(),
         from == null ? null : dayKey(from!),
         to == null ? null : dayKey(to!),
+        status,
       );
 
   static bool _sameSet(Set<String> a, Set<String> b) =>
@@ -128,6 +162,7 @@ class HistoryFilter {
   String toString() =>
       'HistoryFilter(poopers=${pooperIds.length}, '
       'kw="${keyword.trim()}", '
+      'status=${status.name}, '
       'from=${from == null ? '-' : dayKey(from!)}, '
       'to=${to == null ? '-' : dayKey(to!)})';
 }

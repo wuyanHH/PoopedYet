@@ -585,7 +585,7 @@ class _WidgetBgCropperPageState extends State<WidgetBgCropperPage> {
                               24,
                               16,
                               24,
-                              bottomInset + 20,
+                              bottomInset > 0 ? bottomInset + 8.0 : 16.0,
                             ),
                             decoration: BoxDecoration(
                               gradient: LinearGradient(

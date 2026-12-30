@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../calendar/calendar_math.dart' show WeekStart, dayKey;
 import '../../data/export/csv_exporter.dart';
 import '../../data/queries.dart';
 import '../../domain/bristol_scale.dart';
@@ -56,6 +57,74 @@ class _HistoryStatsViewState extends ConsumerState<HistoryStatsView> {
   List<RecordDetail>? _cachedRecords;
   bool _wasEmpty = false;
 
+  // 聚合结果缓存：避免无关重建（如动画/滚动）反复重算 computePoopStats
+  List<RecordDetail>? _summaryRecordsRef;
+  StatsRange? _summaryRange;
+  String? _summaryTodayKey;
+  WeekStart? _summaryWeekStart;
+  PoopStatsSummary? _cachedSummary;
+
+  // 路由推入动画门控：无缓存冷进页时先让 260ms 转场满帧落稳，再一次性展开重型图表卡片
+  Animation<double>? _routeAnim;
+  bool _routeTransitioning = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextAnim = ModalRoute.of(context)?.animation;
+    if (nextAnim != _routeAnim) {
+      _routeAnim?.removeStatusListener(_onRouteAnimStatus);
+      _routeAnim = nextAnim;
+      if (_routeAnim != null) {
+        _routeTransitioning = _routeAnim!.status == AnimationStatus.forward;
+        _routeAnim!.addStatusListener(_onRouteAnimStatus);
+      } else {
+        _routeTransitioning = false;
+      }
+    }
+  }
+
+  void _onRouteAnimStatus(AnimationStatus status) {
+    final active = status == AnimationStatus.forward;
+    if (active == _routeTransitioning) return;
+    if (!mounted) return;
+    setState(() => _routeTransitioning = active);
+  }
+
+  @override
+  void dispose() {
+    _routeAnim?.removeStatusListener(_onRouteAnimStatus);
+    super.dispose();
+  }
+
+  PoopStatsSummary _resolveSummary({
+    required List<RecordDetail> records,
+    required StatsRange range,
+    required DateTime today,
+    required WeekStart weekStart,
+  }) {
+    final todayKey = dayKey(today);
+    if (_cachedSummary != null &&
+        identical(_summaryRecordsRef, records) &&
+        _summaryRange == range &&
+        _summaryTodayKey == todayKey &&
+        _summaryWeekStart == weekStart) {
+      return _cachedSummary!;
+    }
+    final computed = computePoopStats(
+      records,
+      range: range,
+      now: today,
+      weekStart: weekStart,
+    );
+    _summaryRecordsRef = records;
+    _summaryRange = range;
+    _summaryTodayKey = todayKey;
+    _summaryWeekStart = weekStart;
+    _cachedSummary = computed;
+    return computed;
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
@@ -72,17 +141,19 @@ class _HistoryStatsViewState extends ConsumerState<HistoryStatsView> {
     final records =
         recordsAsync.value ?? _cachedRecords ?? const <RecordDetail>[];
     final isInitialLoading = _cachedRecords == null && recordsAsync.isLoading;
+    final deferForTransition =
+        _routeTransitioning && _cachedRecords == null && !recordsAsync.hasValue;
     final today = ref.watch(todayProvider);
-    final summary = computePoopStats(
-      records,
+    final summary = _resolveSummary(
+      records: records,
       range: widget.range,
-      now: today,
+      today: today,
       weekStart: weekStart,
     );
     final bottomInset = MediaQuery.paddingOf(context).bottom;
 
     // 从有数据切换至无数据周期时自动滚回顶部，确保空态卡片立即稳稳出现在视口上方
-    if (!isInitialLoading && summary.isEmpty && !_wasEmpty) {
+    if (!isInitialLoading && !deferForTransition && summary.isEmpty && !_wasEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         final ctrl = widget.scrollController;
@@ -94,7 +165,7 @@ class _HistoryStatsViewState extends ConsumerState<HistoryStatsView> {
     _wasEmpty = summary.isEmpty;
 
     final Widget bodyContent;
-    if (isInitialLoading) {
+    if (deferForTransition || isInitialLoading) {
       bodyContent = const Padding(
         key: ValueKey('stats_body_loading'),
         padding: EdgeInsets.symmetric(vertical: 64),
@@ -262,37 +333,39 @@ class _StatsCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-      decoration: BoxDecoration(
-        color: t.surface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: t.lineSoft),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Text(
-                title,
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w800,
-                  color: t.ink,
+    return RepaintBoundary(
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+        decoration: BoxDecoration(
+          color: t.surface,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: t.lineSoft),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                    color: t.ink,
+                  ),
                 ),
-              ),
-              if (titleTrailing != null) ...[
-                const SizedBox(width: 6),
-                titleTrailing!,
+                if (titleTrailing != null) ...[
+                  const SizedBox(width: 6),
+                  titleTrailing!,
+                ],
+                const Spacer(),
+                ?trailing,
               ],
-              const Spacer(),
-              ?trailing,
-            ],
-          ),
-          const SizedBox(height: 12),
-          child,
-        ],
+            ),
+            const SizedBox(height: 12),
+            child,
+          ],
+        ),
       ),
     );
   }
@@ -314,7 +387,8 @@ class _CoreMetricsGrid extends StatelessWidget {
             : '周期末连签 ${summary.currentStreakDays} 天')
         : '今日记一次再续签';
 
-    return Column(
+    return RepaintBoundary(
+      child: Column(
       children: [
         Row(
           children: [
@@ -372,6 +446,7 @@ class _CoreMetricsGrid extends StatelessWidget {
           ],
         ),
       ],
+      ),
     );
   }
 }

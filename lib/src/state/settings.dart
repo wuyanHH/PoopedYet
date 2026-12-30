@@ -75,6 +75,7 @@ class Settings {
     this.noteTemplateSortMode = NoteTemplateSortMode.manual,
     this.showTimeJournalInHomeBar = true,
     this.showTimeJournalOnCalendar = true,
+    this.showWidgetConfigButton = true,
   });
 
   /// 每周起始日。日历网格的偏移量直接依赖它。
@@ -125,6 +126,9 @@ class Settings {
   /// 是否在首页日历格与日期栏显示纪念日标记与胶囊。
   final bool showTimeJournalOnCalendar;
 
+  /// 桌面时光小组件默认是否显示右上角三点编辑按钮（各组件也可单独覆盖）。
+  final bool showWidgetConfigButton;
+
   Settings copyWith({
     WeekStart? weekStart,
     bool? showBadges,
@@ -141,6 +145,7 @@ class Settings {
     NoteTemplateSortMode? noteTemplateSortMode,
     bool? showTimeJournalInHomeBar,
     bool? showTimeJournalOnCalendar,
+    bool? showWidgetConfigButton,
   }) {
     return Settings(
       weekStart: weekStart ?? this.weekStart,
@@ -161,6 +166,8 @@ class Settings {
           showTimeJournalInHomeBar ?? this.showTimeJournalInHomeBar,
       showTimeJournalOnCalendar:
           showTimeJournalOnCalendar ?? this.showTimeJournalOnCalendar,
+      showWidgetConfigButton:
+          showWidgetConfigButton ?? this.showWidgetConfigButton,
     );
   }
 }
@@ -180,6 +187,7 @@ const _kLiveNotificationStyle = 'settings.liveNotificationStyle';
 const _kNoteTemplateSortMode = 'settings.noteTemplateSortMode';
 const _kShowTimeJournalInHomeBar = 'settings.showTimeJournalInHomeBar';
 const _kShowTimeJournalOnCalendar = 'settings.showTimeJournalOnCalendar';
+const _kShowWidgetConfigButton = 'settings.showWidgetConfigButton';
 
 /// 首启的「已自动创建『我』」提示条是否已被关掉。
 /// 关过就永不再出现。
@@ -243,6 +251,7 @@ class SettingsNotifier extends Notifier<Settings> {
       showTimeJournalInHomeBar: p.getBool(_kShowTimeJournalInHomeBar) ?? true,
       showTimeJournalOnCalendar:
           p.getBool(_kShowTimeJournalOnCalendar) ?? true,
+      showWidgetConfigButton: p.getBool(_kShowWidgetConfigButton) ?? true,
     );
   }
 
@@ -321,6 +330,12 @@ class SettingsNotifier extends Notifier<Settings> {
   void setShowTimeJournalOnCalendar(bool v) {
     state = state.copyWith(showTimeJournalOnCalendar: v);
     _p.setBool(_kShowTimeJournalOnCalendar, v);
+  }
+
+  /// 设置桌面时光小组件右上角三点编辑按钮的全局默认显隐。
+  void setShowWidgetConfigButton(bool v) {
+    state = state.copyWith(showWidgetConfigButton: v);
+    _p.setBool(_kShowWidgetConfigButton, v);
   }
 }
 

@@ -76,7 +76,8 @@ abstract class BaseTimeWidgetProvider : AppWidgetProvider() {
             dir.listFiles()?.forEach { f ->
                 if (f.name.startsWith("w_${id}_") ||
                     f.name.startsWith("paper_${id}_") ||
-                    f.name.startsWith("bg_${id}_")
+                    f.name.startsWith("bg_${id}_") ||
+                    f.name.startsWith("art_${id}_")
                 ) {
                     runCatching { f.delete() }
                 }

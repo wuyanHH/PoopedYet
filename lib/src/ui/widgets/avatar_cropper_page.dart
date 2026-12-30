@@ -481,7 +481,9 @@ class _AvatarCropperPageState extends State<AvatarCropperPage> {
                       24,
                       16,
                       24,
-                      MediaQuery.paddingOf(context).bottom + 20,
+                      MediaQuery.paddingOf(context).bottom > 0
+                          ? MediaQuery.paddingOf(context).bottom + 8.0
+                          : 16.0,
                     ),
                     decoration: BoxDecoration(
                       gradient: LinearGradient(

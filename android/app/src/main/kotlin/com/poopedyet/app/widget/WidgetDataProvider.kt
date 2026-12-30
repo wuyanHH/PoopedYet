@@ -5,7 +5,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
-import com.poopedyet.app.service.PoopLiveService
 import com.poopedyet.app.service.PoopTileService
 import org.json.JSONArray
 import org.json.JSONObject
@@ -107,7 +106,6 @@ object WidgetDataProvider {
         val copy = runCatching { JSONObject(base.toString()) }.getOrNull() ?: return
         val familyMembers = copy.optJSONArray("familyMembers") ?: return
         var changed = false
-        var shouldStopLiveService = false
 
         when (action) {
             is PendingWidgetAction.Start -> {
@@ -136,7 +134,9 @@ object WidgetDataProvider {
                         }
                     }
                     if (changed) {
-                        // 检查是否还有其他成员正在进行中；若全部已结束，同步更新顶层 liveSession 并乐观停止实时通知栏
+                        // 检查是否还有其他成员正在进行中；若全部已结束，仅同步更新乐观快照中的 liveSession。
+                        // 刻意不在此处提前停止 PoopLiveService：保留前台服务保活与后台网络白名单，
+                        // 待 Dart 后台引擎完成极速云同步或看门狗收尾时统一调用 syncLiveServiceFromSnapshot 停止。
                         var anyOtherLive = false
                         for (i in 0 until familyMembers.length()) {
                             if (familyMembers.optJSONObject(i)?.optBoolean("isLive", false) == true) {
@@ -146,11 +146,11 @@ object WidgetDataProvider {
                         }
                         if (!anyOtherLive) {
                             copy.optJSONObject("liveSession")?.put("isLive", false)
-                            shouldStopLiveService = true
                         }
                     }
                 }
             }
+            PendingWidgetAction.SyncOnly -> return
         }
 
         if (!changed) return
@@ -158,9 +158,6 @@ object WidgetDataProvider {
             cachedSnapshot = copy
         }
         val appContext = context.applicationContext
-        if (shouldStopLiveService) {
-            runCatching { PoopLiveService.stop(appContext) }
-        }
         widgetUpdateExecutor.execute {
             runCatching { triggerUpdateAll(appContext) }
                 .onFailure { Log.e("WidgetDataProvider", "乐观刷新小组件失败", it) }
@@ -440,6 +437,12 @@ object WidgetDataProvider {
                     cfg?.optString("skinId", ""),
                     allowEmpty = true,
                 )
+                val rawBtnMode = cfg?.optString("configBtnMode", "").orEmpty()
+                val configBtnMode = when {
+                    rawBtnMode in setOf("follow", "show", "hide") -> rawBtnMode
+                    cfg?.optBoolean("hideConfigBtn", false) == true -> "hide"
+                    else -> "follow"
+                }
                 out.put(
                     JSONObject().apply {
                         put("widgetId", id)
@@ -448,6 +451,7 @@ object WidgetDataProvider {
                         put("entryId", if (entryTitle.isNotEmpty()) entryId else "")
                         put("entryTitle", entryTitle)
                         put("skinId", safeSkin)
+                        put("configBtnMode", configBtnMode)
                         put(
                             "displayFormat",
                             if (TimeWidgetContract.supportsDisplayFormat(effectiveTemplate)) {
@@ -469,5 +473,77 @@ object WidgetDataProvider {
             }
         }
         return out
+    }
+
+    /**
+     * 查询单个时光小组件实例当前生效的完整配置（供从桌面点进详情页时 100% 同步预览效果）。
+     */
+    fun buildSingleTimeBindingJson(context: Context, appWidgetId: Int): JSONObject? {
+        val appWidgetManager = AppWidgetManager.getInstance(context)
+        val info = runCatching { appWidgetManager.getAppWidgetInfo(appWidgetId) }.getOrNull() ?: return null
+        val defaultTemplate = TimeWidgetContract.templateFromProviderClass(info.provider?.className)
+            ?: return null
+        val cfg = getTimeWidgetConfig(context, appWidgetId)
+        val configuredTpl = cfg?.optString("template", "").orEmpty()
+        val effectiveTemplate = if (configuredTpl in setOf("love", "journal", "milestone", "ticket")) {
+            configuredTpl
+        } else {
+            defaultTemplate
+        }
+        val entryId = cfg?.optString("entryId", "").orEmpty()
+        val safeSkin = TimeWidgetContract.sanitizeSkin(
+            effectiveTemplate,
+            cfg?.optString("skinId", ""),
+            allowEmpty = true,
+        )
+        val snapshot = getSnapshot(context)
+        val globalShowConfigBtn = snapshot?.optBoolean("showWidgetConfigButton", true) ?: true
+        val rawBtnMode = cfg?.optString("configBtnMode", "").orEmpty()
+        val configBtnMode = when {
+            rawBtnMode in setOf("follow", "show", "hide") -> rawBtnMode
+            cfg?.optBoolean("hideConfigBtn", false) == true -> "hide"
+            else -> "follow"
+        }
+        val effectiveShowConfigBtn = when (configBtnMode) {
+            "show" -> true
+            "hide" -> false
+            else -> globalShowConfigBtn
+        }
+        // 按桌面实际分配的 dp 宽度与高度推断当前处于 sq / wide / lg 哪一档
+        val options = appWidgetManager.getAppWidgetOptions(appWidgetId)
+        val minW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
+        val maxH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)
+        val sizeMode = when {
+            minW >= 230 && maxH >= 230 -> "lg"
+            minW >= 195 -> "wide"
+            minW > 0 -> "sq"
+            defaultTemplate != "journal" -> "wide"
+            else -> "sq"
+        }
+        return JSONObject().apply {
+            put("widgetId", appWidgetId)
+            put("template", effectiveTemplate)
+            put("entryId", entryId)
+            put("skinId", safeSkin)
+            put("configBtnMode", configBtnMode)
+            put("showConfigButton", effectiveShowConfigBtn)
+            put("sizeMode", sizeMode)
+            put(
+                "displayFormat",
+                if (TimeWidgetContract.supportsDisplayFormat(effectiveTemplate)) {
+                    cfg?.optString("displayFormat", "") ?: ""
+                } else {
+                    ""
+                },
+            )
+            put(
+                "targetDays",
+                if (TimeWidgetContract.supportsTargetDaysOverride(effectiveTemplate)) {
+                    (cfg?.optInt("targetDays", 0) ?: 0).coerceAtLeast(0)
+                } else {
+                    0
+                },
+            )
+        }
     }
 }

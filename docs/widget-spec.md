@@ -642,3 +642,13 @@ drift 的 `DateTime` 编码、`ux_active_record` 唯一索引（一个人同时�
 - **专属主题性能防护**：`TimeWidgetRenderer.bindContent` 命中 `isSpecialArtSkin(skinId)` 时提前拦截并直接 `return`，跳过普通模板冗余位图生成；所有直绘底图通过内容指纹（含头像 base64 首尾采样）缓存至 `cacheDir/time_widgets`。
 - **字号可读性基线**：按真机 `dp` 换算，`2×2` 辅文 ≥ `30~36px`（`7.8~9.3sp`），`4×2` ≥ `26~32px`（`8.7~10.7sp`），`4×4` ≥ `25~30px`（`8.9~10.7sp`）。
 
+### 9.4 真·单引擎纯内存离屏预览与配置控制（v1.3.3）
+
+- **原生预览调度器**（`WidgetPreviewRenderer.kt`）：
+  - App 内小组件管理页、装扮工坊、分享海报预览通过 `renderTimeWidgetPreview` / `renderPoopWidgetPreview` 复用真实桌面 `RemoteViews` / `Canvas` 渲染引擎纯内存出图，**零磁盘副作用**；
+  - 槽位级请求合并淘汰（Coalescing）+ 后台线程 JSON 解析/编解码，仅 `RemoteViews.apply + measure + layout + draw` 切主线程（3 秒超时防死锁，原子标志严格保护 `ownedBitmaps` 回收时机）。
+- **Dart 侧预览组件与有界缓存**（`lib/src/ui/widgets/native_widget_preview.dart`）：
+  - `NativeTimeWidgetPreview` 与 `NativePoopWidgetPreview` 配备有界 LRU 内存缓存（最多 14 条 / 10MB）、滑块防抖（松手即时发精确帧）、递增序号防乱序、跨午夜 / `dh` 跨整点及系统深浅色切换自动失效；
+  - 分享海报导出通过 `readyNotifier` + `precacheImage` 预解码防截出空白帧；非 Android 或通道异常时自动平滑降级至 `TimeCardPreview` / 静态资源。
+- **配置契约单一真理源**：桌面快照与实时预览统一复用 `buildTimeEntryWidgetPayload` / `buildPooperWidgetMemberPayload`；新增 `getTimeWidgetConfig` 方法与 `configBtnMode`（`show`/`hide`）字段控制小组件右上角三点按钮显隐。
+

@@ -88,11 +88,11 @@ object WidgetAvatarHelper {
         val sizePx = sizePxOf(appContext, sizeDp)
         val key = cacheKey(member, sizePx, circleCrop)
 
-        bitmapCache.get(key)?.let { return it }
+        bitmapCache.get(key)?.takeIf { !it.isRecycled }?.let { return it }
 
         // 双检锁：renderAvatar 为 @Synchronized，此处再查一次确保并发只解码渲染一次并统一写入缓存
         synchronized(this) {
-            bitmapCache.get(key)?.let { return it }
+            bitmapCache.get(key)?.takeIf { !it.isRecycled }?.let { return it }
             val bitmap = renderAvatar(appContext, member, sizePx, circleCrop)
             bitmapCache.put(key, bitmap)
             return bitmap
@@ -115,7 +115,7 @@ object WidgetAvatarHelper {
         val sizePx = sizePxOf(appContext, sizeDp)
         val key = cacheKey(member, sizePx, circleCrop)
 
-        bitmapCache.get(key)?.let {
+        bitmapCache.get(key)?.takeIf { !it.isRecycled }?.let {
             onReady(it)
             return
         }

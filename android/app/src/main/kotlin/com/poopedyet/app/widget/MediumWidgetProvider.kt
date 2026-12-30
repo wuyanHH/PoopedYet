@@ -37,7 +37,13 @@ class MediumWidgetProvider : BasePoopWidgetProvider() {
             }
         }
 
-        private fun buildRemoteViews(context: Context, snapshot: JSONObject?, widgetId: Int): RemoteViews {
+        internal fun buildRemoteViews(
+            context: Context,
+            snapshot: JSONObject?,
+            widgetId: Int,
+            previewMode: Boolean = false,
+            overridePooperId: String? = null,
+        ): RemoteViews {
             val views = RemoteViews(context.packageName, R.layout.widget_medium)
 
             val isIncognito = snapshot?.optBoolean("isIncognito", false) ?: false
@@ -45,8 +51,8 @@ class MediumWidgetProvider : BasePoopWidgetProvider() {
             val defaultPooper = snapshot?.optJSONObject("defaultPooper")
             val familyMembers = snapshot?.optJSONArray("familyMembers")
 
-            // ① 当前实例绑定的成员（未绑定 → 回退 App 默认成员）
-            val boundPooperId = WidgetDataProvider.getWidgetPooperId(context, widgetId)
+            // ① 当前实例绑定的成员（预览模式优先使用外部指定成员；未绑定 → 回退 App 默认成员）
+            val boundPooperId = if (previewMode) overridePooperId else WidgetDataProvider.getWidgetPooperId(context, widgetId)
             val currentMember = WidgetRenderHelper.findMember(familyMembers, boundPooperId)
             val targetMember = currentMember ?: defaultPooper
             val targetId = targetMember?.optString("id", "") ?: ""
@@ -70,7 +76,7 @@ class MediumWidgetProvider : BasePoopWidgetProvider() {
             val lastTimeStr = WidgetDataProvider.optNullableString(memberData, "lastTimeStr")
             val lastRemark = WidgetDataProvider.optNullableString(memberData, "lastRemark")
 
-            // ② 顶部成员通栏
+            // ② 顶部成员通栏（头像由 WidgetAvatarHelper.bitmapCache 共享管理，严禁外部回收）
             views.setImageViewBitmap(
                 R.id.iv_m_avatar,
                 WidgetAvatarHelper.createAvatarBitmap(context, targetMember, 36),
@@ -91,9 +97,11 @@ class MediumWidgetProvider : BasePoopWidgetProvider() {
             }
             views.setTextViewText(R.id.tv_m_status, statusParts.joinToString(" · "))
 
-            val switchPendingIntent = WidgetRenderHelper.buildConfigPendingIntent(context, widgetId, 1)
-            views.setOnClickPendingIntent(R.id.btn_m_switch_pooper, switchPendingIntent)
-            views.setOnClickPendingIntent(R.id.iv_m_chevron, switchPendingIntent)
+            if (!previewMode) {
+                val switchPendingIntent = WidgetRenderHelper.buildConfigPendingIntent(context, widgetId, 1)
+                views.setOnClickPendingIntent(R.id.btn_m_switch_pooper, switchPendingIntent)
+                views.setOnClickPendingIntent(R.id.iv_m_chevron, switchPendingIntent)
+            }
 
             // 连续天数取**绑定这位**自己的。顶层的 weekStreakDays 是全家口径 ——
             // 一个人天天记、另一个人从没记过，两个人的组件却会显示同一个数字。
@@ -109,14 +117,16 @@ class MediumWidgetProvider : BasePoopWidgetProvider() {
             )
 
             // ③ 卡片整体点击（打开主页）
-            views.setOnClickPendingIntent(
-                R.id.widget_medium_root,
-                WidgetRenderHelper.buildOpenAppPendingIntent(
-                    context,
-                    "poopedyet://main",
-                    WidgetRenderHelper.widgetRequestCode(widgetId, 0),
-                ),
-            )
+            if (!previewMode) {
+                views.setOnClickPendingIntent(
+                    R.id.widget_medium_root,
+                    WidgetRenderHelper.buildOpenAppPendingIntent(
+                        context,
+                        "poopedyet://main",
+                        WidgetRenderHelper.widgetRequestCode(widgetId, 0),
+                    ),
+                )
+            }
 
             // ④ 左侧行动舱：距上次多久 / 实时计时
             if (isLive) {
@@ -124,12 +134,18 @@ class MediumWidgetProvider : BasePoopWidgetProvider() {
                 views.setViewVisibility(R.id.layout_m_live, View.VISIBLE)
 
                 val elapsed = (System.currentTimeMillis() - startedAtMillis).coerceAtLeast(0)
-                views.setChronometer(
-                    R.id.chrono_m_timer,
-                    SystemClock.elapsedRealtime() - elapsed,
-                    "%s",
-                    true,
-                )
+                if (previewMode) {
+                    // 离屏预览无法驱动 Chronometer 跳秒，直接写入真实已过时长避免显示 00:00
+                    views.setChronometer(R.id.chrono_m_timer, SystemClock.elapsedRealtime(), "%s", false)
+                    views.setTextViewText(R.id.chrono_m_timer, WidgetRenderHelper.formatElapsedForPreview(elapsed))
+                } else {
+                    views.setChronometer(
+                        R.id.chrono_m_timer,
+                        SystemClock.elapsedRealtime() - elapsed,
+                        "%s",
+                        true,
+                    )
+                }
                 views.setTextViewText(
                     R.id.tv_m_elapsed,
                     if (isIncognito) "放空中" else "正在屙…",
@@ -147,17 +163,19 @@ class MediumWidgetProvider : BasePoopWidgetProvider() {
                 views.setImageViewResource(R.id.iv_btn_m_action_icon, R.drawable.ic_widget_action_finish)
                 views.setInt(R.id.btn_m_action, "setBackgroundResource", R.drawable.bg_btn_live)
 
-                if (isStarting) {
-                    // 乐观启动中尚未拿到 recordId：改按 pooperId 排队结束（队列保证先开始后结束），无需等待回推
-                    views.setOnClickPendingIntent(
-                        R.id.btn_m_action,
-                        WidgetRenderHelper.buildFinishPendingIntent(context, "", widgetId, 2, targetId),
-                    )
-                } else {
-                    views.setOnClickPendingIntent(
-                        R.id.btn_m_action,
-                        WidgetRenderHelper.buildFinishPendingIntent(context, recordId, widgetId, 2),
-                    )
+                if (!previewMode) {
+                    if (isStarting) {
+                        // 乐观启动中尚未拿到 recordId：改按 pooperId 排队结束（队列保证先开始后结束），无需等待回推
+                        views.setOnClickPendingIntent(
+                            R.id.btn_m_action,
+                            WidgetRenderHelper.buildFinishPendingIntent(context, "", widgetId, 2, targetId),
+                        )
+                    } else {
+                        views.setOnClickPendingIntent(
+                            R.id.btn_m_action,
+                            WidgetRenderHelper.buildFinishPendingIntent(context, recordId, widgetId, 2),
+                        )
+                    }
                 }
             } else {
                 views.setChronometer(R.id.chrono_m_timer, SystemClock.elapsedRealtime(), "%s", false)
@@ -190,14 +208,16 @@ class MediumWidgetProvider : BasePoopWidgetProvider() {
                 views.setImageViewResource(R.id.iv_btn_m_action_icon, R.drawable.ic_widget_action_start)
                 views.setInt(R.id.btn_m_action, "setBackgroundResource", R.drawable.bg_btn_brand)
 
-                views.setOnClickPendingIntent(
-                    R.id.btn_m_action,
-                    WidgetRenderHelper.buildStartPendingIntent(context, targetId, widgetId, 3),
-                )
+                if (!previewMode) {
+                    views.setOnClickPendingIntent(
+                        R.id.btn_m_action,
+                        WidgetRenderHelper.buildStartPendingIntent(context, targetId, widgetId, 3),
+                    )
+                }
             }
 
             // ⑤ 右侧 7 天周历（只点亮当前成员自己的打卡）
-            renderWeekStrip(views, context, snapshot, widgetId, targetId, isIncognito, targetName)
+            renderWeekStrip(views, context, snapshot, widgetId, targetId, isIncognito, targetName, previewMode)
 
             return views
         }
@@ -210,6 +230,7 @@ class MediumWidgetProvider : BasePoopWidgetProvider() {
             targetPooperId: String,
             isIncognito: Boolean,
             targetName: String,
+            previewMode: Boolean = false,
         ) {
             val weekDays = snapshot?.optJSONArray("weekDays") ?: return
 
@@ -328,7 +349,7 @@ class MediumWidgetProvider : BasePoopWidgetProvider() {
                 }
                 views.setContentDescription(cellViewIds[i], label)
 
-                if (dateStr.isNotEmpty()) {
+                if (!previewMode && dateStr.isNotEmpty()) {
                     views.setOnClickPendingIntent(
                         cellViewIds[i],
                         WidgetRenderHelper.buildOpenAppPendingIntent(

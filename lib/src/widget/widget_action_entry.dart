@@ -19,19 +19,19 @@ import 'widget_snapshot_service.dart';
 /// 这里复用主 App 完全相同的数据访问代码（drift + 业务方法），写完把新快照
 /// 推回原生。
 ///
-/// ## 引擎复用循环（降低「结束」延迟的关键）
-///
-/// 冷启一个 FlutterEngine 要 0.5~1.5s。以前每个动作一次冷启，而且上一个动作的
-/// 慢云同步（最多 4s）会让下一个动作白白排队。现在改成一个引擎内循环：
+/// ## 引擎保活与同步时序（彻底解决「开始传得上去、结束传不上去」）
 ///
 /// ```
-/// 取动作 → 写库 + 推快照 → actionDone（原生出队、放走广播、告知是否还有后续）
-///   ├─ 还有后续动作 → 直接复用本引擎处理（零冷启动、跳过云同步）
-///   └─ 空闲 → 云同步；期间若又有点击到达（followUpArrived）立刻放弃同步回到循环
+/// 取动作 → 写库 + 推快照(deferStopLiveService=true，桌面秒更新但暂缓停止前台服务)
+///   ├─ 还有后续动作 → 置待补推标记 → actionDone(syncSucceeded=false) 立刻复用本引擎处理下一条
+///   └─ 无后续动作   → 保持 goAsync() 与 PoopLiveService 保活，先跑排便极速云同步（跳过时光手帐，5.5s 超时）
+///                    → 同步完成/超时/被打断后 → actionDone(syncSucceeded=ok)
+///                    → 原生统一停掉已完成会话的前台服务，失败则自动排入 JobScheduler 联网补推
 /// 无事可做 → finished（原生销毁引擎）
 /// ```
 ///
-/// 云同步没做完的部分由 [SyncService.kWidgetPendingPushKey] 兜底，主进程会补推。
+/// 若为 `sync_only` 动作（由 `SyncRetryJobService` 触发），则不写业务库也不刷快照，
+/// 直接以 12s 窗口执行一次排便极速同步并回报 `syncSucceeded`。
 ///
 /// ## 为什么不在 Kotlin 里直接写 SQLite
 ///
@@ -75,6 +75,7 @@ void runWidgetActionEntrypoint() {
         }
         if (args == null) break;
         followUpFlag = false;
+        final isSyncOnly = args['action'] == 'sync_only';
 
         SharedPreferences? prefs;
         try {
@@ -88,33 +89,59 @@ void runWidgetActionEntrypoint() {
           if (kDebugMode) debugPrint('[WIDGET-ACTION] 执行失败: $e');
         }
 
-        // 无论成败都要回报：原生出队、放走 goAsync，并告知是否还有后续动作。
+        // 检查是否已有后续点击排队（若有则立刻让出引擎优先处理新动作，不让用户干等云同步）
+        var hasMoreNow = followUpFlag;
+        if (!hasMoreNow && !isSyncOnly) {
+          try {
+            hasMoreNow =
+                await channel.invokeMethod<bool>('hasPendingAction') ?? false;
+          } catch (_) {
+            hasMoreNow = false;
+          }
+        }
+
+        var syncOk = false;
+        if (hasMoreNow && !isSyncOnly) {
+          try {
+            await prefs?.setBool(SyncService.kWidgetPendingPushKey, true);
+          } catch (_) {}
+        } else if (prefs != null && db != null) {
+          // 核心保活修复：先在 goAsync() 与 PoopLiveService 仍存活时执行排便极速云同步，
+          // 跳过耗时的时光手帐与原图分片；若期间有新点击到达仍可立即中断。
+          final waiter = Completer<void>();
+          idleWaiter = waiter;
+          final timeout = isSyncOnly
+              ? const Duration(seconds: 12)
+              : const Duration(milliseconds: 5500);
+          final cloudSync = SyncService()
+              .syncFromBackgroundAction(
+                db: db,
+                prefs: prefs,
+                timeout: timeout,
+                includeTimeEntries: false,
+              )
+              .then((ok) => syncOk = ok);
+          await Future.any<void>([cloudSync, waiter.future]);
+          idleWaiter = null;
+        }
+
+        final effectiveSyncOk = syncOk && !followUpFlag;
+
+        // 回报当前动作已收尾：原生释放 goAsync()、按最新快照停掉不再活跃的前台服务，
+        // 并在同步未成功时排入 JobScheduler 联网后台补推。
         bool more;
         try {
-          more = await channel.invokeMethod<bool>('actionDone') ?? false;
+          more = await channel.invokeMethod<bool>(
+                'actionDone',
+                {'syncSucceeded': effectiveSyncOk},
+              ) ??
+              false;
         } catch (_) {
           break; // 引擎可能已被销毁
         }
 
         if (more || followUpFlag) {
-          // 后续动作马上要用引擎：本轮不做慢云同步，留标记给之后补推。
-          try {
-            await prefs?.setBool(SyncService.kWidgetPendingPushKey, true);
-          } catch (_) {}
           continue;
-        }
-
-        // 空闲窗口：做云同步，但随时可被新点击打断。
-        if (prefs != null && db != null) {
-          final waiter = Completer<void>();
-          idleWaiter = waiter;
-          final cloudSync = SyncService().syncFromBackgroundAction(
-            db: db,
-            prefs: prefs,
-            timeout: const Duration(seconds: 4),
-          );
-          await Future.any<void>([cloudSync, waiter.future]);
-          idleWaiter = null;
         }
         // 回到循环顶部：同步期间若有新动作入队会被取走，否则 getPendingAction 返回 null 退出。
       }
@@ -137,6 +164,9 @@ void runWidgetActionEntrypoint() {
 /// 真正落地：开一条新记录，或结束一条进行中的记录；写完把新快照推回原生。
 Future<void> _performAction(AppDatabase db, Map<dynamic, dynamic> args) async {
   switch (args['action']) {
+    case 'sync_only':
+      // 由原生 JobScheduler 触发的纯补推任务：不写业务库，直接回到主循环执行云同步
+      return;
     case 'start':
       final pooperId = (args['pooperId'] as String?)?.trim();
       // 禁止自动结单上一条：防止连点或并发触发时把刚创建的进行中记录顶成 0 分钟已完成数据
@@ -170,6 +200,7 @@ Future<void> _performAction(AppDatabase db, Map<dynamic, dynamic> args) async {
       return;
   }
 
-  // 写完立刻把新快照推回原生，桌面上的组件和通知栏马上就能看到结果。
-  await WidgetSyncManager.sync(db);
+  // 写完立刻把新快照推回原生，桌面组件秒变新状态；
+  // 同时暂缓停止 PoopLiveService，留到本次极速云同步收尾后再由原生统一停掉。
+  await WidgetSyncManager.sync(db, deferStopLiveService: true);
 }

@@ -18,10 +18,10 @@ import '../../theme/tokens.dart';
 import '../../widget/widget_binding.dart';
 import '../../widget/widget_deep_link_handler.dart';
 import '../../widget/widget_snapshot_service.dart';
-import '../time_journal/time_card_preview.dart';
 import '../time_journal/time_journal_page.dart';
 import '../time_journal/widget_studio_page.dart';
 import '../widgets/app_notice.dart';
+import '../widgets/native_widget_preview.dart';
 import '../widgets/pooper_avatar.dart';
 import '../widgets/settings_widgets.dart';
 import '../widgets/sheet_shell.dart';
@@ -57,6 +57,9 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage>
   double _refreshTurns = 0;
   bool _refreshing = false;
   bool _isIncognito = false;
+
+  /// 打卡预览图刷新令牌：每次手动同步或切换暗号模式后递增，触发原生重绘。
+  int _previewRefreshToken = 0;
 
   /// 正在发起添加请求的小组件类型（用于防连点与按钮状态反馈）。
   String? _pinningType;
@@ -177,6 +180,8 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage>
     await prefs.setBool(_keyIncognito, value);
     final db = ref.read(databaseProvider);
     await WidgetSyncManager.sync(db);
+    NativeWidgetPreviewCache.clearPoopPreviews();
+    if (mounted) setState(() => _previewRefreshToken++);
   }
 
   /// 手动刷新 —— 做两件事，缺一不可：
@@ -211,10 +216,12 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage>
         localMedia = await MediaStore().listLocalFiles();
       } catch (_) {}
       if (!mounted) return;
+      NativeWidgetPreviewCache.clearPoopPreviews();
       setState(() {
         _bindings = list;
         _timeBindings = timeList;
         _mediaFiles = localMedia;
+        _previewRefreshToken++;
       });
 
       if (!silent) {
@@ -300,7 +307,15 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage>
               timeEntries: ref.watch(timeEntriesProvider).value ?? const <TimeEntry>[],
               allPoopers: ref.watch(allPoopersProvider).value ?? const <Pooper>[],
               mediaFiles: _mediaFiles,
-              onUpdateTimeBinding: (widgetId, template, entryId, skinId, displayFormat, targetDays) async {
+              globalShowConfigBtn: ref.watch(
+                settingsProvider.select((s) => s.showWidgetConfigButton),
+              ),
+              onToggleGlobalShowConfigBtn: (v) async {
+                ref.read(settingsProvider.notifier).setShowWidgetConfigButton(v);
+                await WidgetSyncManager.sync(ref.read(databaseProvider));
+                if (mounted) setState(() => _previewRefreshToken++);
+              },
+              onUpdateTimeBinding: (widgetId, template, entryId, skinId, displayFormat, targetDays, configBtnMode) async {
                 const ch = MethodChannel('com.poopedyet.app/widget');
                 await ch.invokeMethod<bool>('setTimeWidgetConfig', {
                   'widgetId': widgetId,
@@ -309,6 +324,7 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage>
                   'skinId': skinId,
                   'displayFormat': displayFormat,
                   'targetDays': targetDays ?? 0,
+                  'configBtnMode': configBtnMode,
                 });
                 await _reload(silent: true);
               },
@@ -406,6 +422,7 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage>
             _WidgetPreviewCard(
               preset: preset,
               busy: _pinningType == preset.type,
+              refreshToken: _previewRefreshToken,
               onAdd: () => _requestPin(preset),
             ),
 
@@ -567,8 +584,74 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage>
         title: '手动添加「${preset.title}」',
         subtitle: subtitle,
         scrollable: true,
+        bottomBar: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: t.brandFill,
+                foregroundColor: Colors.white,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                unawaited(_service.goToHomeScreen());
+              },
+              icon: const Icon(LucideIcons.home, size: 16),
+              label: const Text(
+                '立即回到桌面去添加',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ),
+            if (showShortcutPerm) ...[
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: t.ink,
+                  side: BorderSide(color: t.lineSoft),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  padding: const EdgeInsets.symmetric(vertical: 11),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  unawaited(_service.openAppDetailsSettings());
+                },
+                icon: const Icon(LucideIcons.settings, size: 15),
+                label: const Text(
+                  '前往系统权限设置',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+            const SizedBox(height: 8),
+            OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: t.ink,
+                side: BorderSide(color: t.lineSoft),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                padding: const EdgeInsets.symmetric(vertical: 11),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text(
+                '知道了',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        ),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -598,64 +681,6 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage>
                   ),
                 ),
               ],
-              const SizedBox(height: 16),
-              FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: t.brandFill,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                onPressed: () {
-                  Navigator.of(ctx).pop();
-                  unawaited(_service.goToHomeScreen());
-                },
-                icon: const Icon(LucideIcons.home, size: 16),
-                label: const Text(
-                  '立即回到桌面去添加',
-                  style: TextStyle(fontWeight: FontWeight.w700),
-                ),
-              ),
-              if (showShortcutPerm) ...[
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: t.ink,
-                    side: BorderSide(color: t.lineSoft),
-                    padding: const EdgeInsets.symmetric(vertical: 11),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                  onPressed: () {
-                    Navigator.of(ctx).pop();
-                    unawaited(_service.openAppDetailsSettings());
-                  },
-                  icon: const Icon(LucideIcons.settings, size: 15),
-                  label: const Text(
-                    '前往系统权限设置',
-                    style: TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                ),
-              ],
-              const SizedBox(height: 8),
-              OutlinedButton(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: t.ink,
-                  side: BorderSide(color: t.lineSoft),
-                  padding: const EdgeInsets.symmetric(vertical: 11),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: const Text(
-                  '知道了',
-                  style: TextStyle(fontWeight: FontWeight.w600),
-                ),
-              ),
             ],
           ),
         ),
@@ -675,7 +700,7 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage>
         subtitle: binding.typeLabel,
         scrollable: true,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -972,11 +997,13 @@ class _WidgetPreviewCard extends StatelessWidget {
     required this.preset,
     required this.onAdd,
     this.busy = false,
+    this.refreshToken = 0,
   });
 
   final _WidgetPreset preset;
   final VoidCallback onAdd;
   final bool busy;
+  final int refreshToken;
 
   @override
   Widget build(BuildContext context) {
@@ -992,14 +1019,27 @@ class _WidgetPreviewCard extends StatelessWidget {
       ),
       child: Row(
         children: [
-          // 预览图本身画成直角、不透明（启动器会自己裁圆角，透明区在那边
-          // 会被渲染成黑色）。App 内这里自己裁一下，保持圆角观感。
-          ClipRRect(
-            borderRadius: BorderRadius.circular(10),
-            child: SizedBox(
-              width: 104,
-              height: 76,
-              child: Image.asset(preset.asset, fit: BoxFit.contain),
+          // Android 真机直接调用原生渲染引擎实时出图；加极淡底衬防止浅色白卡融进列表底色。
+          Container(
+            width: 104,
+            height: 76,
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+              color: t.paperDeep,
+              borderRadius: BorderRadius.circular(11),
+              border: Border.all(color: t.lineSoft),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: NativePoopWidgetPreview(
+                type: preset.type,
+                width: 98,
+                height: 70,
+                fallbackAsset: preset.asset,
+                slotKey: 'gallery_poop_${preset.type}',
+                scale: 1.5,
+                refreshToken: refreshToken,
+              ),
             ),
           ),
           const SizedBox(width: 14),
@@ -1184,6 +1224,8 @@ class _TimeWidgetsGallery extends StatelessWidget {
     required this.timeEntries,
     required this.allPoopers,
     required this.mediaFiles,
+    required this.globalShowConfigBtn,
+    required this.onToggleGlobalShowConfigBtn,
     required this.onUpdateTimeBinding,
     required this.onPinTemplate,
     required this.onOpenJournal,
@@ -1193,6 +1235,8 @@ class _TimeWidgetsGallery extends StatelessWidget {
   final List<TimeEntry> timeEntries;
   final List<Pooper> allPoopers;
   final Map<String, File> mediaFiles;
+  final bool globalShowConfigBtn;
+  final Future<void> Function(bool value) onToggleGlobalShowConfigBtn;
   final Future<void> Function(
     int widgetId,
     String template,
@@ -1200,6 +1244,7 @@ class _TimeWidgetsGallery extends StatelessWidget {
     String skinId,
     String displayFormat,
     int? targetDays,
+    String configBtnMode,
   ) onUpdateTimeBinding;
   final ValueChanged<String> onPinTemplate;
   final VoidCallback onOpenJournal;
@@ -1348,193 +1393,240 @@ class _TimeWidgetsGallery extends StatelessWidget {
     };
   }
 
+  static IconData _iconForTimeTemplate(String? template) => switch (template) {
+        'love' => LucideIcons.heart,
+        'journal' => LucideIcons.stickyNote,
+        'milestone' => LucideIcons.cake,
+        'ticket' => LucideIcons.trainFront,
+        _ => LucideIcons.calendarHeart,
+      };
+
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
     final pooperMap = {for (final p in allPoopers) p.id: p};
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: t.brandSoft.withValues(alpha: 0.65),
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: t.brand.withValues(alpha: 0.3)),
-            ),
-            child: Row(
-              children: [
-                Icon(LucideIcons.sparkles, size: 18, color: t.brandInk),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    '4 款主题均提供 4×2 / 2×2 双默认规格，支持桌面自由缩放、随时切换展示风格与 0 压缩双尺寸原图云同步。',
-                    style: TextStyle(fontSize: 12, color: t.ink2, height: 1.4),
-                  ),
-                ),
-                TextButton(
-                  onPressed: onOpenJournal,
-                  child: Text(
-                    '去管理',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: t.brandInk),
-                  ),
-                ),
-              ],
-            ),
+    // 不再在外层套 horizontal: 16 的 Padding，避免与 SettingsCard / SettingsSectionLabel
+    // 自带水平边距叠加成 32px 双重缩进；全页卡片统一 16px 左右边界严格齐平。
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: t.brandSoft.withValues(alpha: 0.65),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: t.brand.withValues(alpha: 0.3)),
           ),
-          const SizedBox(height: 14),
-          if (timeBindings.isNotEmpty) ...[
-            Text(
-              '桌面上已放置的时光组件 (${timeBindings.length})',
-              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: t.ink2),
+          child: Row(
+            children: [
+              Icon(LucideIcons.sparkles, size: 18, color: t.brandInk),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  '4 款主题均提供 4×2 / 2×2 双默认规格，支持桌面自由缩放、随时切换展示风格与 0 压缩双尺寸原图云同步。',
+                  style: TextStyle(fontSize: 12, color: t.ink2, height: 1.4),
+                ),
+              ),
+              TextButton(
+                onPressed: onOpenJournal,
+                child: Text(
+                  '去管理',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: t.brandInk),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        SettingsCard(
+          children: [
+            SettingsRow(
+              leading: LucideIcons.ellipsis,
+              leadingColor: t.brandInk,
+              leadingBackground: t.brandSoft,
+              title: '桌面组件默认显示角落编辑按钮',
+              subtitle: '关闭后默认隐藏右上角三点按钮，长按小组件仍可编辑；每个组件也可单独覆盖',
+              trailing: SettingsSwitch(
+                value: globalShowConfigBtn,
+                onChanged: (v) => onToggleGlobalShowConfigBtn(v),
+              ),
             ),
-            const SizedBox(height: 8),
-            SettingsCard(
-              children: [
-                for (final b in timeBindings)
-                  SettingsRow(
-                    leading: LucideIcons.heart,
-                    title: '${b['templateLabel'] ?? '时光组件'} #${b['widgetId']}',
-                    subtitle: () {
-                      final entryTitle = (b['entryTitle'] as String? ?? '').trim();
-                      final td = (b['targetDays'] as num?)?.toInt() ?? 0;
-                      final targetSuffix =
-                          b['template'] == 'milestone' && td > 0 ? ' · 目标 $td 天' : '';
-                      return entryTitle.isNotEmpty
-                          ? '绑定：$entryTitle$targetSuffix'
-                          : '跟随默认合法事件$targetSuffix · 点此切换';
-                    }(),
-                    trailing: const SettingsChevron(),
-                    onTap: () => _pickEntryForBinding(context, b),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 14),
           ],
-          for (final item in _items) ...[
-            () {
-              final sample = _sampleForTemplate(item.$1);
-              final defaultSkin = item.$1 == 'love'
-                  ? 'rose'
-                  : (item.$1 == 'ticket' ? 'ticket_modern' : 'paper');
-              final parsed = TimeWidgetStyle.parse(
-                sample.widgetStyleJson,
-                defaultTemplate: item.$1,
-              );
-              final previewStyle = normalizeTimeWidgetStyle(
-                kind: sample.kind,
-                style: parsed.copyWith(
-                  template: item.$1,
-                  skinId: sample.id.startsWith('sample_') ? defaultSkin : parsed.skinId,
+        ),
+        if (timeBindings.isNotEmpty) ...[
+          SettingsSectionLabel('桌面上已放置的时光组件 (${timeBindings.length})'),
+          SettingsCard(
+            children: [
+              for (final b in timeBindings)
+                SettingsRow(
+                  leading: _iconForTimeTemplate(b['template'] as String?),
+                  title: '${b['templateLabel'] ?? '时光组件'} #${b['widgetId']}',
+                  subtitle: () {
+                    final entryTitle = (b['entryTitle'] as String? ?? '').trim();
+                    final td = (b['targetDays'] as num?)?.toInt() ?? 0;
+                    final targetSuffix =
+                        b['template'] == 'milestone' && td > 0 ? ' · 目标 $td 天' : '';
+                    return entryTitle.isNotEmpty
+                        ? '绑定：$entryTitle$targetSuffix'
+                        : '跟随默认合法事件$targetSuffix · 点此切换';
+                  }(),
+                  trailing: const SettingsChevron(),
+                  onTap: () => _pickEntryForBinding(context, b),
                 ),
-                memberCount: decodeMemberIds(sample.memberIdsJson).length,
-              );
-              final linked = decodeMemberIds(sample.memberIdsJson)
-                  .map((id) => pooperMap[id])
-                  .whereType<Pooper>()
-                  .toList();
-              final isWide = item.$1 != 'journal';
-              return Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: t.surface,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: t.line),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(item.$2, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: t.ink)),
-                              const SizedBox(height: 2),
-                              Text(item.$3, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: t.brandInk)),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: FilledButton.tonal(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: t.brandSoft,
-                              foregroundColor: t.brandInk,
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                              minimumSize: const Size(0, 32),
-                            ),
-                            onPressed: () => onPinTemplate(item.$5),
-                            child: const Text('添加 4×2 宽卡', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: OutlinedButton(
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: t.brandInk,
-                              side: BorderSide(color: t.brand.withValues(alpha: 0.45)),
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                              minimumSize: const Size(0, 32),
-                            ),
-                            onPressed: () => onPinTemplate(item.$6),
-                            child: const Text('添加 2×2 方卡', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    () {
-                      final bgHash = previewStyle.bgMediaHash;
-                      final bgFile = (bgHash != null && bgHash.isNotEmpty)
-                          ? mediaFiles[bgHash]
-                          : null;
-                      final card = TimeCardPreview(
-                        entry: sample,
-                        style: previewStyle,
-                        linkedPoopers: linked,
-                        bgFile: bgFile,
-                        isWide: isWide,
-                        width: isWide ? 304 : 162,
-                        height: 148,
-                      );
-                      final needsBackdrop =
-                          previewStyle.skinId == 'glass' || item.$1 == 'ticket';
-                      if (!needsBackdrop) return Center(child: card);
-                      return Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 10),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(16),
-                          gradient: LinearGradient(
-                            colors: t.isDark
-                                ? const [Color(0xFF1F2B38), Color(0xFF2D2433), Color(0xFF1B2E2B)]
-                                : const [Color(0xFFCDE0F0), Color(0xFFEBD9D3), Color(0xFFD2E5DC)],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                          ),
-                        ),
-                        child: Center(child: card),
-                      );
-                    }(),
-                    const SizedBox(height: 10),
-                    Text(item.$4, style: TextStyle(fontSize: 11.5, color: t.ink3, height: 1.4)),
-                  ],
-                ),
-              );
-            }(),
-            const SizedBox(height: 12),
-          ],
+            ],
+          ),
         ],
-      ),
+        const SettingsSectionLabel('添加到桌面 · 4 款时光主题'),
+        for (final item in _items) ...[
+          () {
+            final sample = _sampleForTemplate(item.$1);
+            final defaultSkin = item.$1 == 'love'
+                ? 'rose'
+                : (item.$1 == 'ticket' ? 'ticket_modern' : 'paper');
+            final parsed = TimeWidgetStyle.parse(
+              sample.widgetStyleJson,
+              defaultTemplate: item.$1,
+            );
+            // 仅当事件本身就是按当前模板装扮时，才沿用其皮肤与原图背景；
+            // 若只是借用用户事件的标题/日期展示其他模板预览，强制切回当前模板清晰默认皮肤，
+            // 避免把相恋卡的手绘原图串味套到里程碑/倒数卡上导致文字压人脸看不清。
+            final isMatchingTemplate =
+                !sample.id.startsWith('sample_') && parsed.template == item.$1;
+            final rawPreviewStyle = isMatchingTemplate
+                ? parsed
+                : parsed.copyWith(
+                    template: item.$1,
+                    skinId: defaultSkin,
+                    clearBgMedia: true,
+                  );
+            final previewStyle = normalizeTimeWidgetStyle(
+              kind: sample.kind,
+              style: rawPreviewStyle,
+              memberCount: decodeMemberIds(sample.memberIdsJson).length,
+            );
+            final linked = decodeMemberIds(sample.memberIdsJson)
+                .map((id) => pooperMap[id])
+                .whereType<Pooper>()
+                .toList();
+            final isWide = item.$1 != 'journal';
+            return Container(
+              margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: t.surface,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: t.line),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(item.$2, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: t.ink)),
+                            const SizedBox(height: 2),
+                            Text(item.$3, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: t.brandInk)),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: t.paperDeep,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: Text(
+                          '效果预览',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: t.ink3,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.tonal(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: t.brandSoft,
+                            foregroundColor: t.brandInk,
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            minimumSize: const Size(0, 32),
+                          ),
+                          onPressed: () => onPinTemplate(item.$5),
+                          child: const Text('添加 4×2 宽卡', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: t.brandInk,
+                            side: BorderSide(color: t.brand.withValues(alpha: 0.45)),
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            minimumSize: const Size(0, 32),
+                          ),
+                          onPressed: () => onPinTemplate(item.$6),
+                          child: const Text('添加 2×2 方卡', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  () {
+                    final bgHash = previewStyle.bgMediaHash;
+                    final bgFile = (bgHash != null && bgHash.isNotEmpty)
+                        ? mediaFiles[bgHash]
+                        : null;
+                    final card = NativeTimeWidgetPreview(
+                      slotKey: 'gallery_time_${item.$1}',
+                      entry: sample,
+                      style: previewStyle,
+                      linkedPoopers: linked,
+                      bgFile: bgFile,
+                      isWide: isWide,
+                      // 宽卡严格对齐原生 316:152 比例，消除 ~1px 阴影细缝
+                      width: isWide ? 304 : 162,
+                      height: isWide ? 146 : 162,
+                      showConfigButton: globalShowConfigBtn,
+                    );
+                    final needsBackdrop =
+                        previewStyle.skinId == 'glass' || item.$1 == 'ticket';
+                    if (!needsBackdrop) return Center(child: card);
+                    return Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 10),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16),
+                        gradient: LinearGradient(
+                          colors: t.isDark
+                              ? const [Color(0xFF1F2B38), Color(0xFF2D2433), Color(0xFF1B2E2B)]
+                              : const [Color(0xFFCDE0F0), Color(0xFFEBD9D3), Color(0xFFD2E5DC)],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                      ),
+                      child: Center(child: card),
+                    );
+                  }(),
+                  const SizedBox(height: 10),
+                  Text(item.$4, style: TextStyle(fontSize: 11.5, color: t.ink3, height: 1.4)),
+                ],
+              ),
+            );
+          }(),
+        ],
+      ],
     );
   }
 
@@ -1550,9 +1642,19 @@ class _TimeWidgetsGallery extends StatelessWidget {
     var selectedSkin = (binding['skinId'] as String?) ?? '';
     var selectedFormat = (binding['displayFormat'] as String?) ?? '';
     var selectedTargetDays = ((binding['targetDays'] as num?)?.toInt() ?? 0).clamp(0, 365000);
+    var selectedConfigBtnMode = (binding['configBtnMode'] as String?) ?? 'follow';
+    if (selectedConfigBtnMode != 'show' && selectedConfigBtnMode != 'hide') {
+      selectedConfigBtnMode = 'follow';
+    }
     final customTargetCtrl = TextEditingController(
       text: selectedTargetDays > 0 ? '$selectedTargetDays' : '',
     );
+
+    const configBtnModeOptions = [
+      ('follow', '跟随系统'),
+      ('show', '始终显示'),
+      ('hide', '隐藏'),
+    ];
 
     const templateOptions = [
       ('love', '相恋'),
@@ -1642,6 +1744,7 @@ class _TimeWidgetsGallery extends StatelessWidget {
                     safeSkin,
                     supportsFormat ? selectedFormat : '',
                     supportsTargetDays ? selectedTargetDays : null,
+                    selectedConfigBtnMode,
                   );
                 },
                 child: const Text(
@@ -1804,6 +1907,25 @@ class _TimeWidgetsGallery extends StatelessWidget {
                         ),
                       ),
                     ],
+                    const SizedBox(height: 12),
+                    Text(
+                      '角落编辑按钮（当前系统默认：${globalShowConfigBtn ? '显示' : '隐藏'}）',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: t.ink2),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        for (final opt in configBtnModeOptions)
+                          ChoiceChip(
+                            label: Text(opt.$2),
+                            selected: selectedConfigBtnMode == opt.$1,
+                            selectedColor: t.brandSoft,
+                            onSelected: (_) => setSheetState(() => selectedConfigBtnMode = opt.$1),
+                          ),
+                      ],
+                    ),
                     const SizedBox(height: 12),
                     Text('展示事件（仅列出匹配该组件的日子）', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: t.ink2)),
                     const SizedBox(height: 6),

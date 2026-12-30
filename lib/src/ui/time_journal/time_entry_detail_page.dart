@@ -13,12 +13,12 @@ import '../../state/time_journal.dart';
 import '../../theme/tokens.dart';
 import '../../widget/widget_binding.dart';
 import '../widgets/app_notice.dart';
+import '../widgets/native_widget_preview.dart';
 import '../widgets/pooper_avatar.dart';
 import '../widgets/settings_widgets.dart';
 import '../widgets/sheet_shell.dart';
 import '../widgets/smooth_page_route.dart';
 import 'meeting_checkin_sheet.dart';
-import 'time_card_preview.dart';
 import 'time_entry_editor_sheet.dart';
 import 'time_poster_share_sheet.dart';
 import 'widget_studio_page.dart';
@@ -30,10 +30,14 @@ class TimeEntryDetailPage extends ConsumerStatefulWidget {
     super.key,
     required this.entryId,
     this.autoOpenMeetingCheckIn = false,
+    this.sourceWidgetId,
   });
 
   final String entryId;
   final bool autoOpenMeetingCheckIn;
+
+  /// 由桌面小组件点击传入的实例 ID：详情页预览舞台据此 100% 同步该桌面组件的当前外观与规格。
+  final int? sourceWidgetId;
 
   @override
   ConsumerState<TimeEntryDetailPage> createState() =>
@@ -47,6 +51,20 @@ class _TimeEntryDetailPageState extends ConsumerState<TimeEntryDetailPage> {
   bool _handledAutoCheckIn = false;
   bool _hadEntry = false;
   bool _autoPopped = false;
+  Map<String, dynamic>? _widgetOverride;
+
+  @override
+  void initState() {
+    super.initState();
+    final srcId = widget.sourceWidgetId;
+    if (srcId != null && srcId > 0) {
+      const WidgetBindingService().getTimeWidgetConfig(srcId).then((cfg) {
+        if (mounted && cfg != null) {
+          setState(() => _widgetOverride = cfg);
+        }
+      });
+    }
+  }
 
   void _ensureBgLoaded(String? hash) {
     if (hash == _loadedHash) return;
@@ -123,7 +141,7 @@ class _TimeEntryDetailPageState extends ConsumerState<TimeEntryDetailPage> {
         .map((id) => pooperMap[id])
         .whereType<Pooper>()
         .toList();
-    final style = normalizeTimeWidgetStyle(
+    final baseStyle = normalizeTimeWidgetStyle(
       kind: entry.kind,
       style: TimeWidgetStyle.parse(
         entry.widgetStyleJson,
@@ -134,9 +152,47 @@ class _TimeEntryDetailPageState extends ConsumerState<TimeEntryDetailPage> {
       ),
       memberCount: linked.length,
     );
-    _ensureBgLoaded(style.bgMediaHash);
 
-    final extras = style.extras;
+    // 若是从桌面小组件点进详情页，且实例绑定的是当前记录，则按实例生效配置 100% 同步预览舞台
+    final ov = _widgetOverride;
+    final ovMatches = ov != null &&
+        ((ov['entryId'] as String? ?? '').isEmpty ||
+            ov['entryId'] == entry.id);
+    final ovTemplate = ovMatches ? (ov['template'] as String?) : null;
+    final ovSkinId = ovMatches ? (ov['skinId'] as String?) : null;
+    final ovFormat = ovMatches ? (ov['displayFormat'] as String?) : null;
+    final ovTargetDays = ovMatches
+        ? ((ov['targetDays'] as num?)?.toInt() ?? 0)
+        : 0;
+    final ovSizeMode = ovMatches ? (ov['sizeMode'] as String?) : null;
+    final ovShowConfigBtn = ovMatches ? (ov['showConfigButton'] as bool?) : null;
+
+    final effectiveTemplate = (ovTemplate != null &&
+            const {'love', 'journal', 'milestone', 'ticket'}.contains(ovTemplate))
+        ? ovTemplate
+        : baseStyle.template;
+    final effectiveStyle = normalizeTimeWidgetStyle(
+      kind: entry.kind,
+      style: baseStyle.copyWith(
+        template: effectiveTemplate,
+        skinId: (ovSkinId != null && ovSkinId.isNotEmpty)
+            ? ovSkinId
+            : baseStyle.skinId,
+      ),
+      memberCount: linked.length,
+    );
+    final previewEntry = (ovFormat != null && ovFormat.isNotEmpty)
+        ? entry.copyWith(displayFormat: ovFormat)
+        : entry;
+    final previewSizeMode = ovSizeMode ??
+        (effectiveStyle.template != 'journal' ? 'wide' : 'sq');
+    final previewIsLarge = previewSizeMode == 'lg';
+    final previewIsWide = previewSizeMode == 'wide';
+    final previewShowConfigBtn = ovShowConfigBtn ?? false;
+
+    _ensureBgLoaded(effectiveStyle.bgMediaHash);
+
+    final extras = baseStyle.extras;
 
     return SettingsScaffold(
       title: entry.title,
@@ -176,9 +232,14 @@ class _TimeEntryDetailPageState extends ConsumerState<TimeEntryDetailPage> {
             }()
           : null,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          8,
+          16,
+          entry.kind == 'meeting' ? 20 : 20 + MediaQuery.paddingOf(context).bottom,
+        ),
         children: [
-          // ── 预览舞台 ──
+          // ── 预览舞台（从桌面小组件进入时 100% 还原当前实例的外观、规格与三点按钮） ──
           Container(
             clipBehavior: Clip.antiAlias,
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
@@ -193,14 +254,44 @@ class _TimeEntryDetailPageState extends ConsumerState<TimeEntryDetailPage> {
                 end: Alignment.bottomRight,
               ),
             ),
-            child: Center(
-              child: TimeCardPreview(
-                entry: entry,
-                style: style,
-                linkedPoopers: linked,
-                bgFile: _bgFile,
-                isWide: style.template != 'journal',
-              ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (ovMatches) ...[
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: t.surface.withValues(alpha: 0.78),
+                      borderRadius: BorderRadius.circular(99),
+                      border: Border.all(color: t.line.withValues(alpha: 0.7)),
+                    ),
+                    child: Text(
+                      '当前桌面组件效果',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: t.ink2,
+                      ),
+                    ),
+                  ),
+                ],
+                Center(
+                  child: NativeTimeWidgetPreview(
+                    slotKey: 'detail_stage',
+                    entry: previewEntry,
+                    style: effectiveStyle,
+                    linkedPoopers: linked,
+                    bgFile: _bgFile,
+                    isLarge: previewIsLarge,
+                    isWide: previewIsWide,
+                    width: previewIsLarge ? 260 : (previewIsWide ? 316 : 168),
+                    height: previewIsLarge ? 260 : (previewIsWide ? 152 : 168),
+                    targetDaysOverride: ovTargetDays > 0 ? ovTargetDays : null,
+                    showConfigButton: previewShowConfigBtn,
+                  ),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 14),
@@ -225,7 +316,18 @@ class _TimeEntryDetailPageState extends ConsumerState<TimeEntryDetailPage> {
                   icon: LucideIcons.layoutGrid,
                   label: '装扮小组件',
                   onTap: () => Navigator.of(context).push(
-                    smoothPageRoute(WidgetStudioPage(entry: entry)),
+                    smoothPageRoute(
+                      WidgetStudioPage(
+                        entry: entry,
+                        sourceWidgetId: widget.sourceWidgetId,
+                        initialStyleOverride: ovMatches ? effectiveStyle : null,
+                        initialSizeMode: ovMatches
+                            ? (previewSizeMode == 'lg'
+                                ? 'large'
+                                : (previewSizeMode == 'sq' ? 'square' : 'wide'))
+                            : null,
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -478,7 +580,7 @@ class _TimeEntryDetailPageState extends ConsumerState<TimeEntryDetailPage> {
                 _MiniHistoryTicketCard(
                   indexLabel: '第 ${extras.totalMeetingCount - i} 次',
                   record: extras.meetingHistory[i],
-                  skinId: style.skinId,
+                  skinId: effectiveStyle.skinId,
                   onDelete: () => _deleteTicket(entry, extras, extras.meetingHistory[i]),
                 ),
                 const SizedBox(height: 8),

@@ -134,22 +134,26 @@ class SyncService {
     return SyncBackendMode.none;
   }
 
-  /// 供桌面小组件与通知栏无界面后台引擎在写库后直接上云同步。
+  /// 供桌面小组件、通知栏无界面后台引擎与 JobScheduler 补推任务在写库后直接上云同步。
   ///
   /// 1. 优先保证桌面小组件已刷新后再调用本方法；
   /// 2. 同时兼容 Cloudflare D1 增量同步与 WebDAV v2 同步；
-  /// 3. 无论超时或网络异常均不抛出，保留 [kWidgetPendingPushKey] 以便主进程下次补推。
-  Future<void> syncFromBackgroundAction({
+  /// 3. 默认 [includeTimeEntries] 为 `false`，仅同步排便核心增量，避免时光手帐/原图分片挤占后台窗口；
+  /// 4. 无论超时或网络异常均不抛出，保留 [kWidgetPendingPushKey] 以便后台补推或主进程下次补推；
+  /// 5. 返回 `true` 表示无需补推（未配置、关闭自动同步或本次已成功送达），
+  ///    返回 `false` 表示本次失败、超时或被跳过，调用方应排入系统后台补推任务。
+  Future<bool> syncFromBackgroundAction({
     required AppDatabase db,
     required SharedPreferences prefs,
-    Duration timeout = const Duration(seconds: 7),
+    Duration timeout = const Duration(seconds: 6),
+    bool includeTimeEntries = false,
   }) async {
     try {
       await prefs.setBool(kWidgetPendingPushKey, true);
       final mode = resolveActiveMode(prefs);
       if (mode == SyncBackendMode.none) {
         await prefs.setBool(kWidgetPendingPushKey, false);
-        return;
+        return true;
       }
 
       SyncOutcome? outcome;
@@ -157,10 +161,14 @@ class SyncService {
         final cfg = CloudflareSyncConfig.load(prefs);
         if (!cfg.isConfigured || !cfg.autoSync) {
           await prefs.setBool(kWidgetPendingPushKey, false);
-          return;
+          return true;
         }
-        outcome = await syncCloudflareNow(db: db, prefs: prefs, config: cfg)
-            .timeout(timeout);
+        outcome = await syncCloudflareNow(
+          db: db,
+          prefs: prefs,
+          config: cfg,
+          includeTimeEntries: includeTimeEntries,
+        ).timeout(timeout);
         if (outcome.success && !outcome.skipped) {
           await cfg
               .copyWith(
@@ -178,7 +186,7 @@ class SyncService {
         final cfg = WebDavConfig.load(prefs);
         if (!cfg.isConfigured || !cfg.autoSync) {
           await prefs.setBool(kWidgetPendingPushKey, false);
-          return;
+          return true;
         }
         outcome =
             await syncNow(db: db, prefs: prefs, config: cfg).timeout(timeout);
@@ -196,11 +204,13 @@ class SyncService {
       if (outcome.localChanged) {
         await WidgetSyncManager.sync(db);
       }
+      return outcome.success && !outcome.skipped;
     } catch (e) {
-      // 超时或离线时不中断后台收尾，保留 pending 标记与本地 outbox 等主进程恢复后补推
+      // 超时或离线时不中断后台收尾，保留 pending 标记与本地 outbox 等后台补推或主进程恢复后重试
       if (kDebugMode) {
         debugPrint('[WIDGET-SYNC] 后台动作直传上云未完成，已留存待补推: $e');
       }
+      return false;
     }
   }
 
@@ -343,11 +353,14 @@ class SyncService {
   }
 
   /// 执行 Cloudflare Workers + D1 v2 多端增量同步。
+  ///
+  /// [includeTimeEntries] 为 `false` 时跳过时光手帐与原图分片同步，供后台极速补推使用。
   Future<SyncOutcome> syncCloudflareNow({
     required AppDatabase db,
     required SharedPreferences prefs,
     required CloudflareSyncConfig config,
     LocalWriteGuard? runLocalWrite,
+    bool includeTimeEntries = true,
   }) async {
     if (!config.isConfigured) {
       return SyncOutcome.skipped(
@@ -369,6 +382,7 @@ class SyncService {
         prefs: prefs,
         config: config,
         runLocalWrite: runLocalWrite,
+        includeTimeEntries: includeTimeEntries,
       );
     } catch (e) {
       return SyncOutcome.failure('Cloudflare 同步失败：$e');

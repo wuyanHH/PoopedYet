@@ -43,10 +43,6 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
   late final ScrollController _statsScrollCtrl = ScrollController();
   int? _programmaticTargetPage;
 
-  // 旧值缓存：切换成员或高级筛选条件时保持列表稳定原地过渡，杜绝闪白一帧
-  List<RecordDetail>? _cachedRecords;
-  int? _cachedTotal;
-
   @override
   void initState() {
     super.initState();
@@ -152,21 +148,6 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
   Widget build(BuildContext context) {
     final filter = ref.watch(historyFilterProvider);
     final statsRange = ref.watch(statsRangeProvider);
-    final recordsAsync = ref.watch(historyRecordsProvider(filter));
-    final totalAsync = ref.watch(historyCountProvider(filter));
-
-    if (recordsAsync.hasValue) {
-      _cachedRecords = recordsAsync.value;
-    }
-    if (totalAsync.hasValue) {
-      _cachedTotal = totalAsync.value;
-    }
-    final displayRecords =
-        recordsAsync.value ?? _cachedRecords ?? const <RecordDetail>[];
-    final displayTotal =
-        totalAsync.value ?? _cachedTotal ?? displayRecords.length;
-    final groups = groupByDay(displayRecords);
-    final isInitialLoading = _cachedRecords == null && recordsAsync.isLoading;
 
     return Scaffold(
       backgroundColor: context.tokens.paper,
@@ -185,7 +166,7 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
             ),
             _PooperFilterStrip(filter: filter),
             Expanded(
-              // 左右滑动在「明细 / 统计」之间丝滑切换，并与顶栏胶囊滑块实时 1:1 联动
+              // 左右滑动在「统计 / 明细」之间丝滑切换，并与顶栏胶囊滑块实时 1:1 联动
               child: PageView(
                 controller: _pageController,
                 physics: const BouncingScrollPhysics(),
@@ -215,31 +196,13 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
                     ),
                   ),
                   _KeepAlivePage(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        _ActiveSummary(filter: filter),
-                        Expanded(
-                          child: isInitialLoading
-                              ? const SizedBox.shrink()
-                              : displayRecords.isEmpty
-                                  ? _EmptyHistory(
-                                      hasFilter: filter.activeCount > 0,
-                                    )
-                                  : _Timeline(
-                                      scrollController: _timelineScrollCtrl,
-                                      groups: groups,
-                                      displayedCount: displayRecords.length,
-                                      // 显示的是**总数**而不是已加载条数 ——
-                                      // 有 limit 时两者不同，显示成"共 500 条"是错的。
-                                      total: displayTotal,
-                                      onTap: (id) => showRecordDetailSheet(
-                                        context,
-                                        recordId: id,
-                                      ),
-                                    ),
-                        ),
-                      ],
+                    // 将明细查询下沉到子视图内按需懒加载：停留在「统计」首屏时不再并发白查 500 条明细
+                    child: _HistoryTimelineView(
+                      scrollController: _timelineScrollCtrl,
+                      onTapRecord: (id) => showRecordDetailSheet(
+                        context,
+                        recordId: id,
+                      ),
                     ),
                   ),
                 ],
@@ -248,6 +211,72 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// 明细视图独立懒加载容器：仅在真正切换到「明细」Tab 后才订阅 500 条分页查询与分组。
+class _HistoryTimelineView extends ConsumerStatefulWidget {
+  const _HistoryTimelineView({
+    required this.scrollController,
+    required this.onTapRecord,
+  });
+
+  final ScrollController scrollController;
+  final ValueChanged<String> onTapRecord;
+
+  @override
+  ConsumerState<_HistoryTimelineView> createState() =>
+      _HistoryTimelineViewState();
+}
+
+class _HistoryTimelineViewState extends ConsumerState<_HistoryTimelineView> {
+  // 旧值缓存：切换成员、状态或高级筛选条件时保持列表稳定原地过渡，杜绝闪白一帧
+  List<RecordDetail>? _cachedRecords;
+  int? _cachedTotal;
+
+  @override
+  Widget build(BuildContext context) {
+    final filter = ref.watch(historyFilterProvider);
+    final recordsAsync = ref.watch(historyRecordsProvider(filter));
+    final totalAsync = ref.watch(historyCountProvider(filter));
+
+    if (recordsAsync.hasValue) {
+      _cachedRecords = recordsAsync.value;
+    }
+    if (totalAsync.hasValue) {
+      _cachedTotal = totalAsync.value;
+    }
+    final displayRecords =
+        recordsAsync.value ?? _cachedRecords ?? const <RecordDetail>[];
+    final displayTotal =
+        totalAsync.value ?? _cachedTotal ?? displayRecords.length;
+    final groups = groupByDay(displayRecords);
+    final isInitialLoading = _cachedRecords == null && recordsAsync.isLoading;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _StatusFilterStrip(filter: filter),
+        _ActiveSummary(filter: filter),
+        Expanded(
+          child: isInitialLoading
+              ? const SizedBox.shrink()
+              : displayRecords.isEmpty
+                  ? _EmptyHistory(
+                      hasFilter: filter.activeCount > 0,
+                    )
+                  : _Timeline(
+                      scrollController: widget.scrollController,
+                      groups: groups,
+                      displayedCount: displayRecords.length,
+                      // 显示的是**总数**而不是已加载条数 ——
+                      // 有 limit 时两者不同，显示成"共 500 条"是错的。
+                      total: displayTotal,
+                      onTap: widget.onTapRecord,
+                    ),
+        ),
+      ],
     );
   }
 }
@@ -399,6 +428,49 @@ class _TopBar extends StatelessWidget {
                   ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// 明细页记录状态快捷筛选条：全部 / 已完成 / 进行中 / 未记结束。
+///
+/// 统一采用次级白玉分段滑块，与隔壁「统计」页周期条像素级对称，
+/// 并与上方支持多选的成员小胶囊拉开清晰层级。
+class _StatusFilterStrip extends ConsumerWidget {
+  const _StatusFilterStrip({required this.filter});
+
+  final HistoryFilter filter;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = context.tokens;
+    final notifier = ref.read(historyFilterProvider.notifier);
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+      decoration: BoxDecoration(
+        color: t.paper,
+        border: Border(
+          bottom: BorderSide(color: t.lineSoft, width: 0.8),
+        ),
+      ),
+      child: SettingsSegmented<HistoryRecordStatus>(
+        tone: SettingsSegmentedTone.surface,
+        expanded: true,
+        itemHeight: 30.0,
+        options: [
+          for (final status in HistoryRecordStatus.values)
+            (status.label, status),
+        ],
+        value: filter.status,
+        itemKeyBuilder: (status) =>
+            ValueKey('historyStatusChip:${status.name}'),
+        onChanged: (next) {
+          if (next == filter.status) return;
+          HapticFeedback.selectionClick();
+          notifier.setStatus(next);
+        },
       ),
     );
   }

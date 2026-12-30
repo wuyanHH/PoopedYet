@@ -22,6 +22,14 @@ const Map<String, String> _kCityAirportCodes = {
   '合肥': 'HFE', '济南': 'TNA', '太原': 'TYN', '南昌': 'KHN',
   '长春': 'CGQ', '兰州': 'LHW', '拉萨': 'LXA', '乌鲁木齐': 'URC',
   '珠海': 'ZUH', '宁波': 'NGB', '无锡': 'WUX', '温州': 'WNZ',
+  '丽江': 'LJG', '大理': 'DLU', '西双版纳': 'JHG', '桂林': 'KWL',
+  '张家界': 'DYG', '泉州': 'JJN', '佛山': 'FUO', '惠州': 'HUZ',
+  '扬州': 'YTY', '徐州': 'XUZ', '烟台': 'YNT', '威海': 'WEH',
+  '常州': 'CZX', '南通': 'NTG', '盐城': 'YNZ', '义乌': 'YIW',
+  '台州': 'HYN', '舟山': 'HSN', '赣州': 'KOW', '宜昌': 'YIH',
+  '襄阳': 'XFN', '遵义': 'ZYI', '绵阳': 'MIG', '宜宾': 'YBP',
+  '泸州': 'LZO', '湛江': 'ZHA', '揭阳': 'SWA', '呼和浩特': 'HET',
+  '银川': 'INC', '西宁': 'XNN', '喀什': 'KHG',
   '香港': 'HKG', '澳门': 'MFM', '台北': 'TPE', '东京': 'TYO',
   '首尔': 'SEL', '新加坡': 'SIN', '伦敦': 'LON', '纽约': 'NYC',
   '巴黎': 'PAR',
@@ -639,7 +647,7 @@ class TimeCardPreview extends StatelessWidget {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    _cityAirportCode(from, 'DEP'),
+                                    _cityAirportCode(from, '出发'),
                                     style: const TextStyle(
                                       fontSize: 8.5,
                                       fontWeight: FontWeight.w800,
@@ -680,7 +688,7 @@ class TimeCardPreview extends StatelessWidget {
                                   crossAxisAlignment: CrossAxisAlignment.end,
                                   children: [
                                     Text(
-                                      _cityAirportCode(to, 'ARR'),
+                                      _cityAirportCode(to, '抵达'),
                                       style: const TextStyle(
                                         fontSize: 8.5,
                                         fontWeight: FontWeight.w800,

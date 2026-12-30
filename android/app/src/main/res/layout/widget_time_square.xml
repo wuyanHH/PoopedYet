@@ -62,11 +62,12 @@
             android:orientation="vertical"
             android:visibility="gone">
 
-            <!-- 顶段：放大版双头像 + 爱心 + 标题（右留 22dp 避开三点按钮，总宽 94dp 安全不碰撞） -->
+            <!-- 顶段：放大版双头像 + 爱心 + 标题（右侧紧贴 28dp 贴角三点按钮，留 16dp 安全区） -->
             <LinearLayout
+                android:id="@+id/row_love_top_sq"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:paddingEnd="22dp"
+                android:paddingEnd="16dp"
                 android:orientation="horizontal"
                 android:gravity="center_vertical">
 
@@ -106,7 +107,7 @@
                 android:textSize="14.5sp"
                 android:textStyle="bold" />
 
-            <!-- 中段：权重 1 自动撑开呼吸空间，彻底避免内容挤在一起 -->
+            <!-- 中段：外层权重 1 负责垂直居中，内层 wrap_content + bottom 保证方向词/大数字/单位严格底对齐 -->
             <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="0dp"
@@ -114,25 +115,44 @@
                 android:orientation="horizontal"
                 android:gravity="center_vertical">
 
-                <ImageView
-                    android:id="@+id/iv_love_num"
-                    android:layout_width="wrap_content"
-                    android:layout_height="42dp"
-                    android:adjustViewBounds="true"
-                    android:scaleType="fitCenter" />
-
-                <TextView
-                    android:id="@+id/tv_love_unit"
+                <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_gravity="bottom"
-                    android:layout_marginStart="3dp"
-                    android:layout_marginBottom="4dp"
-                    android:includeFontPadding="false"
-                    android:text="天"
-                    android:textColor="#9A5219"
-                    android:textSize="13.5sp"
-                    android:textStyle="bold" />
+                    android:orientation="horizontal"
+                    android:gravity="bottom">
+
+                    <TextView
+                        android:id="@+id/tv_love_dir_sq"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="4dp"
+                        android:layout_marginBottom="4dp"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="已经"
+                        android:textColor="#9A5219"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <ImageView
+                        android:id="@+id/iv_love_num"
+                        android:layout_width="wrap_content"
+                        android:layout_height="42dp"
+                        android:adjustViewBounds="true"
+                        android:scaleType="fitCenter" />
+
+                    <TextView
+                        android:id="@+id/tv_love_unit"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="3dp"
+                        android:layout_marginBottom="4dp"
+                        android:includeFontPadding="false"
+                        android:text="天"
+                        android:textColor="#9A5219"
+                        android:textSize="13.5sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
             </LinearLayout>
 
             <!-- 底段：自然贴底，与顶部头像标题形成开阔均衡的首尾呼应 -->
@@ -192,32 +212,39 @@
                 android:textColor="#635447"
                 android:textSize="12sp" />
 
+            <!-- 外层负责垂直居中，内层 bottom 对齐数字与单位，避免单位掉到弹性区底端 -->
             <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="0dp"
                 android:layout_weight="1"
                 android:orientation="horizontal"
-                android:gravity="center_vertical">
+                android:gravity="center">
 
-                <ImageView
-                    android:id="@+id/iv_journal_num"
-                    android:layout_width="wrap_content"
-                    android:layout_height="50dp"
-                    android:adjustViewBounds="true"
-                    android:scaleType="fitCenter" />
-
-                <TextView
-                    android:id="@+id/tv_journal_unit"
+                <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_gravity="bottom"
-                    android:layout_marginStart="3dp"
-                    android:layout_marginBottom="6dp"
-                    android:includeFontPadding="false"
-                    android:text="天"
-                    android:textColor="#9A5219"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
+                    android:orientation="horizontal"
+                    android:gravity="bottom">
+
+                    <ImageView
+                        android:id="@+id/iv_journal_num"
+                        android:layout_width="wrap_content"
+                        android:layout_height="50dp"
+                        android:adjustViewBounds="true"
+                        android:scaleType="fitCenter" />
+
+                    <TextView
+                        android:id="@+id/tv_journal_unit"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="3dp"
+                        android:layout_marginBottom="4dp"
+                        android:includeFontPadding="false"
+                        android:text="天"
+                        android:textColor="#9A5219"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
             </LinearLayout>
 
             <ImageView
@@ -252,8 +279,8 @@
                 android:id="@+id/tv_ms_title"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:paddingStart="18dp"
-                android:paddingEnd="18dp"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
                 android:includeFontPadding="false"
                 android:gravity="center"
                 android:maxLines="1"
@@ -317,38 +344,47 @@
                 android:textSize="15.5sp"
                 android:textStyle="bold" />
 
+            <!-- 外层负责垂直居中，内层 bottom 对齐数字与单位，彻底消除“天”掉到底部一大截的违和感 -->
             <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="0dp"
                 android:layout_weight="1"
                 android:orientation="horizontal"
-                android:gravity="center_vertical">
+                android:gravity="center">
 
-                <ImageView
-                    android:id="@+id/iv_ticket_num"
-                    android:layout_width="wrap_content"
-                    android:layout_height="46dp"
-                    android:adjustViewBounds="true"
-                    android:scaleType="fitCenter" />
-
-                <TextView
-                    android:id="@+id/tv_ticket_unit"
+                <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_gravity="bottom"
-                    android:layout_marginStart="3dp"
-                    android:layout_marginBottom="5dp"
-                    android:includeFontPadding="false"
-                    android:text="天"
-                    android:textColor="#9A5219"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
+                    android:orientation="horizontal"
+                    android:gravity="bottom">
+
+                    <ImageView
+                        android:id="@+id/iv_ticket_num"
+                        android:layout_width="wrap_content"
+                        android:layout_height="46dp"
+                        android:adjustViewBounds="true"
+                        android:scaleType="fitCenter" />
+
+                    <TextView
+                        android:id="@+id/tv_ticket_unit"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="3dp"
+                        android:layout_marginBottom="4dp"
+                        android:includeFontPadding="false"
+                        android:text="天"
+                        android:textColor="#9A5219"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
             </LinearLayout>
 
             <FrameLayout
                 android:id="@+id/btn_time_meeting_confirm"
                 android:layout_width="match_parent"
-                android:layout_height="30dp">
+                android:layout_height="28dp"
+                android:layout_marginStart="4dp"
+                android:layout_marginEnd="4dp">
 
                 <ImageView
                     android:id="@+id/iv_ticket_btn_bg"
@@ -401,19 +437,162 @@
         </LinearLayout>
     </FrameLayout>
 
-    <!-- 右上角独立配置入口 -->
+    <!-- 4B. 2×2 航空登机牌专属方卡版面（严格按底图 18.5% / 81.5% 隔离深蓝顶带与香槟金细线，零骑线错位） -->
+    <LinearLayout
+        android:id="@+id/group_boarding_pass_sq"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <!-- 深海蓝顶带比例占位（18.5% ≈ 底图 74/400，纯白小飞机与航班号由票纸底图 Canvas 居中直画） -->
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="185" />
+
+        <!-- 白底主体区（81.5% ≈ 底图 326/400，底部留足 15dp 给迷你 Code 128 条形码） -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="815"
+            android:orientation="vertical"
+            android:gravity="center_horizontal"
+            android:paddingStart="11dp"
+            android:paddingEnd="11dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="15dp">
+
+            <!-- 航线行：出发城 + 虚线小飞机 + 到达城（单城时自动隐藏箭头与到达城） -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center">
+
+                <TextView
+                    android:id="@+id/tv_bpsq_from"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:ellipsize="end"
+                    android:text="北京"
+                    android:textColor="#0D2238"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <ImageView
+                    android:id="@+id/iv_bpsq_route"
+                    android:layout_width="34dp"
+                    android:layout_height="11dp"
+                    android:layout_marginStart="5dp"
+                    android:layout_marginEnd="5dp"
+                    android:scaleType="fitCenter" />
+
+                <TextView
+                    android:id="@+id/tv_bpsq_to"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:ellipsize="end"
+                    android:text="曲靖"
+                    android:textColor="#0D2238"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <!-- 中段核心倒数区：方向词 + 严格底对齐的超大数字与单位 -->
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:orientation="vertical"
+                android:gravity="center">
+
+                <TextView
+                    android:id="@+id/tv_bpsq_dir"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:text="距离重逢"
+                    android:textColor="#3D5A78"
+                    android:textSize="10.5sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:orientation="horizontal"
+                    android:gravity="bottom">
+
+                    <ImageView
+                        android:id="@+id/iv_bpsq_num"
+                        android:layout_width="wrap_content"
+                        android:layout_height="38dp"
+                        android:adjustViewBounds="true"
+                        android:scaleType="fitCenter" />
+
+                    <TextView
+                        android:id="@+id/tv_bpsq_unit"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="2dp"
+                        android:layout_marginBottom="3dp"
+                        android:includeFontPadding="false"
+                        android:text="天"
+                        android:textColor="#134B84"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- 底部精致胶囊操作按钮 -->
+            <FrameLayout
+                android:id="@+id/btn_bpsq_meeting_confirm"
+                android:layout_width="match_parent"
+                android:layout_height="26dp"
+                android:layout_marginStart="4dp"
+                android:layout_marginEnd="4dp">
+
+                <ImageView
+                    android:id="@+id/iv_bpsq_btn_bg"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:scaleType="fitXY"
+                    android:src="@drawable/bg_time_pill" />
+
+                <TextView
+                    android:id="@+id/tv_bpsq_btn"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:text="见面打卡"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold" />
+            </FrameLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- 右上角独立配置入口（28dp 贴角热区 + 14dp 极简纯三点图标） -->
     <FrameLayout
         android:id="@+id/btn_time_config"
-        android:layout_width="32dp"
-        android:layout_height="32dp"
+        android:layout_width="28dp"
+        android:layout_height="28dp"
         android:layout_gravity="top|end"
         android:layout_marginTop="2dp"
         android:layout_marginEnd="2dp">
 
         <ImageView
             android:id="@+id/iv_time_config_icon"
-            android:layout_width="17dp"
-            android:layout_height="17dp"
+            android:layout_width="14dp"
+            android:layout_height="14dp"
             android:layout_gravity="center"
             android:src="@drawable/ic_time_widget_more" />
     </FrameLayout>

@@ -272,7 +272,7 @@ class _BristolGuideSheet extends StatelessWidget {
       scrollable: true,
       maxHeightFactor: 0.85,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

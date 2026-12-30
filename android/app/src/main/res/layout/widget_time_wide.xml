@@ -63,11 +63,12 @@
             android:gravity="center_vertical"
             android:visibility="gone">
 
-            <!-- 顶行：放大版双头像(40dp) + 爱心 + 标题 + 日期胶囊（单一高清位图防国产 ROM 测量溢出） -->
+            <!-- 顶行：放大版双头像(40dp) + 爱心 + 标题 + 日期胶囊（右侧贴合 28dp 贴角三点按钮，留 18dp 安全区） -->
             <LinearLayout
+                android:id="@+id/row_love_top_wide"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:paddingEnd="26dp"
+                android:paddingEnd="18dp"
                 android:orientation="horizontal"
                 android:gravity="center_vertical">
 
@@ -266,13 +267,25 @@
                     android:ellipsize="end"
                     android:textColor="#635447"
                     android:textSize="14.5sp" />
+
+                <!-- 补充农历或年月日跨度副信息，避免左侧信息过于单薄 -->
+                <TextView
+                    android:id="@+id/tv_journal_sub"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:ellipsize="end"
+                    android:textColor="#635447"
+                    android:textSize="12sp"
+                    android:visibility="gone" />
             </LinearLayout>
 
             <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="12dp"
-                android:paddingEnd="14dp"
                 android:orientation="vertical"
                 android:gravity="end">
 
@@ -323,11 +336,12 @@
             android:orientation="vertical"
             android:visibility="gone">
 
-            <!-- 顶行：标题 + 百分比胶囊（右侧避开三点设置按钮） -->
+            <!-- 顶行：标题 + 百分比胶囊（右侧贴合 28dp 贴角三点按钮，留 18dp 安全区） -->
             <LinearLayout
+                android:id="@+id/row_ms_top_wide"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:paddingEnd="26dp"
+                android:paddingEnd="18dp"
                 android:orientation="horizontal"
                 android:gravity="center_vertical">
 
@@ -685,12 +699,12 @@
             android:orientation="vertical"
             android:visibility="gone">
 
-            <!-- 顶行：朱红票号 / 航空顶带 + 检票口/登机口信息（右侧避开三点设置按钮） -->
+            <!-- 顶行：朱红票号 / 航空顶带 + 检票口/登机口信息（右侧贴合 28dp 贴角三点按钮，留 18dp 安全区） -->
             <LinearLayout
                 android:id="@+id/row_train_header"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:paddingEnd="26dp"
+                android:paddingEnd="18dp"
                 android:orientation="horizontal"
                 android:gravity="center_vertical">
 
@@ -748,8 +762,8 @@
                         android:id="@+id/box_train_arrow"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_marginEnd="8dp"
+                        android:layout_marginStart="5dp"
+                        android:layout_marginEnd="5dp"
                         android:orientation="vertical"
                         android:gravity="center_horizontal">
 
@@ -766,7 +780,7 @@
 
                         <ImageView
                             android:id="@+id/iv_train_arrow"
-                            android:layout_width="56dp"
+                            android:layout_width="44dp"
                             android:layout_height="10dp"
                             android:layout_marginTop="1dp"
                             android:scaleType="fitCenter" />
@@ -978,7 +992,7 @@
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_weight="67"
-                android:paddingEnd="12dp"
+                android:paddingEnd="9dp"
                 android:paddingBottom="18dp"
                 android:orientation="vertical">
 
@@ -1023,8 +1037,8 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:layout_marginStart="6dp"
-                        android:layout_marginEnd="6dp"
+                        android:layout_marginStart="4dp"
+                        android:layout_marginEnd="4dp"
                         android:orientation="vertical"
                         android:gravity="center_horizontal">
 
@@ -1041,7 +1055,7 @@
 
                         <ImageView
                             android:id="@+id/iv_bp_route"
-                            android:layout_width="52dp"
+                            android:layout_width="42dp"
                             android:layout_height="12dp"
                             android:layout_marginTop="1dp"
                             android:scaleType="fitCenter" />
@@ -1173,7 +1187,7 @@
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_weight="33"
-                android:paddingStart="10dp"
+                android:paddingStart="8dp"
                 android:paddingBottom="2dp"
                 android:orientation="vertical"
                 android:gravity="center">
@@ -1245,19 +1259,19 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- 右上角独立配置入口（34dp×34dp 热区 + 18dp×18dp 低调三点图标，永不拉伸） -->
+    <!-- 右上角独立配置入口（28dp 贴角热区 + 14dp 极简纯三点图标） -->
     <FrameLayout
         android:id="@+id/btn_time_config"
-        android:layout_width="34dp"
-        android:layout_height="34dp"
+        android:layout_width="28dp"
+        android:layout_height="28dp"
         android:layout_gravity="top|end"
         android:layout_marginTop="2dp"
         android:layout_marginEnd="2dp">
 
         <ImageView
             android:id="@+id/iv_time_config_icon"
-            android:layout_width="18dp"
-            android:layout_height="18dp"
+            android:layout_width="14dp"
+            android:layout_height="14dp"
             android:layout_gravity="center"
             android:src="@drawable/ic_time_widget_more" />
     </FrameLayout>

@@ -23,10 +23,14 @@ void main() {
   });
   tearDown(() async => db.close());
 
-  Future<Pooper> person(String name, {int sort = 0}) => db
+  Future<Pooper> person(String name, {int sort = 0, bool isDefault = false}) => db
       .into(db.poopers)
       .insertReturning(
-        PoopersCompanion.insert(name: name, sortOrder: Value(sort)),
+        PoopersCompanion.insert(
+          name: name,
+          sortOrder: Value(sort),
+          isDefault: Value(isDefault),
+        ),
       );
 
   Future<void> poop(
@@ -285,7 +289,7 @@ void main() {
 
   group('settleStaleRecords —— 自动收敛', () {
     test('超过 24 小时的挂起记录被收敛为「未记结束」并落库', () async {
-      final a = await person('阿狗');
+      final a = await person('阿狗', isDefault: true);
       await poop(a.id, DateTime(2026, 2, 10, 9, 0)); // 现在看是 30 小时前
 
       final now = DateTime(2026, 2, 11, 15, 0);
@@ -323,6 +327,55 @@ void main() {
 
     test('没有挂起记录时不报错', () async {
       await db.settleStaleRecords(now: DateTime(2026, 2, 11));
+    });
+
+    test('非默认成员超过 24 小时未结束不会被自动收敛或写入 outbox', () async {
+      await person('我', isDefault: true);
+      final partner = await person('小傑');
+      final start = DateTime(2026, 2, 10, 9, 0);
+      await poop(partner.id, start);
+
+      final before = await (db.select(db.poopRecords)
+            ..where((t) => t.pooperId.equals(partner.id)))
+          .getSingle();
+      await db.select(db.syncOutbox).get().then((rows) async {
+        await db.delete(db.syncOutbox).go();
+      });
+
+      await db.settleStaleRecords(now: DateTime(2026, 2, 11, 15, 0));
+
+      final after = await (db.select(db.poopRecords)
+            ..where((t) => t.id.equals(before.id)))
+          .getSingle();
+      final outbox = await db.select(db.syncOutbox).get();
+      expect(after.endUnknown, isFalse, reason: '绝不越权修改并上云他人的未结束记录');
+      expect(after.updatedAtMs, before.updatedAtMs);
+      expect(outbox, isEmpty);
+    });
+
+    test('默认成员自动收敛仅将 updatedAtMs 推高 1ms（避免 LWW 反杀真实结束时间）', () async {
+      final me = await person('我', isDefault: true);
+      final start = DateTime(2026, 2, 10, 9, 0);
+      await db.into(db.poopRecords).insert(
+            PoopRecordsCompanion.insert(
+              pooperId: me.id,
+              startedAt: start,
+              updatedAtMs: Value(start.millisecondsSinceEpoch),
+            ),
+          );
+
+      final before = await db.select(db.poopRecords).getSingle();
+      final convergeAt = DateTime(2026, 2, 11, 15, 0);
+      await db.settleStaleRecords(now: convergeAt);
+
+      final after = await db.select(db.poopRecords).getSingle();
+      expect(after.endUnknown, isTrue);
+      expect(after.updatedAtMs, before.updatedAtMs + 1);
+      expect(
+        after.updatedAtMs,
+        lessThan(convergeAt.millisecondsSinceEpoch),
+        reason: '低优先级兜底时间戳必须远小于 24 小时后的当前墙钟',
+      );
     });
   });
 

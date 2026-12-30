@@ -24,6 +24,17 @@ class ChangelogItem {
 /// 离线版本历史更新日志
 const List<ChangelogItem> kAppChangelogs = [
   ChangelogItem(
+    version: '1.3.3',
+    date: '2026年12月',
+    title: '真·单引擎原生小组件预览 · 离线可靠补推与体验精修',
+    highlights: [
+      '【App 内小组件 1:1 原生离屏预览】新增 WidgetPreviewRenderer 与 NativeTimeWidgetPreview / NativePoopWidgetPreview，管理页、装扮工坊与分享海报直接复用真实桌面 RemoteViews / Canvas 引擎纯内存出图（零磁盘副作用）；支持槽位级请求合并防积压、14 条 / 10MB 有界 LRU 内存缓存、滑块防抖与松手即时精确帧、跨午夜/整点及深浅色切换自动失效、海报导出预解码防空白帧，并在非 Android 或异常时平滑回退。',
+      '【后台离线/弱网可靠补推与跨端 LWW 加固】新增 Android 原生 JobScheduler 补推服务（SyncRetryJobService），切后台有未送达变更时联网后自动按指数退避静默补传（兼容持久化受限 ROM）；后台/补推同步支持仅拉推排便核心增量提速至数百毫秒级；云同步面板新增本地待上传变更条数提示；24h 超时自动收敛改为仅对本机默认成员执行且时间戳仅 +1ms，杜绝跨端 LWW 反杀对方真实结束时间。',
+      '【历史状态筛选与转场/统计性能提升】历史明细新增「全部 / 已完成 / 进行中 / 未记结束」记录状态筛选（同步打通筛选页、抽屉与 SQLite 查询）；统计页新增聚合结果缓存与路由推入动画门控消除冷进页卡顿；SmoothPageRoute 支持小组件 Deep Link 零闪跳直达（instantPush），并用 RepaintBoundary 与 14px 渐变边缘阴影替代整屏高斯模糊阴影消除进页掉帧。',
+      '【细节打磨与防溢出/安全区规范固化】SettingsSegmented 改为基于 TextPainter + 真实 TextScaler 测量并统一 FittedBox(scaleDown) 防大字号溢出；SheetShell 统一收紧全面屏小白条安全区留白（+4dp）；修复机械里程表方向词拼接错误与未置顶强行抓第一条问题；补充 31 个城市机场三字码并汉化兜底词「出发 / 抵达」；支持自定义桌面时光小组件右上角三点配置按钮显隐。',
+    ],
+  ),
+  ChangelogItem(
     version: '1.3.2',
     date: '2026年12月',
     title: '时光手帐专属艺术主题 · 双尺寸原图裁剪与全规格自由缩放',

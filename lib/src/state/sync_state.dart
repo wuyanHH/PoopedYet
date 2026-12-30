@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:drift/drift.dart' show TableUpdate, TableUpdateQuery;
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
@@ -290,6 +291,44 @@ class AutoSyncCoordinator with WidgetsBindingObserver {
     });
   }
 
+  static const MethodChannel _widgetChannel =
+      MethodChannel('com.poopedyet.app/widget');
+
+  Future<bool> _hasPendingOutbox() async {
+    try {
+      final db = _ref.read(databaseProvider);
+      final pending = await (db.select(db.syncOutbox)..limit(1)).get();
+      return pending.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _scheduleNativeRetry() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      await _widgetChannel.invokeMethod<void>('scheduleBackgroundSyncRetry');
+    } catch (_) {
+      // 非 Android 环境或通道未挂载（单测）时静默忽略
+    }
+  }
+
+  Future<void> _cancelNativeRetry() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      await _widgetChannel.invokeMethod<void>('cancelBackgroundSyncRetry');
+    } catch (_) {
+      // 非 Android 环境或通道未挂载（单测）时静默忽略
+    }
+  }
+
+  Future<void> _scheduleNativeRetryIfOutboxPending() async {
+    if (!_canAutoSync()) return;
+    if (await _hasPendingOutbox()) {
+      await _scheduleNativeRetry();
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused ||
@@ -297,11 +336,20 @@ class AutoSyncCoordinator with WidgetsBindingObserver {
       _isForeground = false;
       _cancelActivePollTimer();
       // 用户改完或删完数据后真正切入后台时，立即冲刷未推送的防抖队列
-      // （忽略 inactive，避免系统权限弹窗/下拉通知栏等瞬时失焦误触发同步）
-      if (_debounce?.isActive ?? false) {
+      // （忽略 inactive，避免系统权限弹窗/下拉通知栏等瞬时失焦误触发同步）；
+      // 同时若仍有未送达的 outbox 或在途同步，排入原生 JobScheduler 作为离线/被杀兜底补推。
+      final hadDebounce = _debounce?.isActive ?? false;
+      if (hadDebounce) {
         _debounce?.cancel();
         _debounce = null;
+        unawaited(_scheduleNativeRetry());
         unawaited(run(reason: '切后台冲刷'));
+      } else if (_canAutoSync()) {
+        if (_ref.read(syncServiceProvider).isRunning) {
+          unawaited(_scheduleNativeRetry());
+        } else {
+          unawaited(_scheduleNativeRetryIfOutboxPending());
+        }
       }
       return;
     }
@@ -634,6 +682,11 @@ class AutoSyncCoordinator with WidgetsBindingObserver {
               await _ref
                   .read(sharedPrefsProvider)
                   .setBool(SyncService.kWidgetPendingPushKey, false);
+              if (!(await _hasPendingOutbox())) {
+                await _cancelNativeRetry();
+              }
+            } else if (_canAutoSync()) {
+              await _scheduleNativeRetryIfOutboxPending();
             }
           }
         } catch (e) {
@@ -707,6 +760,17 @@ class AutoSyncCoordinator with WidgetsBindingObserver {
     invalidateAllRecordProviders(_ref);
   }
 }
+
+/// 本地 `sync_outbox` 当前滞留待上传的变更条数（供云同步面板透明展示）。
+///
+/// 正常同步完成后应为 0；若离线或弱网未送达，界面会直接提示具体积压条数。
+final pendingSyncOutboxCountProvider = FutureProvider.autoDispose<int>((ref) async {
+  final db = ref.watch(databaseProvider);
+  final row = await db
+      .customSelect('SELECT COUNT(*) AS cnt FROM sync_outbox')
+      .getSingle();
+  return row.read<int>('cnt');
+});
 
 final autoSyncCoordinatorProvider = Provider<AutoSyncCoordinator>((ref) {
   final coordinator = AutoSyncCoordinator(ref);

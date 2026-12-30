@@ -12,10 +12,12 @@ import '../../theme/tokens.dart';
 Route<T> smoothPageRoute<T>(
   Widget page, {
   bool allowSwipeBack = true,
+  bool instantPush = false,
 }) =>
     SmoothPageRoute<T>(
       builder: (_) => page,
       allowSwipeBack: allowSwipeBack,
+      instantPush: instantPush,
     );
 
 /// 轻量快节奏且支持系统预测性返回控制的二级页面路由。
@@ -23,10 +25,13 @@ Route<T> smoothPageRoute<T>(
 /// 继承自 [MaterialPageRoute] 以无缝响应主题中的 [PageTransitionsTheme]，
 /// 同时覆写 [transitionDuration] 与 [reverseTransitionDuration] 为 [PoopMotions]
 /// 统一节奏，并允许通过 [allowSwipeBack] 精细控制边缘返回开关。
+/// 当 [instantPush] 为 `true`（如桌面小组件 Deep Link 直达目标页）时，推入零动画避免闪过首页后再二次切换，
+/// 返回时仍保留完整的手账视差退场与系统预测性返回手势。
 class SmoothPageRoute<T> extends MaterialPageRoute<T> {
   SmoothPageRoute({
     required super.builder,
     this.allowSwipeBack = true,
+    this.instantPush = false,
     super.settings,
     super.maintainState,
     super.fullscreenDialog,
@@ -38,11 +43,15 @@ class SmoothPageRoute<T> extends MaterialPageRoute<T> {
   /// 全屏自由拖拽页面（如头像裁剪页）应设为 `false`。
   final bool allowSwipeBack;
 
+  /// 是否无动画直接推入目标页（仅影响 push，pop 退场动画保持丝滑）。
+  final bool instantPush;
+
   @override
   bool get popGestureEnabled => allowSwipeBack && super.popGestureEnabled;
 
   @override
-  Duration get transitionDuration => PoopMotions.pagePushDuration;
+  Duration get transitionDuration =>
+      instantPush ? Duration.zero : PoopMotions.pagePushDuration;
 
   @override
   Duration get reverseTransitionDuration => PoopMotions.pagePopDuration;
@@ -238,10 +247,13 @@ class _PoopParallaxPredictiveTransitionState<T>
           );
 
     final shadowColor =
-        isDark ? const Color(0x52000000) : const Color(0x1C2E2622);
+        isDark ? const Color(0x3D000000) : const Color(0x162E2622);
     final scrimColor =
         isDark ? const Color(0x42000000) : const Color(0x142E2622);
 
+    // 使用 RepaintBoundary 隔离前景页子树，避免转场每一帧重复光栅化；
+    // 同时以 14px 窄条线性渐变软阴影替代整屏 BoxShadow(blurRadius: 18)，
+    // 彻底消除 Impeller 后端下每帧整屏离屏高斯模糊造成的进页掉帧。
     Widget transitionChild = AnimatedBuilder(
       animation: Listenable.merge([primaryCurve, secondaryCurve]),
       builder: (context, child) {
@@ -251,17 +263,32 @@ class _PoopParallaxPredictiveTransitionState<T>
 
         Widget content = child!;
         if (showEdgeShadow) {
-          content = DecoratedBox(
-            decoration: BoxDecoration(
-              boxShadow: [
-                BoxShadow(
-                  color: shadowColor,
-                  blurRadius: 18,
-                  offset: const Offset(-3, 0),
+          content = Stack(
+            clipBehavior: Clip.none,
+            fit: StackFit.passthrough,
+            children: [
+              Positioned(
+                left: -14,
+                top: 0,
+                bottom: 0,
+                width: 14,
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.centerLeft,
+                        end: Alignment.centerRight,
+                        colors: [
+                          Colors.transparent,
+                          shadowColor,
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
-              ],
-            ),
-            child: content,
+              ),
+              content,
+            ],
           );
         }
 
@@ -295,7 +322,7 @@ class _PoopParallaxPredictiveTransitionState<T>
           ),
         );
       },
-      child: widget.child,
+      child: RepaintBoundary(child: widget.child),
     );
 
     return transitionChild;

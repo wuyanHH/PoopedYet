@@ -3,6 +3,7 @@ package com.poopedyet.app.widget
 import android.content.Context
 import com.poopedyet.app.SecureStoreHelper
 import com.poopedyet.app.service.PoopLiveService
+import com.poopedyet.app.service.SyncRetryJobService
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import org.json.JSONObject
@@ -35,9 +36,22 @@ object WidgetChannelHandler {
                     result.error("INVALID_ARG", "snapshotJson is null", null)
                     return true
                 }
+                val deferStopLive = call.argument<Boolean>("deferStopLiveService") ?: false
                 // 复用 saveSnapshot 的解析结果，主线程上少解析一遍整份快照（含 base64 头像）
                 val parsed = WidgetDataProvider.saveSnapshot(context, jsonStr)
-                if (parsed != null) syncLiveService(context, parsed)
+                if (parsed != null) syncLiveService(context, parsed, deferStopLive)
+                result.success(true)
+                return true
+            }
+
+            "scheduleBackgroundSyncRetry" -> {
+                SyncRetryJobService.schedule(context)
+                result.success(true)
+                return true
+            }
+
+            "cancelBackgroundSyncRetry" -> {
+                SyncRetryJobService.cancel(context)
                 result.success(true)
                 return true
             }
@@ -69,6 +83,16 @@ object WidgetChannelHandler {
                 return true
             }
 
+            "getTimeWidgetConfig" -> {
+                val widgetId = call.argument<Int>("widgetId")
+                if (widgetId == null) {
+                    result.error("INVALID_ARG", "widgetId is null", null)
+                    return true
+                }
+                result.success(WidgetDataProvider.buildSingleTimeBindingJson(context, widgetId)?.toString())
+                return true
+            }
+
             "setTimeWidgetConfig" -> {
                 val widgetId = call.argument<Int>("widgetId")
                 val entryId = call.argument<String>("entryId") ?: ""
@@ -76,6 +100,7 @@ object WidgetChannelHandler {
                 val skinId = call.argument<String>("skinId") ?: ""
                 val displayFormat = call.argument<String>("displayFormat") ?: ""
                 val targetDays = (call.argument<Number>("targetDays")?.toInt() ?: 0).coerceAtLeast(0)
+                val configBtnMode = call.argument<String>("configBtnMode").orEmpty()
                 if (widgetId == null) {
                     result.error("INVALID_ARG", "widgetId is null", null)
                     return true
@@ -90,6 +115,9 @@ object WidgetChannelHandler {
                     }
                     if (TimeWidgetContract.supportsTargetDaysOverride(template) && targetDays > 0) {
                         put("targetDays", targetDays)
+                    }
+                    if (configBtnMode == "show" || configBtnMode == "hide") {
+                        put("configBtnMode", configBtnMode)
                     }
                 }
                 WidgetDataProvider.setTimeWidgetConfig(context, widgetId, cfg)
@@ -131,18 +159,36 @@ object WidgetChannelHandler {
     }
 
     /**
+     * 从最新持久化快照对齐前台计时服务状态（不暂缓停止），
+     * 供后台小组件引擎在云同步完成或超时收尾时统一关闭已完成会话的前台通知。
+     */
+    fun syncLiveServiceFromSnapshot(context: Context) {
+        val snapshot = WidgetDataProvider.getSnapshot(context) ?: return
+        syncLiveService(context, snapshot, deferStopLive = false)
+    }
+
+    /**
      * 按快照里的进行中状态，起停前台计时服务（状态栏胶囊 / 锁屏计时）。
      *
      * 名字取的是**实际开屙的那位**，不是默认成员 —— 家里两个人都可能开着计时，
      * 通知栏显示成默认成员会让人以为记错了人。
+     *
+     * [deferStopLive] 为 `true` 时，即便已无进行中记录也暂缓停止 `PoopLiveService`，
+     * 以便后台「完成打卡」动作在云同步期间继续享有前台服务保活与网络白名单。
      */
-    private fun syncLiveService(context: Context, json: JSONObject) {
+    private fun syncLiveService(
+        context: Context,
+        json: JSONObject,
+        deferStopLive: Boolean = false,
+    ) {
         try {
             val liveSession = json.optJSONObject("liveSession")
             val isLive = liveSession?.optBoolean("isLive", false) ?: false
 
             if (!isLive) {
-                PoopLiveService.stop(context)
+                if (!deferStopLive) {
+                    PoopLiveService.stop(context)
+                }
                 return
             }
 

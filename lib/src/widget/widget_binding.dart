@@ -107,10 +107,53 @@ class WidgetBinding {
   final bool isFollowingDefault;
 }
 
+/// 请求 Android 原生渲染引擎离屏生成时光小组件预览图的参数快照。
+@immutable
+class TimeWidgetPreviewRequest {
+  const TimeWidgetPreviewRequest({
+    required this.slotKey,
+    required this.entryJson,
+    required this.styleJson,
+    required this.sizeMode,
+    this.bgLocalPath,
+    this.targetDaysOverride = 0,
+    this.showConfigButton = true,
+    this.scale = 2.0,
+    this.familyMembersJson,
+    this.appThemeJson,
+  });
+
+  /// 预览槽位唯一标识，原生端按槽位合并淘汰过期渲染请求。
+  final String slotKey;
+  final String entryJson;
+  final String styleJson;
+
+  /// 规格标识：`sq`（2×2）/ `wide`（4×2）/ `lg`（4×4）。
+  final String sizeMode;
+  final String? bgLocalPath;
+  final int targetDaysOverride;
+  final bool showConfigButton;
+  final double scale;
+  final String? familyMembersJson;
+  final String? appThemeJson;
+
+  Map<String, Object?> toArguments() => {
+        'slotKey': slotKey,
+        'entryJson': entryJson,
+        'styleJson': styleJson,
+        'sizeMode': sizeMode,
+        if (bgLocalPath != null) 'bgLocalPath': bgLocalPath,
+        'targetDaysOverride': targetDaysOverride,
+        'showConfigButton': showConfigButton,
+        'scale': scale,
+        if (familyMembersJson != null) 'familyMembersJson': familyMembersJson,
+        if (appThemeJson != null) 'appThemeJson': appThemeJson,
+      };
+}
+
 /// 与 Android 原生小组件的桥接层。
 ///
-/// 只做两件事：读出桌面上已放置的组件、改写某个组件绑定的人。
-/// 真正的渲染始终在原生侧完成 —— 这里不碰布局。
+/// 负责读取/改写小组件绑定，以及调用原生真实渲染引擎纯内存生成预览图。
 class WidgetBindingService {
   const WidgetBindingService();
 
@@ -217,6 +260,67 @@ class WidgetBindingService {
     } catch (e) {
       if (kDebugMode) debugPrint('[WIDGET-BINDING] 切回系统桌面失败: $e');
       return false;
+    }
+  }
+
+  /// 查询单个已放置时光小组件实例当前生效的配置（供从桌面点进详情页时 100% 同步预览效果）。
+  Future<Map<String, dynamic>?> getTimeWidgetConfig(int widgetId) async {
+    try {
+      final raw = await _channel.invokeMethod<String>(
+        'getTimeWidgetConfig',
+        {'widgetId': widgetId},
+      );
+      if (raw == null || raw.isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } on MissingPluginException {
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('[WIDGET-BINDING] 读取单个时光小组件配置失败: $e');
+      return null;
+    }
+  }
+
+  /// 调用 Android 原生真实渲染引擎纯内存生成时光手帐小组件预览字节流（WEBP_LOSSLESS / PNG）。
+  ///
+  /// 非 Android 环境或测试环境中通道未注册时静默返回 `null`，交由上层平滑降级。
+  Future<Uint8List?> renderTimeWidgetPreview(
+    TimeWidgetPreviewRequest request,
+  ) async {
+    try {
+      return await _channel.invokeMethod<Uint8List>(
+        'renderTimeWidgetPreview',
+        request.toArguments(),
+      );
+    } on MissingPluginException {
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('[WIDGET-PREVIEW] 原生时光组件预览渲染失败: $e');
+      return null;
+    }
+  }
+
+  /// 调用 Android 原生真实渲染引擎纯内存生成噗噗打卡小组件预览字节流（WEBP_LOSSLESS / PNG）。
+  ///
+  /// 非 Android 环境或测试环境中通道未注册时静默返回 `null`，交由上层平滑降级。
+  Future<Uint8List?> renderPoopWidgetPreview({
+    required String type,
+    String? pooperId,
+    required String slotKey,
+    double scale = 2.0,
+  }) async {
+    try {
+      return await _channel.invokeMethod<Uint8List>('renderPoopWidgetPreview', {
+        'slotKey': slotKey,
+        'type': type,
+        if (pooperId != null && pooperId.isNotEmpty) 'pooperId': pooperId,
+        'scale': scale,
+      });
+    } on MissingPluginException {
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('[WIDGET-PREVIEW] 原生打卡组件预览渲染失败: $e');
+      return null;
     }
   }
 

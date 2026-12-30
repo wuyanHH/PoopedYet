@@ -17,9 +17,9 @@ import '../../state/time_journal.dart';
 import '../../theme/tokens.dart';
 import '../../widget/widget_binding.dart';
 import '../widgets/app_notice.dart';
+import '../widgets/native_widget_preview.dart';
 import '../widgets/settings_widgets.dart';
 import '../widgets/widget_bg_cropper_page.dart';
-import 'time_card_preview.dart';
 import 'time_poster_share_sheet.dart';
 
 /// 时光主题小组件装扮台（所见即所得 4 模板预览 + 氛围皮肤 + 老式/新式火车票专属主题 + 无损原图背景 + 海报分享）。
@@ -29,6 +29,8 @@ class WidgetStudioPage extends ConsumerStatefulWidget {
     required this.entry,
     this.autoPickPhoto = false,
     this.sourceWidgetId,
+    this.initialStyleOverride,
+    this.initialSizeMode,
   });
 
   final TimeEntry entry;
@@ -36,8 +38,14 @@ class WidgetStudioPage extends ConsumerStatefulWidget {
   /// 是否在进入装扮台后立即拉起相册选择原图并进入双尺寸裁剪器。
   final bool autoPickPhoto;
 
-  /// 若是从桌面某个已放置小组件的配置抽屉跳转进来，保存原图后自动同步该实例皮肤。
+  /// 若是从桌面某个已放置小组件的配置抽屉或详情页跳转进来，保存后自动同步该实例外观。
   final int? sourceWidgetId;
+
+  /// 从桌面小组件实例进入时预填的当前生效样式覆写。
+  final TimeWidgetStyle? initialStyleOverride;
+
+  /// 从桌面小组件实例进入时预填的当前尺寸档位（`wide` / `square` / `large`）。
+  final String? initialSizeMode;
 
   @override
   ConsumerState<WidgetStudioPage> createState() => _WidgetStudioPageState();
@@ -50,6 +58,10 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
   late TimeWidgetStyle _style;
   /// 实时预览尺寸档位：`wide` (4×2) | `square` (2×2) | `large` (4×4)
   String _previewSize = 'wide';
+  /// 是否在预览舞台右上角叠加真桌面「三点配置按钮」，默认开启以便对齐真实避让空间。
+  bool _showDesktopConfigIcon = true;
+  /// 连续拖动文字遮罩滑块时开启 80ms 防抖，松手立即发精确帧。
+  bool _draggingScrim = false;
   bool _saving = false;
   File? _bgFile;
 
@@ -139,19 +151,21 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
   void initState() {
     super.initState();
     final memberCount = decodeMemberIds(widget.entry.memberIdsJson).length;
-    final rawStyle = TimeWidgetStyle.parse(
-      widget.entry.widgetStyleJson,
-      defaultTemplate: defaultTemplateForKind(
-        widget.entry.kind,
-        memberCount: memberCount,
-      ),
-    );
+    final rawStyle = widget.initialStyleOverride ??
+        TimeWidgetStyle.parse(
+          widget.entry.widgetStyleJson,
+          defaultTemplate: defaultTemplateForKind(
+            widget.entry.kind,
+            memberCount: memberCount,
+          ),
+        );
     _style = normalizeTimeWidgetStyle(
       kind: widget.entry.kind,
       style: rawStyle,
       memberCount: memberCount,
     );
-    _previewSize = _style.template == 'journal' ? 'square' : 'wide';
+    _previewSize = widget.initialSizeMode ??
+        (_style.template == 'journal' ? 'square' : 'wide');
     _loadBgFile();
     if (widget.autoPickPhoto) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -288,6 +302,7 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
           'skinId': '',
           'displayFormat': displayFormat,
           'targetDays': targetDays,
+          'configBtnMode': (item['configBtnMode'] as String?) ?? 'follow',
         });
         break;
       }
@@ -311,10 +326,9 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
       final db = ref.read(databaseProvider);
       // 仅更新外观字段，事务内保留最新 extras（防止覆盖停留在装扮台期间同步进来的新票根/备注）
       await db.updateTimeEntryAppearance(widget.entry.id, _style);
-      // 若用户是从桌面某小组件配置抽屉跳入「去设置原图」，保存后同步清除该实例的旧皮肤覆写
-      // （保留原条目绑定、展示格式与目标天数），确保回到桌面立刻看到新原图背景。
+      // 若用户是从桌面某小组件进入装扮台，保存后同步更新该实例的模板/皮肤覆盖，确保桌面立刻生效
       final srcWidgetId = widget.sourceWidgetId;
-      if (srcWidgetId != null && _style.skinId == 'photo') {
+      if (srcWidgetId != null) {
         await _syncSourceWidgetToFollowPhoto(srcWidgetId);
       }
       if (!mounted) return;
@@ -454,41 +468,90 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
                   padding: const EdgeInsets.all(16),
                   child: Column(
                     children: [
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          '实时效果预览',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: (_style.skinId == 'glass' || _style.template == 'ticket') && !t.isDark
-                                ? const Color(0xFF2A3642)
-                                : t.ink2,
+                      Row(
+                        children: [
+                          Text(
+                            '实时效果预览',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: (_style.skinId == 'glass' || _style.template == 'ticket') && !t.isDark
+                                  ? const Color(0xFF2A3642)
+                                  : t.ink2,
+                            ),
                           ),
-                        ),
+                          const Spacer(),
+                          InkWell(
+                            borderRadius: BorderRadius.circular(99),
+                            onTap: () => setState(() => _showDesktopConfigIcon = !_showDesktopConfigIcon),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                              decoration: BoxDecoration(
+                                color: _showDesktopConfigIcon
+                                    ? t.brandSoft
+                                    : t.surface.withValues(alpha: 0.72),
+                                borderRadius: BorderRadius.circular(99),
+                                border: Border.all(
+                                  color: _showDesktopConfigIcon ? t.brand : t.line,
+                                  width: 1,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    _showDesktopConfigIcon ? LucideIcons.eye : LucideIcons.eyeOff,
+                                    size: 12,
+                                    color: _showDesktopConfigIcon ? t.brandInk : t.ink3,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    '桌面三点',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: _showDesktopConfigIcon ? t.brandInk : t.ink3,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                       const SizedBox(height: 14),
                       Center(
-                        child: TimeCardPreview(
+                        child: NativeTimeWidgetPreview(
+                          slotKey: 'studio_stage',
                           entry: liveEntry,
                           style: _style,
                           linkedPoopers: linked,
                           bgFile: _bgFile,
                           isWide: _previewSize != 'square',
                           isLarge: _previewSize == 'large',
+                          width: _previewSize == 'large'
+                              ? 300
+                              : (_previewSize == 'square' ? 168 : 316),
+                          height: _previewSize == 'large'
+                              ? 300
+                              : (_previewSize == 'square' ? 168 : 152),
+                          showConfigButton: _showDesktopConfigIcon,
+                          debounce: _draggingScrim
+                              ? const Duration(milliseconds: 80)
+                              : Duration.zero,
                         ),
                       ),
                       const SizedBox(height: 14),
-                      Center(
-                        child: SettingsSegmented<String>(
-                          options: const [
-                            ('4×2 宽幅', 'wide'),
-                            ('2×2 方卡', 'square'),
-                            ('4×4 大卡', 'large'),
-                          ],
-                          value: _previewSize,
-                          onChanged: (v) => setState(() => _previewSize = v),
-                        ),
+                      SettingsSegmented<String>(
+                        expanded: true,
+                        itemHeight: 30.0,
+                        options: const [
+                          ('4×2 宽幅', 'wide'),
+                          ('2×2 方卡', 'square'),
+                          ('4×4 大卡', 'large'),
+                        ],
+                        value: _previewSize,
+                        onChanged: (v) => setState(() => _previewSize = v),
                       ),
                       const SizedBox(height: 8),
                       Text(
@@ -751,7 +814,9 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
                     min: 0.15,
                     max: 0.80,
                     activeColor: t.brandFill,
+                    onChangeStart: (_) => setState(() => _draggingScrim = true),
                     onChanged: (v) => setState(() => _style = _style.copyWith(scrimOpacity: v)),
+                    onChangeEnd: (_) => setState(() => _draggingScrim = false),
                   ),
                   const SizedBox(height: 6),
                   Row(

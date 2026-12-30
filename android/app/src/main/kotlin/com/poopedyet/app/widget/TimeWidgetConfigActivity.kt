@@ -51,6 +51,8 @@ open class TimeWidgetConfigActivity : Activity() {
     private var selectedSkinId: String = ""
     private var selectedFormat: String = ""
     private var selectedTargetDays: Int = 0
+    /** 三态角落编辑按钮策略：`"follow"`（跟随系统）/ `"show"`（始终显示）/ `"hide"`（隐藏）。 */
+    private var selectedConfigBtnMode: String = "follow"
     private var suppressTargetTextWatcher: Boolean = false
 
     private var enterAnimationPlayed = false
@@ -65,6 +67,7 @@ open class TimeWidgetConfigActivity : Activity() {
     private val generalSkinViews = mutableListOf<Pair<String, View>>()
     private val formatViews = mutableListOf<Pair<String, TextView>>()
     private val targetDayViews = mutableListOf<Pair<Int, TextView>>()
+    private val configBtnModeViews = mutableListOf<Pair<String, TextView>>()
 
     private val sheetEnterInterpolator = PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
     private val sheetExitInterpolator = AccelerateInterpolator(1.35f)
@@ -155,6 +158,12 @@ open class TimeWidgetConfigActivity : Activity() {
         } else {
             0
         }
+        val rawMode = existing?.optString("configBtnMode", "").orEmpty()
+        selectedConfigBtnMode = when {
+            rawMode in setOf("follow", "show", "hide") -> rawMode
+            existing?.optBoolean("hideConfigBtn", false) == true -> "hide"
+            else -> "follow"
+        }
         return true
     }
 
@@ -195,6 +204,7 @@ open class TimeWidgetConfigActivity : Activity() {
         generalSkinViews.clear()
         formatViews.clear()
         targetDayViews.clear()
+        configBtnModeViews.clear()
 
         val dp = resources.displayMetrics.density
         fun px(v: Int) = (v * dp).toInt()
@@ -646,6 +656,37 @@ open class TimeWidgetConfigActivity : Activity() {
             targetSection.visibility = View.GONE
         }
 
+        // 6. 角落设置按钮（三点入口）三态策略：跟随系统 / 始终显示 / 隐藏
+        val globalShow = snapshot?.optBoolean("showWidgetConfigButton", true) ?: true
+        findViewById<TextView>(R.id.tv_config_btn_mode_hint).text =
+            "当前系统默认：${if (globalShow) "显示" else "隐藏"} · 隐藏后可长按小组件编辑"
+        val modeRow = findViewById<LinearLayout>(R.id.time_config_btn_mode_row)
+        modeRow.removeAllViews()
+        val modeOptions = listOf(
+            "follow" to "跟随系统",
+            "show" to "始终显示",
+            "hide" to "隐藏",
+        )
+        for ((idx, pair) in modeOptions.withIndex()) {
+            val (mid, mlabel) = pair
+            val chip = TextView(this).apply {
+                text = mlabel
+                textSize = 12f
+                gravity = Gravity.CENTER
+                paint.isFakeBoldText = true
+                setPadding(px(4), px(8), px(4), px(8))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx < modeOptions.lastIndex) marginEnd = px(6)
+                }
+                setOnClickListener {
+                    selectedConfigBtnMode = mid
+                    refreshSelectionStyles()
+                }
+            }
+            configBtnModeViews.add(mid to chip)
+            modeRow.addView(chip)
+        }
+
         refreshSelectionStyles()
     }
 
@@ -738,6 +779,17 @@ open class TimeWidgetConfigActivity : Activity() {
                 if (!active) setStroke(px(1), line)
             }
         }
+
+        // 同步角落三点编辑按钮三态芯片选中样式
+        for ((mid, chip) in configBtnModeViews) {
+            val active = mid == selectedConfigBtnMode
+            chip.setTextColor(if (active) onBrand else ink)
+            chip.background = GradientDrawable().apply {
+                setColor(if (active) brandFill else surface2)
+                cornerRadius = px(99).toFloat()
+                if (!active) setStroke(px(1), line)
+            }
+        }
     }
 
     /** 是否由系统「添加小组件」流程拉起（区别于桌面点击已放置组件触发的重配置浮层）。 */
@@ -754,7 +806,11 @@ open class TimeWidgetConfigActivity : Activity() {
                 WidgetDataProvider.setTimeWidgetConfig(
                     this,
                     appWidgetId,
-                    JSONObject().apply { put("entryId", ""); put("template", slotTemplate) },
+                    JSONObject().apply {
+                        put("entryId", "")
+                        put("template", slotTemplate)
+                        if (selectedConfigBtnMode != "follow") put("configBtnMode", selectedConfigBtnMode)
+                    },
                 )
                 android.widget.Toast.makeText(
                     this,
@@ -794,6 +850,9 @@ open class TimeWidgetConfigActivity : Activity() {
             }
             if (TimeWidgetContract.supportsTargetDaysOverride(slotTemplate) && selectedTargetDays > 0) {
                 put("targetDays", selectedTargetDays)
+            }
+            if (selectedConfigBtnMode != "follow") {
+                put("configBtnMode", selectedConfigBtnMode)
             }
         }
         WidgetDataProvider.setTimeWidgetConfig(this, appWidgetId, cfg)

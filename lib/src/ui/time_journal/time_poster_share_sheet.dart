@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -12,8 +13,8 @@ import '../../data/media/media_store.dart';
 import '../../domain/time_entry_calculator.dart';
 import '../../theme/tokens.dart';
 import '../widgets/app_notice.dart';
+import '../widgets/native_widget_preview.dart';
 import '../widgets/sheet_shell.dart';
-import 'time_card_preview.dart';
 
 /// 弹出「卡片手帐风高清海报分享」底部抽屉。
 Future<void> showTimePosterShareSheet(
@@ -47,26 +48,66 @@ class _TimePosterShareSheetState extends State<_TimePosterShareSheet> {
   static const _backupChannel = MethodChannel('com.poopedyet.app/backup');
   final _boundaryKey = GlobalKey();
   final _mediaStore = MediaStore();
+  final _cardReady = ValueNotifier<bool>(false);
 
   File? _bgFile;
+  /// 原图文件解析是否已完成：避免原图尚未读盘完成就抢跑导出丢背景的海报。
+  bool _bgResolved = false;
   bool _busy = false;
 
   @override
   void initState() {
     super.initState();
-    _loadBg();
-  }
-
-  Future<void> _loadBg() async {
     final style = TimeWidgetStyle.parse(widget.entry.widgetStyleJson);
     final hash = style.bgMediaHash;
-    if (hash == null || hash.isEmpty) return;
-    final f = await _mediaStore.findFileByHash(hash);
-    if (mounted) setState(() => _bgFile = f);
+    if (hash == null || hash.isEmpty) {
+      _bgResolved = true;
+    } else {
+      _loadBg(hash);
+    }
+  }
+
+  @override
+  void dispose() {
+    _cardReady.dispose();
+    super.dispose();
+  }
+
+  Future<void> _waitForNativeCardReady() async {
+    if (_bgResolved && _cardReady.value) return;
+    final completer = Completer<void>();
+    void onChange() {
+      if (_bgResolved && _cardReady.value && !completer.isCompleted) {
+        completer.complete();
+      }
+    }
+    _cardReady.addListener(onChange);
+    try {
+      await completer.future.timeout(const Duration(milliseconds: 2000));
+    } catch (_) {
+    } finally {
+      _cardReady.removeListener(onChange);
+    }
+  }
+
+  Future<void> _loadBg(String hash) async {
+    File? f;
+    try {
+      f = await _mediaStore.findFileByHash(hash);
+    } catch (_) {
+    } finally {
+      if (mounted) {
+        setState(() {
+          _bgFile = f;
+          _bgResolved = true;
+        });
+      }
+    }
   }
 
   Future<File?> _renderPosterPng() async {
-    // 截图前强制等待背景原图完成解码与当帧绘制，避免秒点保存截出空白底图
+    // 截图前先等待原生高清卡片就绪并完成当帧绘制，避免秒点保存截出过渡帧
+    await _waitForNativeCardReady();
     final bg = _bgFile;
     if (bg != null && mounted) {
       try {
@@ -74,8 +115,10 @@ class _TimePosterShareSheetState extends State<_TimePosterShareSheet> {
           ResizeImage.resizeIfNeeded(1600, null, FileImage(bg)),
           context,
         );
-        await WidgetsBinding.instance.endOfFrame;
       } catch (_) {}
+    }
+    if (mounted) {
+      await WidgetsBinding.instance.endOfFrame;
     }
     if (!mounted) return null;
     final boundary = _boundaryKey.currentContext?.findRenderObject()
@@ -249,7 +292,12 @@ class _TimePosterShareSheetState extends State<_TimePosterShareSheet> {
                     ],
                   ),
                   const SizedBox(height: 16),
-                  if (style.skinId == 'glass')
+                  if (!_bgResolved)
+                    SizedBox(
+                      width: style.template != 'journal' ? 306 : 186,
+                      height: style.template != 'journal' ? 147 : 186,
+                    )
+                  else if (style.skinId == 'glass')
                     Container(
                       padding: const EdgeInsets.all(10),
                       decoration: BoxDecoration(
@@ -260,25 +308,34 @@ class _TimePosterShareSheetState extends State<_TimePosterShareSheet> {
                           end: Alignment.bottomRight,
                         ),
                       ),
-                      child: TimeCardPreview(
+                      child: NativeTimeWidgetPreview(
+                        slotKey: 'poster_stage',
                         entry: widget.entry,
                         style: style,
                         linkedPoopers: widget.linkedPoopers,
                         bgFile: _bgFile,
                         isWide: style.template != 'journal',
+                        // 宽卡严格对齐原生 316:152 比例，消除 ~1px 阴影细缝
                         width: style.template != 'journal' ? 286 : 176,
-                        height: 152,
+                        height: style.template != 'journal' ? 138 : 176,
+                        showConfigButton: false,
+                        scale: 3.0,
+                        readyNotifier: _cardReady,
                       ),
                     )
                   else
-                    TimeCardPreview(
+                    NativeTimeWidgetPreview(
+                      slotKey: 'poster_stage',
                       entry: widget.entry,
                       style: style,
                       linkedPoopers: widget.linkedPoopers,
                       bgFile: _bgFile,
                       isWide: style.template != 'journal',
                       width: style.template != 'journal' ? 306 : 186,
-                      height: 152,
+                      height: style.template != 'journal' ? 147 : 186,
+                      showConfigButton: false,
+                      scale: 3.0,
+                      readyNotifier: _cardReady,
                     ),
                   if (extras.note.trim().isNotEmpty) ...[
                     const SizedBox(height: 16),

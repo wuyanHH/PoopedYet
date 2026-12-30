@@ -1,5 +1,6 @@
 package com.poopedyet.app.widget
 
+import android.app.ActivityOptions
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.Context
@@ -138,6 +139,14 @@ internal object TimeWidgetRenderer {
         "合肥" to "HFE", "济南" to "TNA", "太原" to "TYN", "南昌" to "KHN",
         "长春" to "CGQ", "兰州" to "LHW", "拉萨" to "LXA", "乌鲁木齐" to "URC",
         "珠海" to "ZUH", "宁波" to "NGB", "无锡" to "WUX", "温州" to "WNZ",
+        "丽江" to "LJG", "大理" to "DLU", "西双版纳" to "JHG", "桂林" to "KWL",
+        "张家界" to "DYG", "泉州" to "JJN", "佛山" to "FUO", "惠州" to "HUZ",
+        "扬州" to "YTY", "徐州" to "XUZ", "烟台" to "YNT", "威海" to "WEH",
+        "常州" to "CZX", "南通" to "NTG", "盐城" to "YNZ", "义乌" to "YIW",
+        "台州" to "HYN", "舟山" to "HSN", "赣州" to "KOW", "宜昌" to "YIH",
+        "襄阳" to "XFN", "遵义" to "ZYI", "绵阳" to "MIG", "宜宾" to "YBP",
+        "泸州" to "LZO", "湛江" to "ZHA", "揭阳" to "SWA", "呼和浩特" to "HET",
+        "银川" to "INC", "西宁" to "XNN", "喀什" to "KHG",
         "香港" to "HKG", "澳门" to "MFM", "台北" to "TPE", "东京" to "TYO",
         "首尔" to "SEL", "新加坡" to "SIN", "伦敦" to "LON", "纽约" to "NYC",
         "巴黎" to "PAR",
@@ -146,6 +155,31 @@ internal object TimeWidgetRenderer {
     private fun cityAirportCode(city: String, fallback: String): String {
         val cleaned = city.trim().removeSuffix("市")
         return CITY_AIRPORT_CODES[cleaned] ?: fallback
+    }
+
+    /**
+     * 统一按皮肤与尺寸计算右上角纯三点配置图标着色：
+     * 深色背景及登机牌深海蓝顶带、撕页日历朱红顶带统一使用柔和纯白，其余浅底使用克制墨色。
+     */
+    private fun resolveConfigIconTint(
+        context: Context,
+        skinId: String,
+        sizeMode: String,
+        palette: SkinPalette,
+        appTheme: JSONObject?,
+    ): Int {
+        val useLight = skinId == "starry" ||
+            skinId == "photo" ||
+            skinId == "love_vinyl" ||
+            skinId == "milestone_odometer" ||
+            (skinId == "ticket_boarding" && sizeMode != "lg") ||
+            (skinId == "journal_calendar" && sizeMode != "wide") ||
+            (skinId == "follow_app" && isNightMode(context, appTheme))
+        return if (useLight) {
+            Color.argb(225, 255, 252, 248)
+        } else {
+            Color.argb(140, Color.red(palette.ink), Color.green(palette.ink), Color.blue(palette.ink))
+        }
     }
 
     private fun formatGroupedInt(value: Int): String =
@@ -437,6 +471,199 @@ internal object TimeWidgetRenderer {
         return loaded
     }
 
+    /** 预览渲染目标：专属艺术主题直出离屏位图，普通模板返回纯内存 RemoteViews。 */
+    internal sealed class PreviewRenderTarget {
+        data class DirectBitmap(val bitmap: Bitmap) : PreviewRenderTarget()
+        data class OffscreenRemoteViews(
+            val views: RemoteViews,
+            val dpWidth: Int,
+            val dpHeight: Int,
+            val clipRoundCornerDp: Float,
+            val ownedBitmaps: List<Bitmap>,
+        ) : PreviewRenderTarget()
+    }
+
+    /** 统一在预览模式下追踪所有动态生成的位图，待主线程 draw 完毕后统一 recycle 防泄漏。 */
+    private fun setTrackedBitmap(
+        views: RemoteViews,
+        viewId: Int,
+        bitmap: Bitmap,
+        ownedBitmaps: MutableList<Bitmap>?,
+    ) {
+        ownedBitmaps?.add(bitmap)
+        views.setImageViewBitmap(viewId, bitmap)
+    }
+
+    /**
+     * 供 App 内预览页调用的纯内存零副作用构建入口。
+     *
+     * 铁律：
+     * 1. 严禁写入 `cacheDir/time_widgets`，严禁调用 `cleanupStaleCachedFiles` 与 `grantUriPermission`；
+     * 2. 严禁读取 `WidgetDataProvider.getTimeWidgetConfig`，完全基于传入的草稿参数渲染；
+     * 3. 严禁分配无用的 `PendingIntent`；
+     * 4. 四大专属艺术主题直接返回 [PreviewRenderTarget.DirectBitmap]，全程在后台线程完成绘制。
+     */
+    internal fun buildPreviewTarget(
+        context: Context,
+        entry: JSONObject?,
+        styleOverride: JSONObject?,
+        sizeMode: String,
+        bgLocalPathOverride: String?,
+        targetDaysOverride: Int,
+        showConfigButton: Boolean,
+        familyMembers: JSONArray?,
+        appTheme: JSONObject?,
+    ): PreviewRenderTarget {
+        val safeSizeMode = when (sizeMode) {
+            "wide", "lg" -> sizeMode
+            else -> "sq"
+        }
+        val styleObj = styleOverride ?: entry?.optJSONObject("widgetStyle")
+        val rawTemplate = styleObj?.optString("template", "").orEmpty()
+        val template = if (rawTemplate in setOf("love", "journal", "milestone", "ticket")) {
+            rawTemplate
+        } else {
+            "journal"
+        }
+        val rawSkinId = styleObj?.optString("skinId", "")?.takeIf { it.isNotEmpty() }
+        val skinId = TimeWidgetContract.sanitizeSkin(template, rawSkinId, allowEmpty = false)
+        val displayFormat = if (TimeWidgetContract.supportsDisplayFormat(template)) {
+            entry?.optString("displayFormat", "days")?.takeIf { it.isNotEmpty() } ?: "days"
+        } else {
+            "days"
+        }
+        val effectiveTargetOverride = if (TimeWidgetContract.supportsTargetDaysOverride(template)) {
+            targetDaysOverride.coerceAtLeast(0)
+        } else {
+            0
+        }
+
+        // 将草稿样式合并回 entry 副本，确保 bindTicket / 票纸渲染读取到最新未保存的 extras
+        val effectiveEntry = if (entry != null && styleObj != null) {
+            JSONObject(entry.toString()).apply { put("widgetStyle", styleObj) }
+        } else {
+            entry
+        }
+
+        val title = effectiveEntry?.optString("title", "重要日子").orEmpty().ifEmpty { "重要日子" }
+
+        // 分支 1：四大专属艺术主题直接复用 TimeSpecialThemeRenderer，0 偏差直出
+        if (effectiveEntry != null && TimeWidgetContract.isSpecialArtSkin(skinId)) {
+            val metrics = computeLiveMetrics(
+                effectiveEntry,
+                effectiveEntry.optJSONObject("computed"),
+                template,
+                effectiveTargetOverride,
+            )
+            val payload = buildSpecialArtPayload(
+                context = context,
+                sizeMode = safeSizeMode,
+                skinId = skinId,
+                title = title,
+                m = metrics,
+                displayFormat = displayFormat,
+                entry = effectiveEntry,
+                familyMembers = familyMembers,
+                hideConfigBtn = !showConfigButton,
+            )
+            // 注意：payload.avatar1/avatar2 由 WidgetAvatarHelper.bitmapCache 共享管理，严禁外部回收！
+            val bmp = TimeSpecialThemeRenderer.renderPreviewBitmap(context, payload, showConfigButton)
+            return PreviewRenderTarget.DirectBitmap(bmp)
+        }
+
+        // 分支 2：普通模板（含 2×2 / 4×2 / 4×4）构建纯内存 RemoteViews
+        val palette = paletteOf(context, skinId, appTheme)
+        val scrimOpacity = styleObj?.optDouble("scrimOpacity", 0.45)?.toFloat()?.coerceIn(0.15f, 0.85f) ?: 0.45f
+        val bgPath = bgLocalPathOverride?.takeIf { it.isNotEmpty() }
+            ?: effectiveEntry?.optString("bgLocalPath", "").orEmpty()
+        val hasPhotoFile = skinId == "photo" && bgPath.isNotEmpty() && File(bgPath).exists()
+        val wideCropArr = styleObj?.optJSONArray("bgCropRect")
+        val squareCropArr = styleObj?.optJSONArray("bgCropRectSquare") ?: wideCropArr
+        val activeCropArr = if (safeSizeMode == "wide") wideCropArr else squareCropArr
+        val ownedBitmaps = mutableListOf<Bitmap>()
+
+        if (safeSizeMode == "lg") {
+            // 4×4 大卡使用通用 group_large_standard 布局而非票纸，因此 ticket + photo 也必须正常加载原图
+            val photoBitmap = if (hasPhotoFile) {
+                decodeCroppedOrientedBitmap(bgPath, activeCropArr, 600, 600)?.also { ownedBitmaps.add(it) }
+            } else {
+                null
+            }
+            val largeViews = RemoteViews(context.packageName, R.layout.widget_time_large)
+            bindLargeContent(
+                context = context,
+                views = largeViews,
+                widgetId = 0,
+                defaultTemplate = template,
+                template = template,
+                skinId = skinId,
+                palette = palette,
+                photoUri = null,
+                scrimOpacity = scrimOpacity,
+                displayFormat = displayFormat,
+                targetDaysOverride = effectiveTargetOverride,
+                entry = effectiveEntry,
+                familyMembers = familyMembers,
+                previewMode = true,
+                showConfigButton = showConfigButton,
+                photoBitmap = photoBitmap,
+                ownedBitmaps = ownedBitmaps,
+                appTheme = appTheme,
+            )
+            return PreviewRenderTarget.OffscreenRemoteViews(
+                views = largeViews,
+                dpWidth = 316,
+                dpHeight = 316,
+                clipRoundCornerDp = 24f,
+                ownedBitmaps = ownedBitmaps,
+            )
+        }
+
+        val isWide = safeSizeMode == "wide"
+        val photoBitmap = if (hasPhotoFile && template != "ticket") {
+            val tw = if (isWide) 960 else 600
+            val th = if (isWide) 462 else 600
+            decodeCroppedOrientedBitmap(bgPath, activeCropArr, tw, th)?.also { ownedBitmaps.add(it) }
+        } else {
+            null
+        }
+        val layoutRes = if (isWide) R.layout.widget_time_wide else R.layout.widget_time_square
+        val views = RemoteViews(context.packageName, layoutRes)
+        bindContent(
+            context = context,
+            views = views,
+            isWide = isWide,
+            widgetId = 0,
+            defaultTemplate = template,
+            template = template,
+            skinId = skinId,
+            palette = palette,
+            photoUri = null,
+            photoPath = if (hasPhotoFile) bgPath else null,
+            cropArr = activeCropArr,
+            scrimOpacity = scrimOpacity,
+            displayFormat = displayFormat,
+            targetDaysOverride = effectiveTargetOverride,
+            entry = effectiveEntry,
+            boundEntryId = effectiveEntry?.optString("id", "").orEmpty(),
+            familyMembers = familyMembers,
+            previewMode = true,
+            showConfigButton = showConfigButton,
+            photoBitmap = photoBitmap,
+            ownedBitmaps = ownedBitmaps,
+            appTheme = appTheme,
+        )
+        // 票根自带半圆撕口透明通道，不做外框圆角裁切以防破坏撕口边缘
+        val clipDp = if (template == "ticket") 0f else 24f
+        return PreviewRenderTarget.OffscreenRemoteViews(
+            views = views,
+            dpWidth = if (isWide) 316 else 168,
+            dpHeight = if (isWide) 152 else 168,
+            clipRoundCornerDp = clipDp,
+            ownedBitmaps = ownedBitmaps,
+        )
+    }
+
     /**
      * 构建原生 `RemoteViews`。
      *
@@ -483,12 +710,28 @@ internal object TimeWidgetRenderer {
             0
         }
 
-        val palette = paletteOf(context, skinId, snapshot?.optJSONObject("appTheme"))
+        val appTheme = snapshot?.optJSONObject("appTheme")
+        val palette = paletteOf(context, skinId, appTheme)
+        // 全局默认 + 单组件三态覆盖（follow / show / hide），兼容旧版 hideConfigBtn 布尔字段
+        val globalShowConfigBtn = snapshot?.optBoolean("showWidgetConfigButton", true) ?: true
+        val configBtnMode = cfg?.optString("configBtnMode", "")?.takeIf { it.isNotEmpty() }
+            ?: if (cfg?.optBoolean("hideConfigBtn", false) == true) "hide" else "follow"
+        val hideConfigBtn = when (configBtnMode) {
+            "show" -> false
+            "hide" -> true
+            else -> !globalShowConfigBtn
+        }
         val scrimOpacity = styleObj?.optDouble("scrimOpacity", 0.45)?.toFloat()?.coerceIn(0.15f, 0.85f) ?: 0.45f
         val bgPath = entry?.optString("bgLocalPath", "").orEmpty()
         val hasPhotoFile = skinId == "photo" && bgPath.isNotEmpty() && File(bgPath).exists()
         val wideCropArr = styleObj?.optJSONArray("bgCropRect")
         val squareCropArr = styleObj?.optJSONArray("bgCropRectSquare") ?: wideCropArr
+
+        // 读取桌面尺寸（仅用于 API < 31 兼容回退；不再动态篡改 4×2 画布比例，防止部分 ROM 虚高 maxH 把 4×2 拉扁）
+        val options = appWidgetManager.getAppWidgetOptions(widgetId)
+        val optMinW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
+        val optMaxH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)
+        val isSpecialArt = TimeWidgetContract.isSpecialArtSkin(skinId)
 
         val needWide = fixedIsWide != false
         val needSquare = fixedIsWide != true
@@ -518,6 +761,10 @@ internal object TimeWidgetRenderer {
                 entry = entry,
                 boundEntryId = boundEntryId,
                 familyMembers = familyMembers,
+                appTheme = appTheme,
+                hideConfigBtn = hideConfigBtn,
+                artCanvasWidth = 0,
+                artCanvasHeight = 0,
             )
             return wideViews
         }
@@ -547,6 +794,10 @@ internal object TimeWidgetRenderer {
                 entry = entry,
                 boundEntryId = boundEntryId,
                 familyMembers = familyMembers,
+                appTheme = appTheme,
+                hideConfigBtn = hideConfigBtn,
+                artCanvasWidth = 0,
+                artCanvasHeight = 0,
             )
             return squareViews
         }
@@ -584,6 +835,10 @@ internal object TimeWidgetRenderer {
             entry = entry,
             boundEntryId = boundEntryId,
             familyMembers = familyMembers,
+            appTheme = appTheme,
+            hideConfigBtn = hideConfigBtn,
+            artCanvasWidth = 0,
+            artCanvasHeight = 0,
         )
         bindContent(
             context = context,
@@ -603,7 +858,48 @@ internal object TimeWidgetRenderer {
             entry = entry,
             boundEntryId = boundEntryId,
             familyMembers = familyMembers,
+            appTheme = appTheme,
+            hideConfigBtn = hideConfigBtn,
+            artCanvasWidth = 0,
+            artCanvasHeight = 0,
         )
+        // 专属艺术皮肤额外生成一份 3×2 紧凑宽卡 (720×462, 1.56:1)，
+        // 让桌面 4×2 稳定命中 960×462 (2.08:1)、3×2 命中 720×462 (1.56:1)，彻底根治拉伸与压扁
+        val compactWideViews = if (isSpecialArt) {
+            RemoteViews(context.packageName, R.layout.widget_time_wide).also { cv ->
+                bindContent(
+                    context = context,
+                    views = cv,
+                    isWide = true,
+                    widgetId = widgetId,
+                    defaultTemplate = defaultTemplate,
+                    template = template,
+                    skinId = skinId,
+                    palette = palette,
+                    photoUri = null,
+                    photoPath = null,
+                    cropArr = null,
+                    scrimOpacity = scrimOpacity,
+                    displayFormat = displayFormat,
+                    targetDaysOverride = targetDaysOverride,
+                    entry = entry,
+                    boundEntryId = boundEntryId,
+                    familyMembers = familyMembers,
+                    appTheme = appTheme,
+                    hideConfigBtn = hideConfigBtn,
+                    artCanvasWidth = 720,
+                    artCanvasHeight = 462,
+                )
+            }
+        } else {
+            null
+        }
+        // 4×4 大卡使用通用 group_large_standard 而非票纸，ticket + photo 场景也必须提供原图 URI
+        val largePhotoUri = squarePhotoUri ?: widePhotoUri ?: if (hasPhotoFile) {
+            preparePhotoUri(context, widgetId, "lg", bgPath, squareCropArr, targetW = 600, targetH = 600)
+        } else {
+            null
+        }
         bindLargeContent(
             context = context,
             views = largeViews,
@@ -612,34 +908,45 @@ internal object TimeWidgetRenderer {
             template = template,
             skinId = skinId,
             palette = palette,
-            photoUri = squarePhotoUri ?: widePhotoUri,
+            photoUri = largePhotoUri,
             scrimOpacity = scrimOpacity,
             displayFormat = displayFormat,
             targetDaysOverride = targetDaysOverride,
             entry = entry,
             familyMembers = familyMembers,
+            appTheme = appTheme,
+            hideConfigBtn = hideConfigBtn,
+            artCanvasWidth = 0,
+            artCanvasHeight = 0,
         )
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            return RemoteViews(
+            // 专属艺术皮肤上报 4 档：2×2 (600×600) / 3×2 (720×462) / 4×2 (960×462) / 4×4 (900×900)
+            val sizeMap = if (compactWideViews != null) {
                 mapOf(
                     SizeF(110f, 110f) to squareViews,
-                    SizeF(230f, 110f) to wideViews,
+                    SizeF(195f, 110f) to compactWideViews,
+                    SizeF(265f, 110f) to wideViews,
                     SizeF(230f, 230f) to largeViews,
-                ),
-            )
+                )
+            } else {
+                mapOf(
+                    SizeF(110f, 110f) to squareViews,
+                    SizeF(195f, 110f) to wideViews,
+                    SizeF(230f, 230f) to largeViews,
+                )
+            }
+            return RemoteViews(sizeMap)
         }
 
-        val options = appWidgetManager.getAppWidgetOptions(widgetId)
-        val minW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
-        val maxH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)
-        if (minW >= 220 && maxH >= 220) return largeViews
-        val isWide = when {
-            minW > 0 && maxH > 0 -> (minW.toFloat() / maxH.toFloat()) >= 1.35f
-            minW > 0 -> minW >= 220
-            else -> defaultTemplate != "journal"
+        if (optMinW >= 230 && optMaxH >= 230) return largeViews
+        return when {
+            optMinW >= 265 -> wideViews
+            optMinW >= 195 -> compactWideViews ?: wideViews
+            optMinW > 0 -> squareViews
+            defaultTemplate != "journal" -> wideViews
+            else -> squareViews
         }
-        return if (isWide) wideViews else squareViews
     }
 
     private fun bindContent(
@@ -660,10 +967,29 @@ internal object TimeWidgetRenderer {
         entry: JSONObject?,
         boundEntryId: String,
         familyMembers: JSONArray?,
+        previewMode: Boolean = false,
+        showConfigButton: Boolean = true,
+        photoBitmap: Bitmap? = null,
+        ownedBitmaps: MutableList<Bitmap>? = null,
+        appTheme: JSONObject? = null,
+        hideConfigBtn: Boolean = false,
+        artCanvasWidth: Int = 0,
+        artCanvasHeight: Int = 0,
     ) {
+        val showBtn = if (previewMode) showConfigButton else !hideConfigBtn
+        views.setViewVisibility(R.id.btn_time_config, if (showBtn) View.VISIBLE else View.GONE)
+        val density = context.resources.displayMetrics.density.coerceIn(2.0f, 3.5f)
+        // 动态回收顶行避让边距：隐藏设置按钮时将右上角空间完整归还给卡片内容
+        val topRightPadPx = if (showBtn) ((if (isWide) 18 else 16) * density).roundToInt() else 0
+        if (isWide) {
+            views.setViewPadding(R.id.row_love_top_wide, 0, 0, topRightPadPx, 0)
+            views.setViewPadding(R.id.row_ms_top_wide, 0, 0, topRightPadPx, 0)
+            views.setViewPadding(R.id.row_train_header, 0, 0, topRightPadPx, 0)
+        } else {
+            views.setViewPadding(R.id.row_love_top_sq, 0, 0, topRightPadPx, 0)
+        }
         if (template == "ticket") {
-            // 票根模式：根容器置透明，将票纸底图写入 FileProvider URI 下发并立即 recycle()，
-            // 彻底规避 API 31+ 双布局同时通过 Binder IPC 内联位图触发 TransactionTooLargeException！
+            // 票根模式：桌面走 FileProvider URI 下发；预览模式纯内存直传 Bitmap，严禁写盘与清理缓存！
             views.setInt(R.id.time_widget_root, "setBackgroundResource", android.R.color.transparent)
             views.setViewVisibility(R.id.iv_time_bg_photo, View.GONE)
             views.setViewVisibility(R.id.v_time_photo_scrim, View.GONE)
@@ -673,8 +999,12 @@ internal object TimeWidgetRenderer {
             val customTrain = extras?.optString("trainNo", "").orEmpty().trim()
             val meetCount = (extras?.optInt("meetingBaseCount", 0) ?: 0) +
                 (extras?.optJSONArray("meetingHistory")?.length() ?: 0)
-            val bpBrandText = if (isWide && skinId == "ticket_boarding" && entry != null) {
-                if (customTrain.isNotEmpty()) "$customTrain · BOARDING PASS" else "BOARDING PASS · 爱意航空"
+            val bpBrandText = if (skinId == "ticket_boarding" && entry != null) {
+                if (isWide) {
+                    if (customTrain.isNotEmpty()) "$customTrain · BOARDING PASS" else "BOARDING PASS · 爱意航空"
+                } else {
+                    customTrain.ifEmpty { "CA520" }
+                }
             } else {
                 ""
             }
@@ -683,43 +1013,49 @@ internal object TimeWidgetRenderer {
             } else {
                 ""
             }
-            val paperUri = getOrCreateTicketPaperUri(
-                context = context,
-                widgetId = widgetId,
-                suffix = suffix,
-                skinId = skinId,
-                p = palette,
-                isWide = isWide,
-                photoPath = photoPath,
-                cropArr = cropArr,
-                scrimOpacity = scrimOpacity,
-                isEmpty = entry == null,
-                bpBrandText = bpBrandText,
-                bpStubTopText = bpStubTopText,
-            )
+            val paperUri = if (previewMode) {
+                null
+            } else {
+                getOrCreateTicketPaperUri(
+                    context = context,
+                    widgetId = widgetId,
+                    suffix = suffix,
+                    skinId = skinId,
+                    p = palette,
+                    isWide = isWide,
+                    photoPath = photoPath,
+                    cropArr = cropArr,
+                    scrimOpacity = scrimOpacity,
+                    isEmpty = entry == null,
+                    bpBrandText = bpBrandText,
+                    bpStubTopText = bpStubTopText,
+                )
+            }
             if (paperUri != null) {
                 views.setImageViewUri(R.id.iv_ticket_paper_bg, paperUri)
             } else {
-                // 极罕见写缓存失败时兜底直接内联渲染
-                views.setImageViewBitmap(
-                    R.id.iv_ticket_paper_bg,
-                    renderTicketPaperBitmap(
-                        skinId = skinId,
-                        p = palette,
-                        isWide = isWide,
-                        photoPath = photoPath,
-                        cropArr = cropArr,
-                        scrimOpacity = scrimOpacity,
-                        isEmpty = entry == null,
-                        bpBrandText = bpBrandText,
-                        bpStubTopText = bpStubTopText,
-                    ),
+                val paperBmp = renderTicketPaperBitmap(
+                    skinId = skinId,
+                    p = palette,
+                    isWide = isWide,
+                    photoPath = photoPath,
+                    cropArr = cropArr,
+                    scrimOpacity = scrimOpacity,
+                    isEmpty = entry == null,
+                    bpBrandText = bpBrandText,
+                    bpStubTopText = bpStubTopText,
                 )
+                setTrackedBitmap(views, R.id.iv_ticket_paper_bg, paperBmp, ownedBitmaps)
             }
         } else {
             views.setViewVisibility(R.id.iv_ticket_paper_bg, View.GONE)
             views.setInt(R.id.time_widget_root, "setBackgroundResource", palette.bgResId)
-            if (photoUri != null) {
+            if (previewMode && photoBitmap != null) {
+                views.setViewVisibility(R.id.iv_time_bg_photo, View.VISIBLE)
+                views.setImageViewBitmap(R.id.iv_time_bg_photo, photoBitmap)
+                views.setViewVisibility(R.id.v_time_photo_scrim, View.VISIBLE)
+                views.setInt(R.id.v_time_photo_scrim, "setImageAlpha", (scrimOpacity * 255f).roundToInt().coerceIn(38, 220))
+            } else if (photoUri != null) {
                 views.setViewVisibility(R.id.iv_time_bg_photo, View.VISIBLE)
                 views.setImageViewUri(R.id.iv_time_bg_photo, photoUri)
                 views.setViewVisibility(R.id.v_time_photo_scrim, View.VISIBLE)
@@ -738,36 +1074,41 @@ internal object TimeWidgetRenderer {
             views.setViewVisibility(R.id.iv_time_tape, View.GONE)
         }
 
-        val entryIdForLink = entry?.optString("id", "").orEmpty()
-        val clickUri = if (entryIdForLink.isNotEmpty()) {
-            "poopedyet://time_entry?id=$entryIdForLink"
-        } else {
-            "poopedyet://time_journal"
+        if (!previewMode) {
+            val entryIdForLink = entry?.optString("id", "").orEmpty()
+            val clickUri = if (entryIdForLink.isNotEmpty()) {
+                if (widgetId > 0) "poopedyet://time_entry?id=$entryIdForLink&widgetId=$widgetId" else "poopedyet://time_entry?id=$entryIdForLink"
+            } else {
+                "poopedyet://time_journal"
+            }
+            views.setOnClickPendingIntent(
+                R.id.time_widget_root,
+                WidgetRenderHelper.buildOpenAppPendingIntent(
+                    context,
+                    clickUri,
+                    70000 + widgetId,
+                ),
+            )
+            val cfgIntent = Intent(context, TimeWidgetFloatConfigActivity::class.java).apply {
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+                putExtra(TimeWidgetConfigActivity.EXTRA_TEMPLATE, defaultTemplate)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_NO_ANIMATION
+            }
+            // 显式传零动画 ActivityOptions，禁止 vivo / 国产 ROM 桌面叠加应用级页面切换动画
+            val cfgAnimOptions = ActivityOptions.makeCustomAnimation(context, 0, 0).toBundle()
+            views.setOnClickPendingIntent(
+                R.id.btn_time_config,
+                PendingIntent.getActivity(
+                    context,
+                    80000 + widgetId,
+                    cfgIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    cfgAnimOptions,
+                ),
+            )
         }
-        views.setOnClickPendingIntent(
-            R.id.time_widget_root,
-            WidgetRenderHelper.buildOpenAppPendingIntent(
-                context,
-                clickUri,
-                70000 + widgetId,
-            ),
-        )
-        val cfgIntent = Intent(context, TimeWidgetFloatConfigActivity::class.java).apply {
-            putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
-            putExtra(TimeWidgetConfigActivity.EXTRA_TEMPLATE, defaultTemplate)
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                Intent.FLAG_ACTIVITY_NO_ANIMATION
-        }
-        views.setOnClickPendingIntent(
-            R.id.btn_time_config,
-            PendingIntent.getActivity(
-                context,
-                80000 + widgetId,
-                cfgIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            ),
-        )
 
         views.setViewVisibility(R.id.group_love, View.GONE)
         views.setViewVisibility(R.id.group_journal, View.GONE)
@@ -776,6 +1117,8 @@ internal object TimeWidgetRenderer {
         if (isWide) {
             views.setViewVisibility(R.id.group_train_ticket, View.GONE)
             views.setViewVisibility(R.id.group_boarding_pass, View.GONE)
+        } else {
+            views.setViewVisibility(R.id.group_boarding_pass_sq, View.GONE)
         }
         views.setViewVisibility(R.id.group_empty, View.GONE)
 
@@ -785,18 +1128,21 @@ internal object TimeWidgetRenderer {
             views.setTextColor(R.id.tv_empty_sub, palette.ink2)
             views.setTextViewText(R.id.tv_empty_title, TimeWidgetContract.templateLabel(template))
             views.setTextViewText(R.id.tv_empty_sub, TimeWidgetContract.emptyGuideForTemplate(template))
+            views.setInt(
+                R.id.iv_time_config_icon,
+                "setColorFilter",
+                resolveConfigIconTint(context, skinId, if (isWide) "wide" else "sq", palette, appTheme),
+            )
             return
         }
 
         val metrics = computeLiveMetrics(entry, entry.optJSONObject("computed"), template, targetDaysOverride)
         val title = entry.optString("title", "重要日子")
-        val density = context.resources.displayMetrics.density.coerceIn(2.0f, 3.5f)
-        // 统一按当前皮肤深浅自适应右上角三点设置图标颜色，避免切换皮肤后残留错色
-        val isDarkSkin = skinId == "starry" || skinId == "photo" || skinId == "love_vinyl" || skinId == "milestone_odometer"
+        // 统一按当前皮肤深浅及顶带色自适应右上角纯三点设置图标颜色（含登机牌蓝带/日历红带/暗色跟随主题）
         views.setInt(
             R.id.iv_time_config_icon,
             "setColorFilter",
-            if (isDarkSkin) Color.argb(215, 255, 250, 244) else Color.argb(175, Color.red(palette.ink), Color.green(palette.ink), Color.blue(palette.ink)),
+            resolveConfigIconTint(context, skinId, if (isWide) "wide" else "sq", palette, appTheme),
         )
 
         // 四大全新专属艺术主题（情书邮戳 / 黑胶情歌 / 复古撕页日历 / 机械里程表）：
@@ -818,15 +1164,18 @@ internal object TimeWidgetRenderer {
                 displayFormat = displayFormat,
                 entry = entry,
                 familyMembers = familyMembers,
+                canvasWidth = artCanvasWidth,
+                canvasHeight = artCanvasHeight,
+                hideConfigBtn = !showBtn,
             )
             return
         }
 
         when (template) {
-            "love" -> bindLove(context, views, isWide, density, palette, title, metrics, displayFormat, entry, familyMembers)
-            "milestone" -> bindMilestone(context, views, isWide, density, palette, title, metrics, entry)
-            "ticket" -> bindTicket(context, views, isWide, widgetId, density, skinId, palette, title, metrics, entry, boundEntryId)
-            else -> bindJournal(context, views, isWide, density, palette, title, metrics, displayFormat, entry)
+            "love" -> bindLove(context, views, isWide, density, palette, title, metrics, displayFormat, entry, familyMembers, ownedBitmaps)
+            "milestone" -> bindMilestone(context, views, isWide, density, palette, title, metrics, entry, ownedBitmaps)
+            "ticket" -> bindTicket(context, views, isWide, widgetId, density, skinId, palette, title, metrics, entry, boundEntryId, previewMode, ownedBitmaps)
+            else -> bindJournal(context, views, isWide, density, palette, title, metrics, displayFormat, entry, ownedBitmaps)
         }
     }
 
@@ -845,33 +1194,50 @@ internal object TimeWidgetRenderer {
         targetDaysOverride: Int,
         entry: JSONObject?,
         familyMembers: JSONArray?,
+        previewMode: Boolean = false,
+        showConfigButton: Boolean = true,
+        photoBitmap: Bitmap? = null,
+        ownedBitmaps: MutableList<Bitmap>? = null,
+        appTheme: JSONObject? = null,
+        hideConfigBtn: Boolean = false,
+        artCanvasWidth: Int = 0,
+        artCanvasHeight: Int = 0,
     ) {
-        val entryIdForLink = entry?.optString("id", "").orEmpty()
-        val clickUri = if (entryIdForLink.isNotEmpty()) {
-            "poopedyet://time_entry?id=$entryIdForLink"
-        } else {
-            "poopedyet://time_journal"
+        val showBtn = if (previewMode) showConfigButton else !hideConfigBtn
+        views.setViewVisibility(R.id.btn_time_config, if (showBtn) View.VISIBLE else View.GONE)
+        val density = context.resources.displayMetrics.density.coerceIn(2.0f, 3.5f)
+        views.setViewPadding(R.id.row_lg_top, 0, 0, if (showBtn) (18 * density).roundToInt() else 0, 0)
+        if (!previewMode) {
+            val entryIdForLink = entry?.optString("id", "").orEmpty()
+            val clickUri = if (entryIdForLink.isNotEmpty()) {
+                if (widgetId > 0) "poopedyet://time_entry?id=$entryIdForLink&widgetId=$widgetId" else "poopedyet://time_entry?id=$entryIdForLink"
+            } else {
+                "poopedyet://time_journal"
+            }
+            views.setOnClickPendingIntent(
+                R.id.time_widget_root,
+                WidgetRenderHelper.buildOpenAppPendingIntent(context, clickUri, 70000 + widgetId),
+            )
+            val cfgIntent = Intent(context, TimeWidgetFloatConfigActivity::class.java).apply {
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+                putExtra(TimeWidgetConfigActivity.EXTRA_TEMPLATE, defaultTemplate)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_NO_ANIMATION
+            }
+            // 显式传零动画 ActivityOptions，禁止桌面叠加应用级页面切换动画
+            val cfgAnimOptions = ActivityOptions.makeCustomAnimation(context, 0, 0).toBundle()
+            views.setOnClickPendingIntent(
+                R.id.btn_time_config,
+                PendingIntent.getActivity(
+                    context,
+                    80000 + widgetId,
+                    cfgIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    cfgAnimOptions,
+                ),
+            )
         }
-        views.setOnClickPendingIntent(
-            R.id.time_widget_root,
-            WidgetRenderHelper.buildOpenAppPendingIntent(context, clickUri, 70000 + widgetId),
-        )
-        val cfgIntent = Intent(context, TimeWidgetFloatConfigActivity::class.java).apply {
-            putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
-            putExtra(TimeWidgetConfigActivity.EXTRA_TEMPLATE, defaultTemplate)
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                Intent.FLAG_ACTIVITY_NO_ANIMATION
-        }
-        views.setOnClickPendingIntent(
-            R.id.btn_time_config,
-            PendingIntent.getActivity(
-                context,
-                80000 + widgetId,
-                cfgIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            ),
-        )
 
         if (entry == null) {
             views.setViewVisibility(R.id.iv_ticket_paper_bg, View.GONE)
@@ -887,13 +1253,11 @@ internal object TimeWidgetRenderer {
 
         val metrics = computeLiveMetrics(entry, entry.optJSONObject("computed"), template, targetDaysOverride)
         val title = entry.optString("title", "重要日子")
-        val density = context.resources.displayMetrics.density.coerceIn(2.0f, 3.5f)
-        // 统一按当前皮肤深浅自适应右上角三点设置图标颜色，避免切换皮肤后残留错色
-        val isDarkSkin = skinId == "starry" || skinId == "photo" || skinId == "love_vinyl" || skinId == "milestone_odometer"
+        // 统一按当前皮肤深浅与顶带色自适应右上角纯三点设置图标颜色
         views.setInt(
             R.id.iv_time_config_icon,
             "setColorFilter",
-            if (isDarkSkin) Color.argb(215, 255, 250, 244) else Color.argb(175, Color.red(palette.ink), Color.green(palette.ink), Color.blue(palette.ink)),
+            resolveConfigIconTint(context, skinId, "lg", palette, appTheme),
         )
         views.setViewVisibility(R.id.group_empty, View.GONE)
 
@@ -904,12 +1268,6 @@ internal object TimeWidgetRenderer {
             views.setViewVisibility(R.id.iv_time_tape, View.GONE)
             views.setInt(R.id.time_widget_root, "setBackgroundResource", android.R.color.transparent)
             views.setViewVisibility(R.id.iv_ticket_paper_bg, View.VISIBLE)
-            val isDarkArt = skinId == "love_vinyl" || skinId == "milestone_odometer"
-            views.setInt(
-                R.id.iv_time_config_icon,
-                "setColorFilter",
-                if (isDarkArt) Color.argb(215, 255, 250, 244) else Color.argb(175, 52, 34, 29),
-            )
             applySpecialArtBitmap(
                 context = context,
                 views = views,
@@ -921,6 +1279,9 @@ internal object TimeWidgetRenderer {
                 displayFormat = displayFormat,
                 entry = entry,
                 familyMembers = familyMembers,
+                canvasWidth = artCanvasWidth,
+                canvasHeight = artCanvasHeight,
+                hideConfigBtn = !showBtn,
             )
             return
         }
@@ -929,7 +1290,12 @@ internal object TimeWidgetRenderer {
         views.setViewVisibility(R.id.iv_ticket_paper_bg, View.GONE)
         views.setViewVisibility(R.id.group_large_standard, View.VISIBLE)
         views.setInt(R.id.time_widget_root, "setBackgroundResource", palette.bgResId)
-        if (photoUri != null) {
+        if (previewMode && photoBitmap != null) {
+            views.setViewVisibility(R.id.iv_time_bg_photo, View.VISIBLE)
+            views.setImageViewBitmap(R.id.iv_time_bg_photo, photoBitmap)
+            views.setViewVisibility(R.id.v_time_photo_scrim, View.VISIBLE)
+            views.setInt(R.id.v_time_photo_scrim, "setImageAlpha", (scrimOpacity * 255f).roundToInt().coerceIn(38, 220))
+        } else if (photoUri != null) {
             views.setViewVisibility(R.id.iv_time_bg_photo, View.VISIBLE)
             views.setImageViewUri(R.id.iv_time_bg_photo, photoUri)
             views.setViewVisibility(R.id.v_time_photo_scrim, View.VISIBLE)
@@ -950,6 +1316,7 @@ internal object TimeWidgetRenderer {
         val m2 = memberIds?.optString(1)?.let { WidgetRenderHelper.findMember(familyMembers, it) }
         if (template == "love" && m1 != null) {
             views.setViewVisibility(R.id.iv_lg_avatar1, View.VISIBLE)
+            // 头像由 WidgetAvatarHelper.bitmapCache 共享管理，严禁纳入 ownedBitmaps 回收
             views.setImageViewBitmap(R.id.iv_lg_avatar1, WidgetAvatarHelper.createAvatarBitmap(context, m1, 44, circleCrop = true))
         } else {
             views.setViewVisibility(R.id.iv_lg_avatar1, View.GONE)
@@ -968,9 +1335,11 @@ internal object TimeWidgetRenderer {
         views.setTextColor(R.id.tv_lg_title, palette.ink)
         views.setTextViewText(R.id.tv_lg_dir, metrics.directionLabel)
         views.setTextColor(R.id.tv_lg_dir, palette.accent)
-        views.setImageViewBitmap(
+        setTrackedBitmap(
+            views,
             R.id.iv_lg_num,
             renderDisplayNumberBitmap(context, "${metrics.primaryDays}", palette.ink, (88 * density).roundToInt()),
+            ownedBitmaps,
         )
         views.setTextColor(R.id.tv_lg_unit, palette.accent)
         val subTxt = when {
@@ -988,7 +1357,7 @@ internal object TimeWidgetRenderer {
         }
         if (ratio != null) {
             views.setViewVisibility(R.id.iv_lg_bar, View.VISIBLE)
-            views.setImageViewBitmap(R.id.iv_lg_bar, renderProgressBarBitmap(ratio, palette.track, palette.accent))
+            setTrackedBitmap(views, R.id.iv_lg_bar, renderProgressBarBitmap(ratio, palette.track, palette.accent), ownedBitmaps)
             val pct = String.format(Locale.US, "%.1f%%", ratio * 100f)
             val leftTxt = if (template == "milestone") "已完成 $pct" else "距 ${metrics.nextMilestoneTarget} 天 · $pct"
             val rightTxt = if (template == "milestone") {
@@ -1007,11 +1376,9 @@ internal object TimeWidgetRenderer {
         views.setTextColor(R.id.tv_lg_foot_right, palette.ink2)
     }
 
-    /** 构造并下发四大专属艺术主题（情书邮戳 / 黑胶情歌 / 复古撕页日历 / 机械里程表）全幅高清 PNG。 */
-    private fun applySpecialArtBitmap(
+    /** 构造四大专属艺术主题的数据快照（桌面缓存下发与纯内存预览共用，确保字段 100% 一致）。 */
+    private fun buildSpecialArtPayload(
         context: Context,
-        views: RemoteViews,
-        widgetId: Int,
         sizeMode: String,
         skinId: String,
         title: String,
@@ -1019,7 +1386,10 @@ internal object TimeWidgetRenderer {
         displayFormat: String,
         entry: JSONObject,
         familyMembers: JSONArray?,
-    ) {
+        canvasWidth: Int = 0,
+        canvasHeight: Int = 0,
+        hideConfigBtn: Boolean = false,
+    ): TimeSpecialThemeRenderer.Payload {
         val memberIds = entry.optJSONArray("memberIds")
         val m1 = memberIds?.optString(0)?.let { WidgetRenderHelper.findMember(familyMembers, it) }
         val m2 = memberIds?.optString(1)?.let { WidgetRenderHelper.findMember(familyMembers, it) }
@@ -1037,7 +1407,7 @@ internal object TimeWidgetRenderer {
             m.nextMilestoneTarget > 0 -> m.nextMilestoneProgress.coerceIn(0f, 1f)
             else -> 0f
         }
-        val payload = TimeSpecialThemeRenderer.Payload(
+        return TimeSpecialThemeRenderer.Payload(
             skinId = skinId,
             sizeMode = sizeMode,
             title = title,
@@ -1061,6 +1431,40 @@ internal object TimeWidgetRenderer {
             avatar2 = av2,
             avatarFingerprint = if (needAvatars) TimeSpecialThemeRenderer.buildAvatarFingerprint(m1, m2) else "",
             displayTypeface = displayTypeface(context),
+            canvasWidth = canvasWidth,
+            canvasHeight = canvasHeight,
+            hideConfigBtn = hideConfigBtn,
+        )
+    }
+
+    /** 构造并下发四大专属艺术主题（情书邮戳 / 黑胶情歌 / 复古撕页日历 / 机械里程表）全幅高清 PNG。 */
+    private fun applySpecialArtBitmap(
+        context: Context,
+        views: RemoteViews,
+        widgetId: Int,
+        sizeMode: String,
+        skinId: String,
+        title: String,
+        m: LiveMetrics,
+        displayFormat: String,
+        entry: JSONObject,
+        familyMembers: JSONArray?,
+        canvasWidth: Int = 0,
+        canvasHeight: Int = 0,
+        hideConfigBtn: Boolean = false,
+    ) {
+        val payload = buildSpecialArtPayload(
+            context = context,
+            sizeMode = sizeMode,
+            skinId = skinId,
+            title = title,
+            m = m,
+            displayFormat = displayFormat,
+            entry = entry,
+            familyMembers = familyMembers,
+            canvasWidth = canvasWidth,
+            canvasHeight = canvasHeight,
+            hideConfigBtn = hideConfigBtn,
         )
         val uri = TimeSpecialThemeRenderer.getOrCreateArtUri(
             context = context,
@@ -1074,6 +1478,7 @@ internal object TimeWidgetRenderer {
         } else {
             views.setImageViewBitmap(R.id.iv_ticket_paper_bg, TimeSpecialThemeRenderer.renderBitmap(payload))
         }
+        // 注意：payload.avatar1/avatar2 由 WidgetAvatarHelper.bitmapCache 共享管理，严禁外部回收！
     }
 
     private fun bindLove(
@@ -1087,6 +1492,7 @@ internal object TimeWidgetRenderer {
         displayFormat: String,
         entry: JSONObject,
         familyMembers: JSONArray?,
+        ownedBitmaps: MutableList<Bitmap>? = null,
     ) {
         views.setViewVisibility(R.id.group_love, View.VISIBLE)
         val memberIds = entry.optJSONArray("memberIds")
@@ -1097,6 +1503,7 @@ internal object TimeWidgetRenderer {
 
         if (m1 != null) {
             views.setViewVisibility(R.id.iv_love_avatar1, View.VISIBLE)
+            // 头像由 WidgetAvatarHelper.bitmapCache 共享管理，严禁纳入 ownedBitmaps 回收
             views.setImageViewBitmap(
                 R.id.iv_love_avatar1,
                 WidgetAvatarHelper.createAvatarBitmap(context, m1, avatarDp, circleCrop = true),
@@ -1140,9 +1547,11 @@ internal object TimeWidgetRenderer {
             views.setViewVisibility(R.id.tv_love_sub, View.GONE)
         }
 
-        views.setImageViewBitmap(
+        setTrackedBitmap(
+            views,
             R.id.iv_love_num,
             renderDisplayNumberBitmap(context, "${m.primaryDays}", p.ink, (42 * density).roundToInt()),
+            ownedBitmaps,
         )
         views.setTextColor(R.id.tv_love_unit, p.accent)
 
@@ -1155,7 +1564,8 @@ internal object TimeWidgetRenderer {
             val topPill = formatLoveTopPill(entry)
             if (topPill.isNotEmpty()) {
                 views.setViewVisibility(R.id.iv_love_since_pill, View.VISIBLE)
-                views.setImageViewBitmap(
+                setTrackedBitmap(
+                    views,
                     R.id.iv_love_since_pill,
                     renderTextPillBitmap(
                         text = topPill,
@@ -1166,6 +1576,7 @@ internal object TimeWidgetRenderer {
                         padHDp = 8f,
                         density = density,
                     ),
+                    ownedBitmaps,
                 )
             } else {
                 views.setViewVisibility(R.id.iv_love_since_pill, View.GONE)
@@ -1174,7 +1585,8 @@ internal object TimeWidgetRenderer {
             // 中右：正数纪念日显示「下个里程碑」；循环/倒数日显示「下次日期 / 目标日期」，避免留白与重复
             if (hasMilestone) {
                 views.setViewVisibility(R.id.iv_love_milestone_card, View.VISIBLE)
-                views.setImageViewBitmap(
+                setTrackedBitmap(
+                    views,
                     R.id.iv_love_milestone_card,
                     renderTwoLineCardBitmap(
                         topText = "下个里程碑 · ${m.nextMilestoneTarget}天",
@@ -1185,14 +1597,17 @@ internal object TimeWidgetRenderer {
                         heightDp = 48f,
                         density = density,
                     ),
+                    ownedBitmaps,
                 )
 
                 // 底行：仅存在阶梯进度条时展示
                 views.setViewVisibility(R.id.iv_love_bar, View.VISIBLE)
                 views.setViewVisibility(R.id.row_love_footer, View.VISIBLE)
-                views.setImageViewBitmap(
+                setTrackedBitmap(
+                    views,
                     R.id.iv_love_bar,
                     renderProgressBarBitmap(m.nextMilestoneProgress, p.track, p.accent),
+                    ownedBitmaps,
                 )
                 val pct = String.format(Locale.US, "%.1f%%", m.nextMilestoneProgress * 100f)
                 views.setTextViewText(R.id.tv_love_progress_pct, "距 ${m.nextMilestoneTarget} 天 · $pct")
@@ -1205,7 +1620,8 @@ internal object TimeWidgetRenderer {
             } else {
                 if (m.targetDate.isNotEmpty()) {
                     views.setViewVisibility(R.id.iv_love_milestone_card, View.VISIBLE)
-                    views.setImageViewBitmap(
+                    setTrackedBitmap(
+                        views,
                         R.id.iv_love_milestone_card,
                         renderTwoLineCardBitmap(
                             topText = if (repeatRule != "none") "下次日期" else "目标日期",
@@ -1216,6 +1632,7 @@ internal object TimeWidgetRenderer {
                             heightDp = 48f,
                             density = density,
                         ),
+                        ownedBitmaps,
                     )
                 } else {
                     views.setViewVisibility(R.id.iv_love_milestone_card, View.GONE)
@@ -1232,6 +1649,9 @@ internal object TimeWidgetRenderer {
             } else {
                 views.setViewVisibility(R.id.tv_love_next_sq, View.GONE)
             }
+            // 方卡补齐方向词（已经 / 还有 / 就是今天），让正数与倒数一目了然
+            views.setTextViewText(R.id.tv_love_dir_sq, m.directionLabel)
+            views.setTextColor(R.id.tv_love_dir_sq, p.accent)
         }
     }
 
@@ -1245,6 +1665,7 @@ internal object TimeWidgetRenderer {
         m: LiveMetrics,
         displayFormat: String,
         entry: JSONObject,
+        ownedBitmaps: MutableList<Bitmap>? = null,
     ) {
         views.setViewVisibility(R.id.group_journal, View.VISIBLE)
         views.setTextViewText(R.id.tv_journal_title, title)
@@ -1260,9 +1681,32 @@ internal object TimeWidgetRenderer {
         views.setTextViewText(R.id.tv_journal_date, dateText)
         views.setTextColor(R.id.tv_journal_date, p.ink2)
 
-        views.setImageViewBitmap(
+        // 宽卡左侧补充农历或年月日跨度副信息，避免左栏偏空
+        if (isWide) {
+            val lunarLabel = if (entry.optString("calendarType", "solar") == "lunar") {
+                formatLoveTopPill(entry)
+            } else {
+                ""
+            }
+            val subInfo = when {
+                lunarLabel.isNotEmpty() && lunarLabel != dateText -> lunarLabel
+                displayFormat != "ymd" && m.ymdText.isNotEmpty() && m.ymdText.replace(" ", "") != "${m.primaryDays}天" && m.ymdText != dateText -> m.ymdText
+                else -> ""
+            }
+            if (subInfo.isNotEmpty()) {
+                views.setViewVisibility(R.id.tv_journal_sub, View.VISIBLE)
+                views.setTextViewText(R.id.tv_journal_sub, subInfo)
+                views.setTextColor(R.id.tv_journal_sub, p.ink2)
+            } else {
+                views.setViewVisibility(R.id.tv_journal_sub, View.GONE)
+            }
+        }
+
+        setTrackedBitmap(
+            views,
             R.id.iv_journal_num,
             renderDisplayNumberBitmap(context, "${m.primaryDays}", p.ink, ((if (isWide) 60 else 50) * density).roundToInt()),
+            ownedBitmaps,
         )
         views.setTextColor(R.id.tv_journal_unit, p.accent)
     }
@@ -1276,6 +1720,7 @@ internal object TimeWidgetRenderer {
         title: String,
         m: LiveMetrics,
         entry: JSONObject,
+        ownedBitmaps: MutableList<Bitmap>? = null,
     ) {
         views.setViewVisibility(R.id.group_milestone, View.VISIBLE)
         val progress = (m.progressRatio ?: 0.0).coerceIn(0.0, 1.0).toFloat()
@@ -1287,7 +1732,8 @@ internal object TimeWidgetRenderer {
 
         if (isWide) {
             // 顶右百分比胶囊
-            views.setImageViewBitmap(
+            setTrackedBitmap(
+                views,
                 R.id.iv_ms_pct_pill,
                 renderTextPillBitmap(
                     text = if (progress >= 1f) "已达成 100%" else "已完成 $pctStr",
@@ -1298,14 +1744,17 @@ internal object TimeWidgetRenderer {
                     padHDp = 10f,
                     density = density,
                 ),
+                ownedBitmaps,
             )
             // 中左状态紧贴大数字正上方（消除底部孤立的「还剩」）
             views.setTextViewText(R.id.tv_ms_dir, m.directionLabel)
             views.setTextColor(R.id.tv_ms_dir, p.accent)
             views.setTextColor(R.id.tv_ms_unit, p.accent)
-            views.setImageViewBitmap(
+            setTrackedBitmap(
+                views,
                 R.id.iv_ms_num,
                 renderDisplayNumberBitmap(context, "${m.primaryDays}", p.ink, (48 * density).roundToInt()),
+                ownedBitmaps,
             )
             // 中右「已走 X 天 / 共 Y 天」小卡（消除「基准」与截断）
             val elapsedTop = if (m.milestoneElapsedDays > 0) {
@@ -1313,7 +1762,8 @@ internal object TimeWidgetRenderer {
             } else {
                 "尚未开始"
             }
-            views.setImageViewBitmap(
+            setTrackedBitmap(
+                views,
                 R.id.iv_ms_summary_card,
                 renderTwoLineCardBitmap(
                     topText = elapsedTop,
@@ -1324,11 +1774,14 @@ internal object TimeWidgetRenderer {
                     heightDp = 48f,
                     density = density,
                 ),
+                ownedBitmaps,
             )
             // 底行全宽进度条 + 起止日期
-            views.setImageViewBitmap(
+            setTrackedBitmap(
+                views,
                 R.id.iv_ms_bar,
                 renderProgressBarBitmap(progress, p.track, p.accent),
+                ownedBitmaps,
             )
             views.setTextViewText(R.id.tv_ms_base, if (anchorDate.isNotEmpty()) "$anchorDate 起" else "")
             views.setTextColor(R.id.tv_ms_base, p.ink2)
@@ -1337,9 +1790,11 @@ internal object TimeWidgetRenderer {
         } else {
             views.setTextColor(R.id.tv_ms_pct, p.accent)
             views.setTextViewText(R.id.tv_ms_pct, if (progress >= 1f) "已达成 100%" else "已完成 $pctStr")
-            views.setImageViewBitmap(
+            setTrackedBitmap(
+                views,
                 R.id.iv_ms_ring,
                 renderProgressRingBitmap(context, "${m.primaryDays}", progress, p.track, p.accent, p.ink),
+                ownedBitmaps,
             )
         }
     }
@@ -1356,6 +1811,8 @@ internal object TimeWidgetRenderer {
         m: LiveMetrics,
         entry: JSONObject,
         boundEntryId: String,
+        previewMode: Boolean = false,
+        ownedBitmaps: MutableList<Bitmap>? = null,
     ) {
         val rawLoc = entry.optString("locationNote", "").trim()
         val hasRoute = rawLoc.contains("⇄")
@@ -1440,7 +1897,7 @@ internal object TimeWidgetRenderer {
             // 顶带文字已由票纸底图 Canvas 与小飞机共用同一中线精准直画，此处仅清空避免重影
             views.setTextViewText(R.id.tv_bp_brand, "")
             views.setTextViewText(R.id.tv_bp_stub_top, "")
-            views.setTextViewText(R.id.tv_bp_from_code, cityAirportCode(fromStation, "DEP"))
+            views.setTextViewText(R.id.tv_bp_from_code, cityAirportCode(fromStation, "出发"))
             views.setTextViewText(R.id.tv_bp_from, fromStation)
             views.setTextViewTextSize(R.id.tv_bp_from, TypedValue.COMPLEX_UNIT_SP, stationSp)
 
@@ -1448,8 +1905,8 @@ internal object TimeWidgetRenderer {
                 views.setViewVisibility(R.id.box_bp_route, View.VISIBLE)
                 views.setViewVisibility(R.id.box_bp_to, View.VISIBLE)
                 views.setTextViewText(R.id.tv_bp_flight, trainTag)
-                views.setImageViewBitmap(R.id.iv_bp_route, renderFlightRouteBitmap(p.accent, density))
-                views.setTextViewText(R.id.tv_bp_to_code, cityAirportCode(toStation, "ARR"))
+                setTrackedBitmap(views, R.id.iv_bp_route, renderFlightRouteBitmap(p.accent, density, widthDp = 42f), ownedBitmaps)
+                views.setTextViewText(R.id.tv_bp_to_code, cityAirportCode(toStation, "抵达"))
                 views.setTextViewText(R.id.tv_bp_to, toStation)
                 views.setTextViewTextSize(R.id.tv_bp_to, TypedValue.COMPLEX_UNIT_SP, stationSp)
             } else {
@@ -1462,20 +1919,75 @@ internal object TimeWidgetRenderer {
             views.setTextViewText(R.id.tv_bp_seat, if (customSeat.isNotEmpty()) customSeat else "头等舱 05A")
 
             views.setTextViewText(R.id.tv_bp_dir, m.directionLabel)
-            views.setImageViewBitmap(
+            setTrackedBitmap(
+                views,
                 R.id.iv_bp_num,
                 renderDisplayNumberBitmap(context, "${m.primaryDays}", p.ink, (38 * density).roundToInt()),
+                ownedBitmaps,
             )
             views.setTextColor(R.id.tv_bp_unit, p.accent)
-            views.setImageViewBitmap(
+            setTrackedBitmap(
+                views,
                 R.id.iv_bp_btn_bg,
                 renderRoundedPillBitmap(240, 72, p.badgeBg, 36f),
+                ownedBitmaps,
             )
             views.setTextViewText(R.id.tv_bp_btn, TimeWidgetContract.meetingActionLabel(m.directionLabel))
-            views.setOnClickPendingIntent(
-                R.id.btn_bp_meeting_confirm,
-                WidgetRenderHelper.buildOpenAppPendingIntent(context, confirmUri, 87000 + widgetId),
+            if (!previewMode) {
+                views.setOnClickPendingIntent(
+                    R.id.btn_bp_meeting_confirm,
+                    WidgetRenderHelper.buildOpenAppPendingIntent(context, confirmUri, 87000 + widgetId),
+                )
+            }
+            return
+        }
+
+        // ── 分支 A1：方卡（2×2）+ 登机牌 → 专属紧凑登机牌版面（严格隔离 18.5% 深蓝顶带与 81.5% 白底主体） ──
+        if (!isWide && isBoarding) {
+            views.setViewVisibility(R.id.group_boarding_pass_sq, View.VISIBLE)
+            val sqStationSp = when {
+                maxCityLen <= 2 -> 15f
+                maxCityLen == 3 -> 13f
+                else -> 11.5f
+            }
+            views.setTextViewText(R.id.tv_bpsq_from, fromStation)
+            views.setTextViewTextSize(R.id.tv_bpsq_from, TypedValue.COMPLEX_UNIT_SP, sqStationSp)
+            if (hasRoute && toStation.isNotEmpty()) {
+                views.setViewVisibility(R.id.iv_bpsq_route, View.VISIBLE)
+                views.setViewVisibility(R.id.tv_bpsq_to, View.VISIBLE)
+                setTrackedBitmap(
+                    views,
+                    R.id.iv_bpsq_route,
+                    renderFlightRouteBitmap(p.accent, density, widthDp = 34f),
+                    ownedBitmaps,
+                )
+                views.setTextViewText(R.id.tv_bpsq_to, toStation)
+                views.setTextViewTextSize(R.id.tv_bpsq_to, TypedValue.COMPLEX_UNIT_SP, sqStationSp)
+            } else {
+                views.setViewVisibility(R.id.iv_bpsq_route, View.GONE)
+                views.setViewVisibility(R.id.tv_bpsq_to, View.GONE)
+            }
+            views.setTextViewText(R.id.tv_bpsq_dir, m.directionLabel)
+            setTrackedBitmap(
+                views,
+                R.id.iv_bpsq_num,
+                renderDisplayNumberBitmap(context, "${m.primaryDays}", p.ink, (38 * density).roundToInt()),
+                ownedBitmaps,
             )
+            views.setTextColor(R.id.tv_bpsq_unit, p.accent)
+            setTrackedBitmap(
+                views,
+                R.id.iv_bpsq_btn_bg,
+                renderRoundedPillBitmap(240, 56, p.badgeBg, 28f),
+                ownedBitmaps,
+            )
+            views.setTextViewText(R.id.tv_bpsq_btn, TimeWidgetContract.meetingActionLabel(m.directionLabel))
+            if (!previewMode) {
+                views.setOnClickPendingIntent(
+                    R.id.btn_bpsq_meeting_confirm,
+                    WidgetRenderHelper.buildOpenAppPendingIntent(context, confirmUri, 87500 + widgetId),
+                )
+            }
             return
         }
 
@@ -1523,13 +2035,15 @@ internal object TimeWidgetRenderer {
                 views.setViewVisibility(R.id.tv_train_to, View.VISIBLE)
                 views.setTextViewText(R.id.tv_train_no, trainTag)
                 views.setTextColor(R.id.tv_train_no, p.accent)
-                views.setImageViewBitmap(
+                setTrackedBitmap(
+                    views,
                     R.id.iv_train_arrow,
                     if (isBoarding) {
-                        renderFlightRouteBitmap(p.accent, density)
+                        renderFlightRouteBitmap(p.accent, density, widthDp = 44f)
                     } else {
                         renderRailwayArrowBitmap(p.ink, density)
                     },
+                    ownedBitmaps,
                 )
                 views.setTextViewText(R.id.tv_train_to, toStation)
                 views.setTextViewTextSize(R.id.tv_train_to, TypedValue.COMPLEX_UNIT_SP, stationSp)
@@ -1541,9 +2055,11 @@ internal object TimeWidgetRenderer {
 
             views.setTextViewText(R.id.tv_train_dir, m.directionLabel)
             views.setTextColor(R.id.tv_train_dir, p.ink2)
-            views.setImageViewBitmap(
+            setTrackedBitmap(
+                views,
                 R.id.iv_train_num,
                 renderDisplayNumberBitmap(context, "${m.primaryDays}", p.ink, (44 * density).roundToInt()),
+                ownedBitmaps,
             )
             views.setTextColor(R.id.tv_train_unit, p.accent)
 
@@ -1572,16 +2088,20 @@ internal object TimeWidgetRenderer {
             views.setTextColor(R.id.tv_train_seat, p.ink2)
 
             val actionText = TimeWidgetContract.meetingActionLabel(m.directionLabel)
-            views.setImageViewBitmap(
+            setTrackedBitmap(
+                views,
                 R.id.iv_train_btn_bg,
                 renderRoundedPillBitmap(240, 72, p.badgeBg, 36f),
+                ownedBitmaps,
             )
             views.setTextViewText(R.id.tv_train_btn, actionText)
             views.setTextColor(R.id.tv_train_btn, p.badgeText)
-            views.setOnClickPendingIntent(
-                R.id.btn_train_meeting_confirm,
-                WidgetRenderHelper.buildOpenAppPendingIntent(context, confirmUri, 86000 + widgetId),
-            )
+            if (!previewMode) {
+                views.setOnClickPendingIntent(
+                    R.id.btn_train_meeting_confirm,
+                    WidgetRenderHelper.buildOpenAppPendingIntent(context, confirmUri, 86000 + widgetId),
+                )
+            }
             return
         }
 
@@ -1590,9 +2110,11 @@ internal object TimeWidgetRenderer {
         views.setTextViewText(R.id.tv_ticket_tag, trainTag)
         views.setTextColor(R.id.tv_ticket_tag, if (!isWide && isBoarding) Color.WHITE else p.accent)
 
-        views.setImageViewBitmap(
+        setTrackedBitmap(
+            views,
             R.id.iv_ticket_num,
             renderDisplayNumberBitmap(context, "${m.primaryDays}", p.ink, ((if (isWide) 44 else 46) * density).roundToInt()),
+            ownedBitmaps,
         )
         views.setTextColor(R.id.tv_ticket_unit, p.accent)
 
@@ -1612,9 +2134,11 @@ internal object TimeWidgetRenderer {
             if (hasRoute && toStation.isNotEmpty()) {
                 views.setViewVisibility(R.id.box_ticket_arrow, View.VISIBLE)
                 views.setViewVisibility(R.id.tv_ticket_to, View.VISIBLE)
-                views.setImageViewBitmap(
+                setTrackedBitmap(
+                    views,
                     R.id.iv_ticket_arrow,
                     renderRailwayArrowBitmap(p.accent, density),
+                    ownedBitmaps,
                 )
                 views.setTextViewText(R.id.tv_ticket_to, toStation)
                 views.setTextViewTextSize(R.id.tv_ticket_to, TypedValue.COMPLEX_UNIT_SP, stationSp)
@@ -1633,21 +2157,25 @@ internal object TimeWidgetRenderer {
         } else {
             views.setTextViewText(
                 R.id.tv_ticket_route,
-                if (hasRoute && toStation.isNotEmpty()) "$fromStation · $toStation" else fromStation,
+                if (hasRoute && toStation.isNotEmpty()) "$fromStation → $toStation" else fromStation,
             )
             views.setTextColor(R.id.tv_ticket_route, p.ink)
         }
 
-        views.setImageViewBitmap(
+        setTrackedBitmap(
+            views,
             R.id.iv_ticket_btn_bg,
-            renderRoundedPillBitmap(240, 72, p.badgeBg, 36f),
+            renderRoundedPillBitmap(240, if (isWide) 72 else 58, p.badgeBg, if (isWide) 36f else 29f),
+            ownedBitmaps,
         )
         views.setTextViewText(R.id.tv_ticket_btn, TimeWidgetContract.meetingActionLabel(m.directionLabel))
         views.setTextColor(R.id.tv_ticket_btn, p.badgeText)
-        views.setOnClickPendingIntent(
-            R.id.btn_time_meeting_confirm,
-            WidgetRenderHelper.buildOpenAppPendingIntent(context, confirmUri, 85000 + widgetId),
-        )
+        if (!previewMode) {
+            views.setOnClickPendingIntent(
+                R.id.btn_time_meeting_confirm,
+                WidgetRenderHelper.buildOpenAppPendingIntent(context, confirmUri, 85000 + widgetId),
+            )
+        }
     }
 
     /**
@@ -1719,8 +2247,8 @@ internal object TimeWidgetRenderer {
             canvas.drawRect(0f, h - 26f, w.toFloat(), h.toFloat(), barP)
 
             if (isWide && !isEmpty) {
-                // 顶右复古红线圆形「爱」印章（移至顶行偏右，不再压在「距离重逢」正上方）
-                val cx = w - 122f
+                // 顶右复古红线圆形「爱」印章（随 28dp 贴角三点图标瘦身后右移归位，视觉自然平衡）
+                val cx = w - 68f
                 val cy = 44f
                 val sr = 20f
                 canvas.drawCircle(
@@ -1759,6 +2287,33 @@ internal object TimeWidgetRenderer {
                     }
                     bx += bw
                 }
+            } else if (!isWide && !isEmpty) {
+                // 2×2 老式红票：底带上方居中迷你 Code 128 条码 + 底带小字「爱意专列」
+                val unit = 1.6f
+                val totalBcW = CODE128_5201314.sumOf { (it - '0') } * unit
+                var bx = (w - totalBcW) / 2f
+                val byTop = h - 26f - 6f - 18f
+                val byBot = byTop + 18f
+                val bcP = Paint().apply {
+                    color = Color.argb(190, 35, 16, 14)
+                    style = Paint.Style.FILL
+                    isAntiAlias = false
+                }
+                for (i in CODE128_5201314.indices) {
+                    val bw = (CODE128_5201314[i] - '0') * unit
+                    if (i % 2 == 0) {
+                        canvas.drawRect(bx, byTop, bx + bw, byBot, bcP)
+                    }
+                    bx += bw
+                }
+                val bandTextP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(235, 255, 245, 242)
+                    textSize = 15f
+                    textAlign = Paint.Align.CENTER
+                    isFakeBoldText = true
+                }
+                val bfm = bandTextP.fontMetrics
+                canvas.drawText("爱意专列", w / 2f, h - 13f - (bfm.ascent + bfm.descent) / 2f, bandTextP)
             }
         } else if (skinId == "ticket_modern") {
             val stripeP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(18, 18, 92, 148) }
@@ -1802,6 +2357,16 @@ internal object TimeWidgetRenderer {
                         }
                     }
                 }
+            } else if (!isWide && !isEmpty) {
+                // 2×2 新式蓝票：湖蓝底带居中纯白小字「重逢检票」
+                val bandTextP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(242, 255, 255, 255)
+                    textSize = 15f
+                    textAlign = Paint.Align.CENTER
+                    isFakeBoldText = true
+                }
+                val bfm = bandTextP.fontMetrics
+                canvas.drawText("重逢检票", w / 2f, h - bandH / 2f - (bfm.ascent + bfm.descent) / 2f, bandTextP)
             }
         } else if (skinId == "ticket_boarding") {
             // 真·登机牌：航空深海蓝渐变顶带 + 香槟金细线 + 67%/33% 撕联虚线 + 上下小缺口 + 主联底部无白底 Code 128 条形码
@@ -1872,6 +2437,46 @@ internal object TimeWidgetRenderer {
                 var bx = 36f
                 val byTop = h - 14f - 28f
                 val byBot = byTop + 28f
+                for (i in CODE128_5201314.indices) {
+                    val bw = (CODE128_5201314[i] - '0') * unit
+                    if (i % 2 == 0) {
+                        canvas.drawRect(bx, byTop, bx + bw, byBot, bcP)
+                    }
+                    bx += bw
+                }
+            } else if (!isWide && !isEmpty) {
+                // 2×2 登机牌：深海蓝顶带居中直画纯白小飞机 + 航班号；底部淡虚线 + 居中迷你 Code 128 条码
+                val headerCy = headerH * 0.50f
+                drawPlaneSilhouette(canvas, 38f, headerCy, 18f, Color.WHITE)
+                val headerTextP = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+                    color = Color.WHITE
+                    textSize = 22f
+                    isFakeBoldText = true
+                    letterSpacing = 0.04f
+                }
+                val hBounds = Rect()
+                val label = bpBrandText.ifEmpty { "CA520" }
+                headerTextP.getTextBounds(label, 0, label.length, hBounds)
+                val hBaseline = headerCy - (hBounds.top + hBounds.bottom) / 2f
+                canvas.drawText(label, 60f, hBaseline, headerTextP)
+
+                val dashP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(66, 19, 75, 132)
+                    strokeWidth = 1.8f
+                    pathEffect = DashPathEffect(floatArrayOf(7f, 6f), 0f)
+                }
+                canvas.drawLine(32f, h - 42f, w - 32f, h - 42f, dashP)
+
+                val unit = 1.65f
+                val totalBcW = CODE128_5201314.sumOf { (it - '0') } * unit
+                var bx = (w - totalBcW) / 2f
+                val byTop = h - 30f
+                val byBot = h - 12f
+                val bcP = Paint().apply {
+                    color = Color.argb(200, 13, 34, 56)
+                    style = Paint.Style.FILL
+                    isAntiAlias = false
+                }
                 for (i in CODE128_5201314.indices) {
                     val bw = (CODE128_5201314[i] - '0') * unit
                     if (i % 2 == 0) {
@@ -2262,8 +2867,8 @@ internal object TimeWidgetRenderer {
     }
 
     /** 绘制航空登机牌航线位图：虚线航迹 + 实心朝右小飞机剪影 + 虚线航迹。 */
-    private fun renderFlightRouteBitmap(color: Int, density: Float): Bitmap {
-        val w = (54f * density).roundToInt().coerceAtLeast(72)
+    private fun renderFlightRouteBitmap(color: Int, density: Float, widthDp: Float = 54f): Bitmap {
+        val w = (widthDp * density).roundToInt().coerceAtLeast(56)
         val h = (14f * density).roundToInt().coerceAtLeast(20)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
@@ -2451,7 +3056,7 @@ internal object TimeWidgetRenderer {
         bpStubTopText: String = "",
     ): Uri? = runCatching {
         val photoMtime = if (!photoPath.isNullOrEmpty()) File(photoPath).lastModified() else 0L
-        val sig = "v6|$skinId|$isWide|$isEmpty|${p.bgStart}|${p.bgEnd}|${p.border}|${photoPath.orEmpty()}|$photoMtime|${cropArr?.toString().orEmpty()}|$scrimOpacity|$bpBrandText|$bpStubTopText"
+        val sig = "v7|$skinId|$isWide|$isEmpty|${p.bgStart}|${p.bgEnd}|${p.border}|${photoPath.orEmpty()}|$photoMtime|${cropArr?.toString().orEmpty()}|$scrimOpacity|$bpBrandText|$bpStubTopText"
             .hashCode().toUInt().toString(16)
         val dir = File(context.cacheDir, "time_widgets").apply { if (!exists()) mkdirs() }
         val prefix = "paper_${widgetId}_${suffix}_"

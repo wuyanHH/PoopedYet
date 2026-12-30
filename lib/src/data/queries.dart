@@ -286,6 +286,18 @@ extension CalendarQueries on AppDatabase {
       vars.addAll(filter.pooperIds.map(Variable.withString));
     }
 
+    // ---- 记录状态 ----
+    switch (filter.status) {
+      case HistoryRecordStatus.all:
+        break;
+      case HistoryRecordStatus.done:
+        where.add('r.ended_at IS NOT NULL AND r.end_unknown = 0');
+      case HistoryRecordStatus.ongoing:
+        where.add('r.ended_at IS NULL AND r.end_unknown = 0');
+      case HistoryRecordStatus.endUnknown:
+        where.add('r.end_unknown = 1');
+    }
+
     // ---- 关键词 ----
     // 搜备注内容**和**屙屎人名字：用户想找"上周三那次吃火锅的记录"，
     // 也可能想找"阿狗的所有记录"，两种都该命中。
@@ -365,7 +377,12 @@ extension CalendarQueries on AppDatabase {
   }
   /// 当前所有"挂着的"记录（进行中或待确认），用于启动时扫一遍。
   ///
-  /// 返回时已顺便把超过 24 小时的收敛成 [PoopRecord.endUnknown] 落库。
+  /// 跨端保护原则（彻底杜绝跨端 LWW 反杀对方真实结束时间）：
+  /// 1. 仅对**本机默认成员**执行 24 小时超时自动收敛并写入 `sync_outbox`；
+  ///    绝不擅自改写他人（非默认成员）的记录并推上云；
+  /// 2. 自动收敛属于系统超时兜底，时间戳仅在原 `updatedAtMs` 上 `+1ms`（不推进到 24h 后的墙钟）：
+  ///    既能严格大于云端开屙时的旧时间戳，又必然小于对方几分钟后的真实结束时间，
+  ///    一旦真实结束时间到达，按 LWW 规则 100% 真实结束胜出。
   Future<List<RecordDetail>> settleStaleRecords({DateTime? now}) async {
     final at = now ?? DateTime.now();
 
@@ -375,11 +392,25 @@ extension CalendarQueries on AppDatabase {
           ))
         .get();
 
-    final toConverge = stale.where((r) => shouldAutoConverge(r, now: at)).toList();
+    final defaultPooper = await (select(poopers)
+          ..where((t) => t.isDefault.equals(true)))
+        .getSingleOrNull();
+    final defaultPooperId = defaultPooper?.id;
+
+    final toConverge = defaultPooperId == null
+        ? const <PoopRecord>[]
+        : stale
+            .where(
+              (r) =>
+                  r.pooperId == defaultPooperId &&
+                  shouldAutoConverge(r, now: at),
+            )
+            .toList();
     if (toConverge.isNotEmpty) {
       await transaction(() async {
         for (final rec in toConverge) {
-          final ts = nextUpdatedAtMs(rec.updatedAtMs);
+          // 低优先级兜底时间戳：紧贴原 updatedAtMs + 1ms，避免跨端反杀真实结束时间
+          final ts = rec.updatedAtMs + 1;
           await (update(poopRecords)..where((t) => t.id.equals(rec.id))).write(
             PoopRecordsCompanion(
               endUnknown: const Value(true),

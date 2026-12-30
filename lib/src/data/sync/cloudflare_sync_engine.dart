@@ -7,6 +7,7 @@ extension _CloudflareSyncEngine on SyncService {
     required SharedPreferences prefs,
     required CloudflareSyncConfig config,
     LocalWriteGuard? runLocalWrite,
+    bool includeTimeEntries = true,
   }) async {
     final client = CloudflareSyncClient(config: config);
     const backupService = BackupService();
@@ -190,14 +191,17 @@ extension _CloudflareSyncEngine on SyncService {
         await WidgetSyncManager.sync(db);
       }
 
-      // 独立同步时光手帐与无损原图（不影响旧版排便 v2 游标与兼容性）
-      final timeChanged = await const TimeSyncService().syncCloudflare(
-        db: db,
-        prefs: prefs,
-        config: config,
-        runLocalWrite: runLocalWrite,
-      );
-      if (timeChanged) localChanged = true;
+      // 仅在需要全量同步时拉取/上传时光手帐与无损原图；
+      // 后台小组件/通知栏/补推 Job 仅同步排便核心增量，确保数百毫秒内极速完成。
+      if (includeTimeEntries) {
+        final timeChanged = await const TimeSyncService().syncCloudflare(
+          db: db,
+          prefs: prefs,
+          config: config,
+          runLocalWrite: runLocalWrite,
+        );
+        if (timeChanged) localChanged = true;
+      }
 
       final summaryParts = <String>[];
       if (!pullStats.isNoop) summaryParts.add(pullStats.summary);

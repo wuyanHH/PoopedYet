@@ -139,6 +139,7 @@ class _CloudflareSyncPanelState extends ConsumerState<CloudflareSyncPanel> {
       );
       invalidateAllSyncDataProviders(ref);
       ref.invalidate(cloudflareSyncConfigProvider);
+      ref.invalidate(pendingSyncOutboxCountProvider);
     } finally {
       if (mounted) setState(() => _syncing = false);
     }
@@ -160,6 +161,8 @@ class _CloudflareSyncPanelState extends ConsumerState<CloudflareSyncPanel> {
   Widget build(BuildContext context) {
     final t = context.tokens;
     final cfg = ref.watch(cloudflareSyncConfigProvider);
+    final pendingOutboxCount =
+        ref.watch(pendingSyncOutboxCountProvider).value ?? 0;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -222,6 +225,39 @@ class _CloudflareSyncPanelState extends ConsumerState<CloudflareSyncPanel> {
                   Text(
                     cfg.lastSyncStatus!,
                     style: TextStyle(fontSize: 12, color: t.ink2),
+                  ),
+                ],
+                if (pendingOutboxCount > 0) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: t.brandSoft,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          LucideIcons.cloudUpload,
+                          size: 14,
+                          color: t.brandInk,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            '本地有 $pendingOutboxCount 项变更待上传，点击下方按钮可立即补传',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: t.brandInk,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
                 const SizedBox(height: 14),

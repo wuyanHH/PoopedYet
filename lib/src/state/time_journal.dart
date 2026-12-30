@@ -9,14 +9,13 @@ final timeEntriesProvider = StreamProvider<List<TimeEntry>>((ref) {
   return ref.watch(databaseProvider).watchAllTimeEntries();
 });
 
-/// 置顶英雄卡（无置顶时取第一条，列表为空返回 null）。
+/// 置顶英雄卡：仅返回用户显式开启了 `isPinned` 的第一条记录；未置顶时返回 `null`，不再强行抓第一条冒充置顶。
 final pinnedTimeEntryProvider = Provider<TimeEntry?>((ref) {
   final list = ref.watch(timeEntriesProvider).value ?? const <TimeEntry>[];
-  if (list.isEmpty) return null;
   for (final e in list) {
     if (e.isPinned) return e;
   }
-  return list.first;
+  return null;
 });
 
 /// 全局展示格式切换（仅影响时光手帐页实时预览：`days` / `ymd` / `dh`）。

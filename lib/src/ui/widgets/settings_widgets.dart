@@ -54,7 +54,7 @@ class SettingsScaffold extends StatelessWidget {
                     16,
                     viewInsetsBottom > 0
                         ? 10.0
-                        : (bottomInset > 0 ? 8.0 : 12.0),
+                        : (bottomInset > 0 ? 4.0 : 12.0),
                   ),
                   child: bottomBar,
                 ),
@@ -497,14 +497,27 @@ class SettingsSegmented<T> extends StatelessWidget {
       alignmentX = -1.0 + (2.0 * validIndex / (n - 1));
     }
 
-    // 根据最长字符长度自适应单个 tab 槽宽（非全宽模式下使用），确保 3 字及以上文案也绝不换行
-    final maxChars = options.fold<int>(
-      0,
-      (max, e) => e.$1.length > max ? e.$1.length : max,
+    // 通过 TextPainter 按当前真实字号缩放系数与文本方向逐项测量文案物理宽度，
+    // 彻底杜绝按字符数硬算在「4×2 宽幅」或系统大字号下超出滑块/容器边界。
+    final textScaler = MediaQuery.textScalerOf(context);
+    final textDirection = Directionality.of(context);
+    const measureStyle = TextStyle(
+      fontSize: 12,
+      fontWeight: FontWeight.w700,
+      letterSpacing: 0.3,
     );
-    final fixedItemWidth = maxChars <= 1
-        ? 36.0
-        : (maxChars == 2 ? 44.0 : (maxChars * 15.0 + 18.0));
+    var maxLabelWidth = 0.0;
+    for (final option in options) {
+      final tp = TextPainter(
+        text: TextSpan(text: option.$1, style: measureStyle),
+        maxLines: 1,
+        textDirection: textDirection,
+        textScaler: textScaler,
+      )..layout();
+      if (tp.width > maxLabelWidth) maxLabelWidth = tp.width;
+      tp.dispose();
+    }
+    final fixedItemWidth = (maxLabelWidth + 24.0).clamp(40.0, double.infinity);
 
     final isSurfaceTone = tone == SettingsSegmentedTone.surface;
     final selectedTextColor = isSurfaceTone ? t.brandInk : Colors.white;
@@ -585,7 +598,6 @@ class SettingsSegmented<T> extends StatelessWidget {
                                     .clamp(0.0, 1.0),
                               )
                             : null,
-                        scaleDownLabel: true,
                         width: null,
                         height: itemHeight,
                         onTap: () => onChanged(options[i].$2),
@@ -605,7 +617,6 @@ class SettingsSegmented<T> extends StatelessWidget {
                                   .clamp(0.0, 1.0),
                             )
                           : null,
-                      scaleDownLabel: false,
                       width: fixedItemWidth,
                       height: itemHeight,
                       onTap: () => onChanged(options[i].$2),
@@ -617,14 +628,18 @@ class SettingsSegmented<T> extends StatelessWidget {
       );
     }
 
-    // 防止在 Column(crossAxisAlignment: stretch) 或 ListView 等紧宽度容器中，
-    // 外层容器被强行拉满而文字 Row 仍按 fixedItemWidth 靠左导致滑块与文字错位。
+    // 同时兜底两种容器场景：
+    // 1. 父容器最大宽度小于自然宽度 → 自动切换为等宽 expanded 模式，绝不横向溢出；
+    // 2. 父容器为紧宽度且宽于自然宽度 → 自动撑满等分，避免滑块与文字错位。
     if (expanded) return buildTrack(true);
     final naturalWidth = fixedItemWidth * n + _padding * 2;
     return LayoutBuilder(
       builder: (_, constraints) {
-        final effectiveExpanded =
-            constraints.hasTightWidth && constraints.maxWidth > naturalWidth + 1.0;
+        final exceedsMax = constraints.maxWidth.isFinite &&
+            constraints.maxWidth < naturalWidth - 0.5;
+        final fillsTight = constraints.hasTightWidth &&
+            constraints.maxWidth > naturalWidth + 1.0;
+        final effectiveExpanded = exceedsMax || fillsTight;
         return buildTrack(effectiveExpanded);
       },
     );
@@ -638,7 +653,6 @@ class _SettingsSegmentedItem extends StatelessWidget {
     required this.selected,
     required this.selectedTextColor,
     required this.textColorOverride,
-    required this.scaleDownLabel,
     required this.width,
     required this.height,
     required this.onTap,
@@ -650,9 +664,6 @@ class _SettingsSegmentedItem extends StatelessWidget {
 
   /// 当由外部连续进度驱动时直接传入实时插值色，确保文字与滑块 1:1 同步渐变。
   final Color? textColorOverride;
-
-  /// 全宽模式下允许文字等比微缩，防止系统超大字号下裁切。
-  final bool scaleDownLabel;
 
   final double? width;
   final double height;
@@ -667,17 +678,19 @@ class _SettingsSegmentedItem extends StatelessWidget {
       letterSpacing: 0.3,
     );
 
-    final rawText = Text(
-      label,
-      maxLines: 1,
-      softWrap: false,
+    // 无论是否全宽模式，一律使用 FittedBox(scaleDown) 兜底，
+    // 彻底杜绝系统大字号或窄屏容器下文字超出单个 Tab 滑块。
+    final labelWidget = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          label,
+          maxLines: 1,
+          softWrap: false,
+        ),
+      ),
     );
-    final labelWidget = scaleDownLabel
-        ? Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2),
-            child: FittedBox(fit: BoxFit.scaleDown, child: rawText),
-          )
-        : rawText;
 
     return PressScaleTap(
       onTap: onTap,

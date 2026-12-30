@@ -77,9 +77,9 @@ class SheetShell extends StatelessWidget {
     final maxSheetHeight =
         (availableHeight * maxHeightFactor).clamp(180.0, availableHeight);
 
-    // 底部安全间距：键盘弹起时由外层 padding 统一避让，键盘未弹起时给系统手势横条留出舒适间距
+    // 底部安全间距：键盘弹起时由外层 padding 统一避让，键盘未弹起时仅给系统手势横条留出紧凑舒适间距
     final effectiveBottomSpacing = bottomBar == null
-        ? (bottomPadding > 0 ? bottomPadding + 12.0 : 16.0)
+        ? (bottomPadding > 0 ? bottomPadding + 4.0 : 12.0)
         : 0.0;
 
     // 直接使用 Padding 跟随系统键盘逐帧避让，消除叠加 AnimatedPadding 引起的退出掉帧
@@ -195,9 +195,9 @@ class SheetShell extends StatelessWidget {
                   ),
                   padding: EdgeInsets.fromLTRB(
                     20,
-                    12,
+                    10,
                     20,
-                    bottomPadding > 0 ? bottomPadding + 10.0 : 18.0,
+                    bottomPadding > 0 ? bottomPadding + 4.0 : 14.0,
                   ),
                   child: bottomBar!,
                 ),

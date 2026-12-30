@@ -541,15 +541,17 @@ void main() {
                 if (open.isNotEmpty) {
                   await db.markEndUnknown(rng.pick(open).id, syncWidget: false);
                 }
-              case 7: // 补录历史记录 + 备注
+              case 7: // 补录历史记录 + 备注（对齐真实 UI 契约：无结束时间必然为 endUnknown = true）
                 final alive = poopers.where((p) => p.archivedAt == null).toList();
                 if (alive.isNotEmpty) {
                   final s = clock.subtract(Duration(hours: rng.nextInt(1, 20)));
+                  final endedAt =
+                      rng.nextBool(0.7) ? s.add(const Duration(minutes: 8)) : null;
                   final rec = await db.addHistoricalRecord(
                     pooperId: rng.pick(alive).id,
                     startedAt: s,
-                    endedAt: rng.nextBool(0.7) ? s.add(const Duration(minutes: 8)) : null,
-                    endUnknown: rng.nextBool(0.5),
+                    endedAt: endedAt,
+                    endUnknown: endedAt == null,
                   );
                   await db.addNote(rec.id, '随机备注$step', syncWidget: false);
                 }

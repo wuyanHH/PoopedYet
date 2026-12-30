@@ -109,6 +109,10 @@ class HistoryFilterNotifier extends Notifier<HistoryFilter> {
   void setPoopers(Set<String> ids) =>
       _emit(state.copyWith(pooperIds: ids));
 
+  /// 切换明细页的记录状态过滤（全部 / 已完成 / 进行中 / 未记结束）。
+  void setStatus(HistoryRecordStatus status) =>
+      _emit(state.copyWith(status: status));
+
   /// 清空全部条件。
   void clear() => _emit(const HistoryFilter());
 

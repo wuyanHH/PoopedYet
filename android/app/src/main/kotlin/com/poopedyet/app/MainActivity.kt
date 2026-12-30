@@ -257,6 +257,10 @@ class MainActivity : FlutterActivity() {
                 "canInstallApk" -> result.success(ApkInstallHelper.canInstallApk(this))
                 "installApk" -> ApkInstallHelper.installApk(this, call.argument<String>("filePath"), result)
                 "openInstallPermissionSettings" -> ApkInstallHelper.openInstallPermissionSettings(this, result)
+                "renderTimeWidgetPreview" ->
+                    com.poopedyet.app.widget.WidgetPreviewRenderer.renderTimeWidgetPreview(this, call, result)
+                "renderPoopWidgetPreview" ->
+                    com.poopedyet.app.widget.WidgetPreviewRenderer.renderPoopWidgetPreview(this, call, result)
                 "requestAddQuickSettingsTile" -> {
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
                         result.success("unsupported")
