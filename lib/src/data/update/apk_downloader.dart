@@ -49,7 +49,7 @@ enum ApkInstallOutcome {
 }
 
 /// 下载任务的完整状态。整个 App 只有一份，挂在 [updateDownloadProvider] 上 ——
-/// 弹窗、迷你进度条、设置页读的都是它，所以关闭弹窗并不会打断下载。
+/// 更新抽屉、迷你进度条、设置页读的都是它，所以关闭抽屉并不会打断下载。
 @immutable
 class UpdateDownloadState {
   const UpdateDownloadState({
@@ -66,7 +66,7 @@ class UpdateDownloadState {
 
   final UpdateDownloadPhase phase;
 
-  /// 本次下载对应的发布信息（弹窗据此判断「进度是不是这个版本的」）。
+  /// 本次下载对应的发布信息（更新抽屉据此判断「进度是不是这个版本的」）。
   final UpdateReleaseInfo? release;
 
   /// 正在下载的具体安装包。
@@ -127,7 +127,10 @@ class UpdateDownloadState {
     final left = remaining;
     if (left == null) return '--';
     if (left.inSeconds < 60) return '${left.inSeconds} 秒';
-    return '${left.inMinutes} 分 ${left.inSeconds % 60} 秒';
+    if (left.inMinutes < 60) {
+      return '${left.inMinutes} 分 ${left.inSeconds % 60} 秒';
+    }
+    return '${left.inHours} 小时 ${left.inMinutes % 60} 分';
   }
 
   UpdateDownloadState copyWith({
@@ -156,21 +159,101 @@ class UpdateDownloadState {
   }
 }
 
+/// 基于单调时钟的滑动时间窗口下载测速器。
+///
+/// ## 为什么弃用逐 chunk 微秒级 EWMA
+/// TCP 接收缓冲区在同一个事件循环里经常连续吐出多个 8KB~64KB 的小包，
+/// 相邻 chunk 间隔可能只有几十微秒，直接按 `(deltaBytes / elapsed)` 算瞬时速度
+/// 会瞬间飙到几十甚至几百 MB/s，完全失真；且一旦网络停滞没有新 chunk 触发，
+/// 旧速度会永远冻结在界面上。
+///
+/// ## 解决方案
+/// - 使用单调递增时钟（默认 `Stopwatch`）采样，免疫系统校时跳变；
+/// - 最小采样间隔 [sampleIntervalMs] 合并同批突发 chunk；
+/// - 仅用最近 [windowMs] 时间窗口内的「总增量 / 总耗时」计算平滑均速；
+/// - 由外部定时器周期性驱动 [sample]，网络停滞时速度自然滑落至 0。
+class DownloadSpeedMeter {
+  DownloadSpeedMeter({
+    this.windowMs = 2500,
+    this.sampleIntervalMs = 150,
+    this.minElapsedMs = 300,
+    int Function()? nowMs,
+  }) : _customNowMs = nowMs {
+    if (_customNowMs == null) {
+      _stopwatch = Stopwatch()..start();
+    }
+  }
+
+  /// 滑动统计窗口长度（毫秒）。
+  final int windowMs;
+
+  /// 相邻样本写入队列的最小时间间隔（毫秒）。
+  final int sampleIntervalMs;
+
+  /// 至少经过多少毫秒才输出有效速度，避免起步瞬时抖动。
+  final int minElapsedMs;
+
+  final int Function()? _customNowMs;
+  Stopwatch? _stopwatch;
+
+  final List<({int timeMs, int bytes})> _samples = [];
+  int _lastBytes = 0;
+
+  int _now() => _customNowMs?.call() ?? _stopwatch!.elapsedMilliseconds;
+
+  /// 重置测速基准点。断点续传时传入已落盘字节数，避免将历史字节算入本次速度。
+  void reset(int initialBytes) {
+    _samples.clear();
+    _lastBytes = initialBytes;
+    _samples.add((timeMs: _now(), bytes: initialBytes));
+  }
+
+  /// 采样当前累计接收字节数，返回平滑下载速度（字节/秒）。
+  double sample(int totalReceivedBytes) {
+    final now = _now();
+    final safeBytes =
+        totalReceivedBytes < _lastBytes ? _lastBytes : totalReceivedBytes;
+    _lastBytes = safeBytes;
+
+    if (_samples.isEmpty) {
+      _samples.add((timeMs: now, bytes: safeBytes));
+      return 0;
+    }
+
+    // 仅在距离上次采样达到最小间隔时追加样本，合并同批微秒级 TCP 突发 chunk。
+    if (now - _samples.last.timeMs >= sampleIntervalMs) {
+      _samples.add((timeMs: now, bytes: safeBytes));
+    }
+
+    // 移除超出滑动窗口的过早样本，保留最接近窗口左边界的基准点。
+    while (_samples.length > 1 && now - _samples[1].timeMs >= windowMs) {
+      _samples.removeAt(0);
+    }
+
+    final oldest = _samples.first;
+    final deltaMs = now - oldest.timeMs;
+    final deltaBytes = safeBytes - oldest.bytes;
+    if (deltaMs < minElapsedMs || deltaBytes <= 0) {
+      return 0;
+    }
+    return deltaBytes * 1000.0 / deltaMs;
+  }
+}
+
 /// 应用内 APK 下载器。
 ///
 /// ## 为什么不用系统 DownloadManager
-/// 用户要的是「静默后台下载」：关掉弹窗继续下、通知栏不出现任何东西。
+/// 用户要的是「静默后台下载」：关掉更新抽屉继续下、通知栏不出现任何东西。
 /// DownloadManager 的通知可见性在各家 ROM / Android 13+ 上并不完全受应用控制，
 /// 而这里用自己的流式下载，**通知栏天然干净**，进度也无需轮询原生即可实时拿到。
 ///
 /// ## 后台边界
 /// 下载跑在 Dart isolate 里。App 退到后台只要进程不被系统回收，下载就继续
-/// （这正是用户点「隐藏」后期待的行为）。进程被杀的极端情况下，已下载的
+/// （这正是用户点「后台下载」后期待的行为）。进程被杀的极端情况下，已下载的
 /// `*.part` 会留在磁盘上，下次会带 `Range` 头续传，不必从头再来。
 class UpdateDownloadController extends Notifier<UpdateDownloadState> {
   HttpClient? _client;
-  double _speed = 0;
-  int _lastEmitMs = 0;
+  final DownloadSpeedMeter _speedMeter = DownloadSpeedMeter();
 
   /// 任务序号。它的存在是为了解决一个具体竞态：用户连点两个不同架构的包时，
   /// 旧任务的收尾（无论是取消还是失败）**不能**把新任务的状态覆盖掉。
@@ -206,8 +289,7 @@ class UpdateDownloadController extends Notifier<UpdateDownloadState> {
       await cancel();
     }
     final taskId = ++_taskSeq;
-    _speed = 0;
-    _lastEmitMs = 0;
+    _speedMeter.reset(0);
 
     _emitFor(
       taskId,
@@ -468,8 +550,24 @@ class UpdateDownloadController extends Notifier<UpdateDownloadState> {
         final sink = part.openWrite(
           mode: append ? FileMode.append : FileMode.write,
         );
-        var lastBytes = received;
-        var lastAt = DateTime.now();
+        // 在开始流式读取前按当前起始字节重置测速基准（断点续传不把历史字节算作速度）。
+        _speedMeter.reset(received);
+        var hasEmittedFirstChunk = false;
+
+        // 每 250ms 定时采样并刷新 UI：即使网络突然停滞没有新 chunk 到达，
+        // 速度也会随滑动窗口自然回落归零，而不会卡死在旧峰值上。
+        final uiTimer = Timer.periodic(const Duration(milliseconds: 250), (_) {
+          if (taskId != _taskSeq) return;
+          final speed = _speedMeter.sample(received);
+          _emitFor(
+            taskId,
+            state.copyWith(
+              receivedBytes: received,
+              totalBytes: total,
+              speedBytesPerSec: speed,
+            ),
+          );
+        });
 
         try {
           await for (final chunk
@@ -478,29 +576,21 @@ class UpdateDownloadController extends Notifier<UpdateDownloadState> {
             sink.add(chunk);
             received += chunk.length;
 
-            final now = DateTime.now();
-            final elapsed = now.difference(lastAt).inMicroseconds;
-            if (elapsed > 0) {
-              final instant = (received - lastBytes) * 1000000 / elapsed;
-              _speed = _speed <= 0 ? instant : _speed * 0.7 + instant * 0.3;
-              lastBytes = received;
-              lastAt = now;
-            }
-            // 每 ~120ms 刷一次 UI：再密就是白白重建，再疏进度条会一顿一顿。
-            final nowMs = now.millisecondsSinceEpoch;
-            if (nowMs - _lastEmitMs >= 120) {
-              _lastEmitMs = nowMs;
+            // 收到首包时立即刷新一次进度，减少「正在连接服务器…」的体感等待。
+            if (!hasEmittedFirstChunk) {
+              hasEmittedFirstChunk = true;
               _emitFor(
                 taskId,
                 state.copyWith(
                   receivedBytes: received,
                   totalBytes: total,
-                  speedBytesPerSec: _speed,
+                  speedBytesPerSec: _speedMeter.sample(received),
                 ),
               );
             }
           }
         } finally {
+          uiTimer.cancel();
           try {
             await sink.close();
           } catch (_) {

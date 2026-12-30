@@ -8,7 +8,7 @@ import 'app_notice.dart';
 
 /// 拉起系统安装器，并把「安装不了」的四种原因分别翻译成人话。
 ///
-/// 单独抽出来是因为更新弹窗和迷你下载条都要用同一套行为 ——
+/// 单独抽出来是因为更新抽屉和迷你下载条都要用同一套行为 ——
 /// 复制两份的话，总有一天会出现「弹窗里会引导授权、进度条里只会报错」的分叉。
 Future<void> installDownloadedApk(BuildContext context, WidgetRef ref) async {
   final controller = ref.read(updateDownloadProvider.notifier);

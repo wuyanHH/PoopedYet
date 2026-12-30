@@ -4,13 +4,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../data/update/apk_downloader.dart';
 import '../../data/update/app_version.dart';
-import '../../data/update/auto_update_checker.dart';
-import '../../data/update/update_prefs.dart';
 import '../../data/update/update_service.dart';
 import '../../dev/demo_seeder.dart';
 import '../../providers.dart';
@@ -21,13 +18,13 @@ import '../widgets/app_notice.dart';
 import '../widgets/brand_widgets.dart';
 import '../widgets/settings_widgets.dart';
 import '../widgets/smooth_page_route.dart';
-import '../widgets/update_dialog.dart';
 import '../widgets/update_install_action.dart';
+import '../widgets/update_sheet.dart';
 import 'changelog_page.dart';
 
 /// 关于应用页面。
 ///
-/// 包含应用品牌 Header、自动更新设置、检查更新、版本演进日志、开源协议，
+/// 包含应用品牌 Header、手动检查更新、版本演进日志、开源协议，
 /// 以及版本号连击 5 次激活的开发者调试彩蛋。
 class AboutAppPage extends ConsumerStatefulWidget {
   const AboutAppPage({super.key});
@@ -110,34 +107,35 @@ class AboutAppPage extends ConsumerStatefulWidget {
       loadingRoute = route;
       rootNavigator.push(route);
 
-      final store = ref.read(updatePrefsProvider.notifier);
-      final result = await AutoUpdateChecker.run(
-        prefs: ref.read(updatePrefsProvider),
-        store: store,
-        manual: true,
+      final info = await UpdateService().checkLatestRelease(
+        currentVersion: kAppVersion,
       );
 
+      if (info == null) {
+        closeLoadingIfNeeded();
+        if (!context.mounted) return;
+        _showSnack(context, '检查更新失败，请检查网络连接后重试');
+        return;
+      }
+
+      if (!info.isNewer) {
+        closeLoadingIfNeeded();
+        if (!context.mounted) return;
+        _showSnack(context, '当前已是最新版本 (v$kAppVersion)');
+        return;
+      }
+
+      final abi = info.deviceAbi ?? await UpdateService.getDeviceAbi();
       closeLoadingIfNeeded();
       if (!context.mounted) return;
 
-      if (result.hasUpdate) {
-        final release = result.release!;
-        unawaited(
-          UpdateDialog.show(
-            context,
-            releaseInfo: release,
-            deviceAbi: result.deviceAbi ?? 'arm64-v8a',
-            skippable: true,
-            onSkip: () => store.skipVersion(release.versionName),
-          ),
-        );
-      } else if (result.status == AutoUpdateStatus.upToDate) {
-        _showSnack(context, '当前已是最新版本 (v$kAppVersion)');
-      } else if (result.status == AutoUpdateStatus.failed) {
-        _showSnack(context, '检查更新失败，请检查网络连接后重试');
-      } else {
-        _showSnack(context, '未检测到新版本发布（若网络受限可稍后重试）');
-      }
+      unawaited(
+        UpdateSheet.show(
+          context,
+          releaseInfo: info,
+          deviceAbi: abi,
+        ),
+      );
     } catch (_) {
       closeLoadingIfNeeded();
       if (!context.mounted) return;
@@ -182,7 +180,6 @@ class _AboutAppPageState extends ConsumerState<AboutAppPage> {
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
-    final updatePrefs = ref.watch(updatePrefsProvider);
     final download = ref.watch(updateDownloadProvider);
     final bottomInset = MediaQuery.paddingOf(context).bottom;
 
@@ -242,24 +239,6 @@ class _AboutAppPageState extends ConsumerState<AboutAppPage> {
           const SettingsSectionLabel('版本与更新'),
           SettingsCard(
             children: [
-              SettingsRow(
-                leading: LucideIcons.refreshCw,
-                leadingColor: t.brandInk,
-                leadingBackground: t.brandSoft,
-                title: '自动检查更新',
-                subtitle: updatePrefs.autoCheck
-                    ? (updatePrefs.lastCheckAt == null
-                        ? '启动后静默检查，${AutoUpdateChecker.intervalLabel}'
-                        : '上次检查：'
-                            '${DateFormat('MM-dd HH:mm').format(updatePrefs.lastCheckAt!)}'
-                            ' · ${AutoUpdateChecker.intervalLabel}')
-                    : '已关闭 · 仅在手动点击时检查',
-                trailing: SettingsSwitch(
-                  value: updatePrefs.autoCheck,
-                  onChanged: (v) =>
-                      ref.read(updatePrefsProvider.notifier).setAutoCheck(v),
-                ),
-              ),
               SettingsRow(
                 leading: LucideIcons.cloudDownload,
                 leadingColor: t.brandInk,

@@ -2,7 +2,7 @@
 ///
 /// 放在模型层是刻意的：安装包体积（`ReleaseAssetInfo.formattedSize`）与
 /// 下载进度（`UpdateDownloadState`）必须用同一套口径，
-/// 否则弹窗上会同时出现「17.2 MB」和「17.20 MB」两种写法。
+/// 否则更新抽屉上会同时出现「17.2 MB」和「17.20 MB」两种写法。
 String formatBytes(int bytes, {String zeroLabel = '大小未知'}) {
   if (bytes <= 0) return zeroLabel;
   if (bytes < 1024) return '$bytes B';

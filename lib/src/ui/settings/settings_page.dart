@@ -217,7 +217,7 @@ class SettingsPage extends ConsumerWidget {
                 leadingColor: t.brandInk,
                 leadingBackground: t.brandSoft,
                 title: '关于屙了么',
-                subtitle: '更新日志 · 自动更新 · 开源协议',
+                subtitle: '检查更新 · 更新日志 · 开源协议',
                 trailing: const SettingsChevron(),
                 onTap: () => _push(context, const AboutAppPage()),
               ),

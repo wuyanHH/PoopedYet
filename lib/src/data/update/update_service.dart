@@ -6,9 +6,7 @@ import 'update_model.dart';
 
 /// GitHub Releases 检查更新服务。
 ///
-/// 这里只负责「查一次、解析一次」——什么时候查、查完要不要打扰用户，
-/// 由 `AutoUpdateChecker` 决定：启动后静默检查 + 6 小时节流，
-/// 或者用户在设置页手动点「检查新版本」。
+/// 负责在用户主动点击「检查新版本」时查询最新发布信息并解析安装包列表。
 class UpdateService {
   UpdateService({
     this.owner = 'wuyanHH',

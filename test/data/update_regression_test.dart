@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pooped_yet/src/data/update/apk_downloader.dart';
 import 'package:pooped_yet/src/data/update/update_model.dart';
 
 void main() {
@@ -53,6 +54,104 @@ void main() {
       expect(formatBytes(2048), '2.0 KB');
       expect(formatBytes(5 * 1024 * 1024), '5.0 MB');
       expect(formatBytes(2 * 1024 * 1024 * 1024), '2.00 GB');
+    });
+  });
+
+  group('DownloadSpeedMeter 滑动窗口测速器', () {
+    const mb = 1024 * 1024;
+
+    test('微秒/毫秒级 TCP 突发 chunk 场景下速度贴近真实均值', () {
+      var now = 0;
+      final meter = DownloadSpeedMeter(nowMs: () => now);
+      meter.reset(0);
+
+      var total = 0;
+      var lastSpeed = 0.0;
+      // 每 200ms 突发连续到达 4 个 100KB chunk（突发内间隔 0ms），持续 2 秒共 4 MB
+      for (var step = 1; step <= 10; step++) {
+        now = step * 200;
+        for (var i = 0; i < 4; i++) {
+          total += 100 * 1024;
+          lastSpeed = meter.sample(total);
+        }
+      }
+
+      // 真实均速为 2000 KB/s，允许 15% 误差，绝不会飙升到几十/几百 MB/s
+      const expected = 2000 * 1024;
+      expect(lastSpeed, greaterThan(expected * 0.85));
+      expect(lastSpeed, lessThan(expected * 1.15));
+    });
+
+    test('恒定速率下载稳定输出真实字节/秒', () {
+      var now = 0;
+      final meter = DownloadSpeedMeter(nowMs: () => now);
+      meter.reset(0);
+
+      var speed = 0.0;
+      for (var sec = 1; sec <= 3; sec++) {
+        now = sec * 1000;
+        speed = meter.sample(sec * mb);
+      }
+      expect(speed, closeTo(mb.toDouble(), mb * 0.05));
+    });
+
+    test('断点续传 reset 后不会把历史已下载字节算进速度', () {
+      var now = 0;
+      final meter = DownloadSpeedMeter(nowMs: () => now);
+      meter.reset(5 * mb);
+
+      now = 1000;
+      final speed = meter.sample(6 * mb);
+      expect(speed, closeTo(mb.toDouble(), mb * 0.05));
+    });
+
+    test('高速下载后网络停滞，超窗后速度自然回落归零', () {
+      var now = 0;
+      final meter = DownloadSpeedMeter(
+        windowMs: 2500,
+        nowMs: () => now,
+      );
+      meter.reset(0);
+
+      var total = 0;
+      for (var step = 1; step <= 8; step++) {
+        now = step * 250;
+        total += 512 * 1024;
+        meter.sample(total);
+      }
+      expect(meter.sample(total), greaterThan(mb));
+
+      // 停滞超过窗口时长（3 秒不再有新字节到达）
+      now += 3000;
+      expect(meter.sample(total), 0);
+    });
+  });
+
+  group('UpdateDownloadState.formattedRemaining 剩余时间格式', () {
+    test('覆盖秒、分、小时三档格式化', () {
+      const secState = UpdateDownloadState(
+        phase: UpdateDownloadPhase.downloading,
+        receivedBytes: 50,
+        totalBytes: 100,
+        speedBytesPerSec: 2,
+      );
+      expect(secState.formattedRemaining, '25 秒');
+
+      const minState = UpdateDownloadState(
+        phase: UpdateDownloadPhase.downloading,
+        receivedBytes: 0,
+        totalBytes: 125,
+        speedBytesPerSec: 1,
+      );
+      expect(minState.formattedRemaining, '2 分 5 秒');
+
+      const hourState = UpdateDownloadState(
+        phase: UpdateDownloadPhase.downloading,
+        receivedBytes: 0,
+        totalBytes: 3720,
+        speedBytesPerSec: 1,
+      );
+      expect(hourState.formattedRemaining, '1 小时 2 分');
     });
   });
 }

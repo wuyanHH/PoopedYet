@@ -87,7 +87,7 @@ class ChangelogSpan {
   final String? link;
 }
 
-/// 更新条目的归类，用于弹窗顶部的摘要胶囊。
+/// 更新条目的归类，用于更新抽屉版本卡片内的摘要胶囊。
 enum ChangelogAspect {
   feature('新增'),
   improve('优化'),
