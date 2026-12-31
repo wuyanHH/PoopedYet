@@ -232,7 +232,7 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage>
 
   /// 并行读取桌面绑定关系与本地原图索引（轻量只读，不触发全量快照同步，不清预览缓存）。
   ///
-  /// 【A5】使用在途 Future 串行化：重入调用会等待当前读取及补跑轮次真正完成，
+  /// 使用在途 Future 串行化：重入调用会等待当前读取及补跑轮次真正完成，
   /// 不会提前返回拿着旧列表做判断；且时光绑定读取失败时保留上一次缓存，不覆盖为空列表。
   Future<void> _loadBindingsAndMedia() {
     final active = _bindingsInFlight;
@@ -994,6 +994,19 @@ class _WidgetManagerPageState extends ConsumerState<WidgetManagerPage>
                       ),
                   ],
                 ),
+                if (_isIncognito &&
+                    (selectedSkin == 'poop_roll' ||
+                        selectedSkin == 'poop_bristol')) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    '已开启职场隐身，建议优先选用「经典 / 跟随主题 / 便签贴纸」以降低辨识度',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: ctx.tokens.ink3,
+                      height: 1.4,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 16),
                 Text(
                   '显示成员',
@@ -1159,7 +1172,7 @@ class _PickTile extends StatelessWidget {
   }
 }
 
-/// App 内可一键添加的三款小组件。
+/// App 内可一键添加的五款打卡小组件。
 @immutable
 class _WidgetPreset {
   const _WidgetPreset({
@@ -1672,7 +1685,8 @@ class _TimeWidgetsGallery extends StatelessWidget {
           widgetStyleJson: const TimeWidgetStyle(
             template: 'ticket',
             skinId: 'ticket_modern',
-            extras: TimeEntryExtras(trainNo: 'G520', seatNote: '二等座 · 靠窗'),
+            // 留空让红票 / 蓝票 / 登机牌 / 电影票 / 演唱会 / 地铁卡在画廊各自展示专属 520 语义默认值
+            extras: TimeEntryExtras(),
           ).toJsonString(),
         ),
       _ => TimeEntry(
@@ -1844,8 +1858,12 @@ class _TimeWidgetsGallery extends StatelessWidget {
     final bgFile = (bgHash != null && bgHash.isNotEmpty)
         ? mediaFiles[bgHash]
         : null;
-    final bgReadyForCard =
-        previewStyle.skinId != 'photo' || bgHash == null || bgHash.isEmpty || mediaReady;
+    // 拍立得同样支持载入自定义背景图，需等待媒体文件就绪后再发起原生渲染
+    final bgReadyForCard = (previewStyle.skinId != 'photo' &&
+            previewStyle.skinId != 'journal_polaroid') ||
+        bgHash == null ||
+        bgHash.isEmpty ||
+        mediaReady;
 
     final card = NativeTimeWidgetPreview(
       slotKey: 'gallery_time_${item.$1}',

@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
@@ -20,9 +21,6 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import com.poopedyet.app.service.PoopLiveService
 import com.poopedyet.app.service.PoopTileService
-import com.poopedyet.app.widget.LargeWidgetProvider
-import com.poopedyet.app.widget.MediumWidgetProvider
-import com.poopedyet.app.widget.SmallWidgetProvider
 import com.poopedyet.app.widget.WidgetActionRunner
 import com.poopedyet.app.widget.WidgetChannelHandler
 import com.poopedyet.app.widget.WidgetDataProvider
@@ -47,6 +45,7 @@ class MainActivity : FlutterActivity() {
     private var pendingDeepLink: String? = null
     private var dartReady = false
     private var startupPermChecked = false
+    private var lastUiNightMode: Int = Configuration.UI_MODE_NIGHT_UNDEFINED
 
     private val notificationHelperDelegate = lazy { NotificationPermissionHelper(this) }
     private val notificationHelper by notificationHelperDelegate
@@ -95,6 +94,7 @@ class MainActivity : FlutterActivity() {
             }
         }
         PoopLiveService.createNotificationChannel(this)
+        lastUiNightMode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         handleIntent(intent)
         ContextCompat.registerReceiver(
             this,
@@ -105,6 +105,19 @@ class MainActivity : FlutterActivity() {
             },
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val nightMode = newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        if (nightMode != lastUiNightMode) {
+            lastUiNightMode = nightMode
+            // 系统深浅模式切换时异步刷新全部桌面小组件（兜底低版本与 Bitmap 渲染的时光组件）
+            val appCtx = applicationContext
+            Thread {
+                runCatching { WidgetDataProvider.triggerUpdateAll(appCtx) }
+            }.start()
+        }
     }
 
     override fun onDestroy() {
@@ -187,7 +200,7 @@ class MainActivity : FlutterActivity() {
                     result.success(link)
                 }
                 "requestPinWidget" -> {
-                    // 打卡 3 款与时光主题 4 款统一走 WidgetPinHelper，并附带品牌识别用于被拦截时的精准引导
+                    // 打卡 5 款与时光主题 8 款统一走 WidgetPinHelper，并附带品牌识别用于被拦截时的精准引导
                     val type = call.argument<String>("type") ?: "small"
                     val entryId = call.argument<String>("entryId")
                     result.success(WidgetPinHelper.request(this, type, entryId))

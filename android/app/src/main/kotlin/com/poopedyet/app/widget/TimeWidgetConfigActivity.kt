@@ -91,6 +91,20 @@ open class TimeWidgetConfigActivity : Activity() {
         findViewById<View>(R.id.time_config_scrim).setOnClickListener { dismissWithAnimation() }
         findViewById<View>(R.id.time_config_btn_cancel).setOnClickListener { dismissWithAnimation() }
         findViewById<View>(R.id.time_config_btn_save).setOnClickListener { saveAndFinish() }
+        findViewById<View>(R.id.time_config_btn_open_studio)?.setOnClickListener {
+            val targetId = selectedEntryId
+            if (targetId.isEmpty()) return@setOnClickListener
+            dismissWithAnimation {
+                runCatching {
+                    val uri = android.net.Uri.parse("poopedyet://time_studio?id=$targetId&widgetId=$appWidgetId")
+                    val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                        setPackage(packageName)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    }
+                    startActivity(intent)
+                }
+            }
+        }
 
         if (!loadFromIntent(intent)) return
         renderContent()
@@ -378,7 +392,7 @@ open class TimeWidgetConfigActivity : Activity() {
             }
         }
 
-        // 2. 专属主题大卡片（按模板动态展示：情书/黑胶、复古撕页日历、机械里程表、车票/登机牌）
+        // 2. 专属主题大卡片（按模板动态展示全量 17 款，2 列自适应网格）
         val trainSection = findViewById<View>(R.id.section_train_skins)
         val specialTitle = findViewById<TextView>(R.id.tv_section_special_skins)
         val trainRow = findViewById<LinearLayout>(R.id.time_config_train_skin_row)
@@ -387,17 +401,27 @@ open class TimeWidgetConfigActivity : Activity() {
             "love" -> listOf(
                 Triple("love_letter", "情书邮戳", "航空信笺火漆"),
                 Triple("love_vinyl", "黑胶情歌", "唱片与播放条"),
+                Triple("love_constellation", "双星星图", "星盘星轨连线"),
+                Triple("love_film", "胶片三帧", "35mm 复古胶卷"),
             )
             "journal" -> listOf(
-                Triple("journal_calendar", "复古撕页日历", "活页金属环 · 4×4 内嵌月历"),
+                Triple("journal_calendar", "撕页日历", "金属双环 · 内嵌月历"),
+                Triple("journal_polaroid", "拍立得", "相纸边框 · 可载照片"),
+                Triple("journal_chalk", "黑板粉笔", "墨绿木框手写风"),
             )
             "milestone" -> listOf(
-                Triple("milestone_odometer", "机械里程表", "翻页滚轮格 · 4×4 百格灯阵"),
+                Triple("milestone_odometer", "机械里程表", "翻页滚轮 · 百格灯阵"),
+                Triple("milestone_sprout", "植物生长", "5 阶段开花成长"),
+                Triple("milestone_summit", "登山海拔", "雪山步道与登顶旗"),
+                Triple("milestone_stamps", "集章手帐册", "复古双环朱红圆章"),
             )
             "ticket" -> listOf(
                 Triple("ticket_modern", "新式蓝票", "G520 高铁蓝"),
                 Triple("ticket_vintage", "老式红票", "K520 复古红"),
                 Triple("ticket_boarding", "登机牌", "CA520 航线码"),
+                Triple("ticket_cinema", "电影票", "复古影院双框"),
+                Triple("ticket_concert", "演唱会", "霓虹舞台与声波"),
+                Triple("ticket_metro", "地铁卡", "城轨线路与芯片"),
             )
             else -> emptyList()
         }
@@ -407,53 +431,66 @@ open class TimeWidgetConfigActivity : Activity() {
                 "love" -> "相恋时光专属主题（兼容 2×2 / 4×2 / 4×4）"
                 "journal" -> "手帐倒数专属主题（兼容 2×2 / 4×2 / 4×4）"
                 "milestone" -> "里程碑专属主题（兼容 2×2 / 4×2 / 4×4）"
-                "ticket" -> "交通票根专属主题 · 车票与登机牌"
+                "ticket" -> "交通票根专属主题 · 车票与票根"
                 else -> "专属主题（推荐）"
             }
             findViewById<TextView>(R.id.tv_section_general_skins).text =
                 if (slotTemplate == "ticket") "或切换手帐撕口票根皮肤" else "或切换通用氛围皮肤"
-            for ((idx, sp) in specials.withIndex()) {
-                val (sid, sname, sdesc) = sp
-                val card = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(px(10), px(9), px(10), px(9))
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        if (idx < specials.lastIndex) marginEnd = px(6)
-                    }
-                    setOnClickListener {
-                        selectedSkinId = sid
-                        refreshSelectionStyles()
-                    }
-                }
-                val top = LinearLayout(this).apply {
+            for ((rIdx, rowItems) in specials.chunked(2).withIndex()) {
+                val gridRow = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
+                    if (rIdx > 0) setPadding(0, px(7), 0, 0)
                 }
-                val (c1, c2) = TimeWidgetContract.skinPreviewColors(sid)
-                top.addView(View(this).apply {
-                    layoutParams = LinearLayout.LayoutParams(px(14), px(14)).apply { marginEnd = px(6) }
-                    background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(c1, c2)).apply {
-                        shape = GradientDrawable.OVAL
-                        setStroke(px(1), Color.argb(36, 0, 0, 0))
+                for ((cIdx, sp) in rowItems.withIndex()) {
+                    val (sid, sname, sdesc) = sp
+                    val card = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(px(10), px(9), px(10), px(9))
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                            if (cIdx == 0) marginEnd = px(6)
+                        }
+                        setOnClickListener {
+                            selectedSkinId = sid
+                            refreshSelectionStyles()
+                        }
                     }
-                })
-                top.addView(TextView(this).apply {
-                    text = sname
-                    textSize = 12.5f
-                    setTextColor(ink)
-                    paint.isFakeBoldText = true
-                    maxLines = 1
-                })
-                card.addView(top)
-                card.addView(TextView(this).apply {
-                    text = sdesc
-                    textSize = 10f
-                    setTextColor(ink3)
-                    setPadding(0, px(3), 0, 0)
-                    maxLines = 1
-                })
-                trainSkinViews.add(sid to card)
-                trainRow.addView(card)
+                    val top = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                    }
+                    val (c1, c2) = TimeWidgetContract.skinPreviewColors(sid)
+                    top.addView(View(this).apply {
+                        layoutParams = LinearLayout.LayoutParams(px(14), px(14)).apply { marginEnd = px(6) }
+                        background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(c1, c2)).apply {
+                            shape = GradientDrawable.OVAL
+                            setStroke(px(1), Color.argb(36, 0, 0, 0))
+                        }
+                    })
+                    top.addView(TextView(this).apply {
+                        text = sname
+                        textSize = 12.5f
+                        setTextColor(ink)
+                        paint.isFakeBoldText = true
+                        maxLines = 1
+                    })
+                    card.addView(top)
+                    card.addView(TextView(this).apply {
+                        text = sdesc
+                        textSize = 10f
+                        setTextColor(ink3)
+                        setPadding(0, px(3), 0, 0)
+                        maxLines = 1
+                    })
+                    trainSkinViews.add(sid to card)
+                    gridRow.addView(card)
+                }
+                // 奇数末行补透明权重占位视图，防止单张卡片被拉成通栏变形
+                if (rowItems.size < 2) {
+                    gridRow.addView(View(this).apply {
+                        layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+                    })
+                }
+                trainRow.addView(gridRow)
             }
         } else {
             trainSection.visibility = View.GONE
@@ -492,7 +529,13 @@ open class TimeWidgetConfigActivity : Activity() {
         generalSkinViews.add("" to followRow)
         generalContainer.addView(followRow)
 
-        val generalRows = TimeWidgetContract.generalSkins.chunked(4)
+        // 通用皮肤按设备 API 过滤动态取色（Android 12+ 才支持 material_you）
+        val availableGeneralSkins = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            TimeWidgetContract.generalSkins
+        } else {
+            TimeWidgetContract.generalSkins.filterNot { it == "material_you" }
+        }
+        val generalRows = availableGeneralSkins.chunked(4)
         for ((rIdx, items) in generalRows.withIndex()) {
             val rowLayout = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -533,6 +576,7 @@ open class TimeWidgetConfigActivity : Activity() {
                                 "matcha" -> "抹茶"
                                 "starry" -> "星夜"
                                 "glass" -> "磨砂"
+                                "material_you" -> "动态"
                                 "photo" -> "原图"
                                 else -> short
                             }
@@ -553,6 +597,69 @@ open class TimeWidgetConfigActivity : Activity() {
                 })
             }
             generalContainer.addView(rowLayout)
+        }
+
+        // 追加「节日与季节限定」4 列芯片行，纳入 generalSkinViews 复用统一选中态与保存链路
+        if (TimeSkins.seasonalSkins.isNotEmpty()) {
+            generalContainer.addView(TextView(this).apply {
+                text = "节日与季节限定"
+                textSize = 11.5f
+                paint.isFakeBoldText = true
+                setTextColor(ink3)
+                setPadding(0, px(12), 0, px(7))
+            })
+            val seasonRows = TimeSkins.seasonalSkins.chunked(4)
+            for ((rIdx, items) in seasonRows.withIndex()) {
+                val seasonRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    if (rIdx > 0) setPadding(0, px(7), 0, 0)
+                }
+                for ((cIdx, sid) in items.withIndex()) {
+                    val chip = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER
+                        setPadding(px(4), px(8), px(4), px(8))
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                            if (cIdx < 3) marginEnd = px(6)
+                        }
+                        setOnClickListener {
+                            selectedSkinId = sid
+                            refreshSelectionStyles()
+                        }
+                    }
+                    val (c1, c2) = TimeWidgetContract.skinPreviewColors(sid)
+                    chip.addView(View(this).apply {
+                        layoutParams = LinearLayout.LayoutParams(px(11), px(11)).apply { marginEnd = px(4) }
+                        background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(c1, c2)).apply {
+                            shape = GradientDrawable.OVAL
+                            setStroke(px(1), Color.argb(38, 0, 0, 0))
+                        }
+                    })
+                    chip.addView(TextView(this).apply {
+                        text = when (sid) {
+                            "season_spring_festival" -> "春节"
+                            "season_mid_autumn" -> "中秋"
+                            "season_christmas" -> "圣诞"
+                            "season_sakura" -> "樱花"
+                            else -> TimeWidgetContract.skinDisplayName(sid)
+                        }
+                        textSize = 11.5f
+                        paint.isFakeBoldText = true
+                        setTextColor(ink2)
+                        maxLines = 1
+                    })
+                    generalSkinViews.add(sid to chip)
+                    seasonRow.addView(chip)
+                }
+                for (k in 0 until (4 - items.size)) {
+                    seasonRow.addView(View(this).apply {
+                        layoutParams = LinearLayout.LayoutParams(0, 1, 1f).apply {
+                            if (k < 4 - items.size - 1) marginEnd = px(6)
+                        }
+                    })
+                }
+                generalContainer.addView(seasonRow)
+            }
         }
 
         // 4. 展示格式（仅 love / journal 槽位显现）
@@ -716,6 +823,9 @@ open class TimeWidgetConfigActivity : Activity() {
             row.setBackgroundResource(if (active) R.drawable.bg_member_row_selected else R.drawable.bg_member_row)
             check.visibility = if (active) View.VISIBLE else View.INVISIBLE
         }
+        // 仅当选中了有效条目时展示直达装扮台入口
+        findViewById<View>(R.id.time_config_btn_open_studio)?.visibility =
+            if (hasEligibleEntries && selectedEntryId.isNotEmpty()) View.VISIBLE else View.GONE
 
         for ((sid, card) in trainSkinViews) {
             val active = sid == selectedSkinId

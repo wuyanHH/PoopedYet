@@ -107,7 +107,7 @@ class TimeCardPreview extends StatelessWidget {
   final TimeWidgetStyle style;
   final List<Pooper> linkedPoopers;
   final bool isWide;
-  /// 是否为 4×4 大卡预览尺寸（四大专属艺术皮肤会展开时间轴 / 迷你月历 / 百格灯阵）。
+  /// 是否为 4×4 大卡预览尺寸（专属艺术皮肤会展开时间轴 / 迷你月历 / 百格灯阵等详情）。
   final bool isLarge;
   final File? bgFile;
   final double? width;
@@ -591,8 +591,8 @@ class TimeCardPreview extends StatelessWidget {
     final hasRoute = to.isNotEmpty;
     final extras = s.extras;
     final customTrain = extras.trainNo.trim();
-    final flightNo = customTrain.isNotEmpty ? customTrain : 'CA520';
-    final seatText = extras.seatNote.trim().isNotEmpty ? extras.seatNote.trim() : '头等舱 05A';
+    final flightNo = _resolveTicketBrandNo('ticket_boarding', customTrain);
+    final seatText = _resolveTicketSeatNote('ticket_boarding', extras.seatNote, compactBoarding: true);
     final meetCount = extras.totalMeetingCount;
     final targetDateStr = comp.targetDate != null
         ? formatIsoDate(comp.targetDate!)
@@ -785,20 +785,13 @@ class TimeCardPreview extends StatelessWidget {
     final isBoarding = s.skinId == 'ticket_boarding';
     final extras = s.extras;
     final customTrain = extras.trainNo.trim();
-    final trainNo = customTrain.isNotEmpty
-        ? customTrain
-        : (isVintage ? 'K520次' : (isBoarding ? 'CA520' : 'G520'));
-    final seatText = extras.seatNote.trim().isNotEmpty
-        ? extras.seatNote.trim()
-        : (isVintage
-            ? '硬卧 · 爱意专属'
-            : (isBoarding ? '头等舱 · 05A 靠窗' : '二等座 · 靠窗'));
+    final trainNo = _resolveTicketBrandNo(s.skinId, customTrain);
+    final seatText = _resolveTicketSeatNote(s.skinId, extras.seatNote);
     final meetCount = extras.totalMeetingCount;
+    // 老式红票与新式蓝票票号永久保留 05201314 浪漫编码，不再被 meetCount 覆盖
     final serialText = isBoarding
-        ? (customTrain.isNotEmpty ? '$customTrain · BOARDING PASS' : 'CA520 · 爱意航空')
-        : (meetCount > 0
-            ? 'NO.${meetCount.toString().padLeft(4, '0')}'
-            : (isVintage ? 'C05201314' : 'B05201314'));
+        ? (trainNo != 'CA520' ? '$trainNo · BOARDING PASS' : 'CA520 · 爱意航空')
+        : (isVintage ? 'C05201314' : 'B05201314');
     final gateText = meetCount > 0
         ? '第$meetCount次重逢'
         : (isBoarding ? '登机口:520' : '检票口:520');
@@ -1021,6 +1014,56 @@ class TimeCardPreview extends StatelessWidget {
     );
   }
 
+  /// 与 Android 原生 `TimeWidgetRenderer.resolveTicketBrandNo` 100% 同构的 520 车次/航班语义适配。
+  static final _railTrainRegex = RegExp(r'^[GDCTZKgdctzk]\d{1,5}次?$');
+  static final _flightNoRegex = RegExp(r'^[A-Za-z]{2}\d{3,4}$');
+  static const _railSeatKeywords = ['二等座', '一等座', '商务座', '硬卧', '软卧', '硬座', '无座'];
+  static const _flightSeatKeywords = ['头等舱', '经济舱', '公务舱'];
+
+  static String _resolveTicketBrandNo(String skinId, String customTrain) {
+    final raw = customTrain.trim();
+    return switch (skinId) {
+      'ticket_boarding' => () {
+          if (raw.isEmpty) return 'CA520';
+          if (_railTrainRegex.hasMatch(raw)) {
+            final digits = raw.replaceAll(RegExp(r'\D'), '');
+            return digits.isNotEmpty ? 'CA$digits' : 'CA520';
+          }
+          return raw;
+        }(),
+      'ticket_vintage' => (raw.isEmpty ||
+              _flightNoRegex.hasMatch(raw) ||
+              raw.toUpperCase() == 'G520')
+          ? 'K520次'
+          : raw,
+      'ticket_modern' => (raw.isEmpty ||
+              _flightNoRegex.hasMatch(raw) ||
+              raw.toUpperCase() == 'K520' ||
+              raw.toUpperCase() == 'K520次')
+          ? 'G520'
+          : raw,
+      _ => raw.isNotEmpty ? raw : '520次 · 直达重逢',
+    };
+  }
+
+  static String _resolveTicketSeatNote(
+    String skinId,
+    String customSeat, {
+    bool compactBoarding = false,
+  }) {
+    final raw = customSeat.trim();
+    final hasRailKw = _railSeatKeywords.any(raw.contains);
+    final hasFlightKw = _flightSeatKeywords.any(raw.contains);
+    return switch (skinId) {
+      'ticket_boarding' => (raw.isEmpty || hasRailKw)
+          ? (compactBoarding ? '头等舱 05A' : '头等舱 · 05A 靠窗')
+          : raw,
+      'ticket_vintage' => (raw.isEmpty || hasFlightKw) ? '硬卧 · 爱意专属' : raw,
+      'ticket_modern' => (raw.isEmpty || hasFlightKw) ? '二等座 · 靠窗' : raw,
+      _ => raw.isNotEmpty ? raw : '记得带好心情',
+    };
+  }
+
   /// 模式 B：通用手帐撕口票根（左右半圆撕口 + 中缝虚线 + 副券存根）。
   Widget _buildStubTicket(
     TimeWidgetStyle s,
@@ -1034,8 +1077,8 @@ class TimeCardPreview extends StatelessWidget {
     final to = toRaw;
     final hasRoute = to.isNotEmpty;
     final extras = s.extras;
-    final trainNo = extras.trainNo.trim().isNotEmpty ? extras.trainNo.trim() : '直达重逢';
-    final seatText = extras.seatNote.trim().isNotEmpty ? extras.seatNote.trim() : '记得带好心情';
+    final trainNo = _resolveTicketBrandNo(s.skinId, extras.trainNo);
+    final seatText = _resolveTicketSeatNote(s.skinId, extras.seatNote);
     final meetCount = extras.totalMeetingCount;
     final serialText = meetCount > 0 ? '第$meetCount次重逢' : 'NEXT MEETING';
 
@@ -1043,7 +1086,10 @@ class TimeCardPreview extends StatelessWidget {
       return Column(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(trainNo, style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: accent, letterSpacing: 0.4)),
+          Text(
+            extras.trainNo.trim().isEmpty ? '520次' : trainNo,
+            style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: accent, letterSpacing: 0.4),
+          ),
           Text(
             hasRoute ? '$from · $to' : from,
             maxLines: 1,

@@ -214,10 +214,31 @@ class _TimePosterShareSheetState extends State<_TimePosterShareSheet> {
       memberCount: widget.linkedPoopers.length,
     );
     final extras = style.extras;
+    final comp = computeTimeEntry(widget.entry);
     final todayIso = formatIsoDate(DateTime.now());
-    final footerText = widget.linkedPoopers.length >= 2
-        ? '${widget.linkedPoopers[0].name} & ${widget.linkedPoopers[1].name} · 时光珍藏'
-        : '时光手帐 · TIME JOURNAL';
+    final badgeText = switch (style.template) {
+      'ticket' when extras.totalMeetingCount > 0 =>
+        '第 ${extras.totalMeetingCount} 次重逢',
+      'milestone' when comp.progressRatio != null =>
+        '已完成 ${(comp.progressRatio!.clamp(0.0, 1.0) * 100).round()}%',
+      'love' => '相恋纪念',
+      _ => '时光珍藏',
+    };
+    // 根据当前模板自动生成贴题的轻落款，让分享海报更像完整的纪念卡
+    final footerText = switch (style.template) {
+      'love' => widget.linkedPoopers.length >= 2
+          ? '${widget.linkedPoopers[0].name} & ${widget.linkedPoopers[1].name} · 始于 ${widget.entry.anchorDate}'
+          : '始于 ${widget.entry.anchorDate} · 时光珍藏',
+      'ticket' => (widget.entry.locationNote?.trim().isNotEmpty ?? false)
+          ? '${widget.entry.locationNote!.trim()} · 时光珍藏'
+          : '时光票根 · 期待重逢',
+      'milestone' => comp.targetDate != null
+          ? '目标日 ${formatIsoDate(comp.targetDate!)} · 步步成章'
+          : '时光手帐 · 步步成章',
+      _ => widget.entry.anchorDate.isNotEmpty
+          ? '记录于 ${widget.entry.anchorDate} · 时光手帐'
+          : '时光手帐 · TIME JOURNAL',
+    };
 
     return SheetShell(
       title: '分享手帐海报',
@@ -290,9 +311,7 @@ class _TimePosterShareSheetState extends State<_TimePosterShareSheet> {
                           borderRadius: BorderRadius.circular(99),
                         ),
                         child: Text(
-                          widget.entry.kind == 'meeting' && extras.totalMeetingCount > 0
-                              ? '第 ${extras.totalMeetingCount} 次重逢'
-                              : '时光珍藏',
+                          badgeText,
                           style: const TextStyle(
                             fontSize: 10,
                             fontWeight: FontWeight.w800,

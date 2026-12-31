@@ -370,7 +370,8 @@ class _TimeEntryDetailPageState extends ConsumerState<TimeEntryDetailPage> {
                     targetDaysOverride: ovTargetDays > 0 ? ovTargetDays : null,
                     showConfigButton: previewShowConfigBtn,
                     readyToRender: _overrideResolved &&
-                        (effectiveStyle.skinId != 'photo' ||
+                        ((effectiveStyle.skinId != 'photo' &&
+                                effectiveStyle.skinId != 'journal_polaroid') ||
                             (effectiveStyle.bgMediaHash == null ||
                                 effectiveStyle.bgMediaHash!.isEmpty) ||
                             _bgResolved),

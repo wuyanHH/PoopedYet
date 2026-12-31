@@ -35,7 +35,7 @@ abstract class BasePoopWidgetProvider : AppWidgetProvider() {
         newWidgetIds: IntArray,
     ) {
         super.onRestored(context, oldWidgetIds, newWidgetIds)
-        // 换机/桌面备份恢复时迁移各实例的成员绑定与外观皮肤，避免重启后丢失配置（B4）
+        // 换机/桌面备份恢复时迁移各实例的成员绑定与外观皮肤，避免重启后丢失配置
         for (i in oldWidgetIds.indices) {
             val oldId = oldWidgetIds[i]
             val newId = newWidgetIds.getOrNull(i) ?: continue

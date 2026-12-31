@@ -169,7 +169,7 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  // 统一改用 PoopTokens.pending 派生色，随 8 色主题与深浅材质自适应（B15）
+                  // 统一改用 PoopTokens.pending 派生色，随 8 色主题与深浅材质自适应
                   color: t.pending.withValues(alpha: t.isDark ? 0.16 : 0.10),
                   borderRadius: BorderRadius.circular(14),
                   border: Border.all(
@@ -603,7 +603,7 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
 
     try {
       if (_isLiveNow) {
-        // 当前实时开屙：主记录与备注包入同一事务，避免备注失败重试时重复打卡（B10）
+        // 当前实时开屙：主记录与备注包入同一事务，避免备注失败重试时重复打卡
         final res = await db.transaction(() async {
           final startRes = await db.startPoop(
             pooperId: pooperId,

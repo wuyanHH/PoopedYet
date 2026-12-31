@@ -91,13 +91,79 @@ internal object TimeWidgetRenderer {
         "巴黎" to "PAR",
     )
 
+    private val railTrainRegex = Regex("^[GDCTZKgdctzk]\\d{1,5}次?$")
+    private val flightNoRegex = Regex("^[A-Za-z]{2}\\d{3,4}$")
+    private val railSeatKeywords = listOf("二等座", "一等座", "商务座", "硬卧", "软卧", "硬座", "无座")
+    private val flightSeatKeywords = listOf("头等舱", "经济舱", "公务舱")
+
+    /**
+     * 针对当前票根皮肤对自定义车次/航班号做浪漫 `520` 语义适配，避免跨皮肤串味：
+     * - 老式红票默认 `K520次`（遇到航空号或默认高铁 `G520` 自动回落）；
+     * - 新式蓝票默认 `G520`（遇到航空号或默认普快 `K520` 自动回落）；
+     * - 登机牌默认 `CA520`（遇到铁路车次如 `G520`/`G1314` 自动提取数字转为同号航班 `CA520`/`CA1314`）。
+     */
+    private fun resolveTicketBrandNo(skinId: String, customTrain: String): String {
+        val raw = customTrain.trim()
+        val isVintage = skinId == "ticket_vintage"
+        val isModern = skinId == "ticket_modern"
+        val isBoarding = skinId == "ticket_boarding"
+        return when {
+            isBoarding -> {
+                if (raw.isEmpty()) {
+                    "CA520"
+                } else if (railTrainRegex.matches(raw)) {
+                    val digits = raw.filter { it.isDigit() }
+                    if (digits.isNotEmpty()) "CA$digits" else "CA520"
+                } else {
+                    raw
+                }
+            }
+            isVintage -> {
+                when {
+                    raw.isEmpty() -> "K520次"
+                    flightNoRegex.matches(raw) -> "K520次"
+                    raw.equals("G520", ignoreCase = true) -> "K520次"
+                    else -> raw
+                }
+            }
+            isModern -> {
+                when {
+                    raw.isEmpty() -> "G520"
+                    flightNoRegex.matches(raw) -> "G520"
+                    raw.equals("K520", ignoreCase = true) || raw.equals("K520次", ignoreCase = true) -> "G520"
+                    else -> raw
+                }
+            }
+            else -> if (raw.isNotEmpty()) raw else "520次 · 直达重逢"
+        }
+    }
+
+    /** 针对当前票根皮肤适配席别/舱位文案，防止头等舱出现在火车票或二等座出现在登机牌上。 */
+    private fun resolveTicketSeatNote(skinId: String, customSeat: String, compactBoarding: Boolean = false): String {
+        val raw = customSeat.trim()
+        val hasRailKw = railSeatKeywords.any { raw.contains(it) }
+        val hasFlightKw = flightSeatKeywords.any { raw.contains(it) }
+        return when (skinId) {
+            "ticket_boarding" -> {
+                if (raw.isEmpty() || hasRailKw) {
+                    if (compactBoarding) "头等舱 05A" else "头等舱 · 05A 靠窗"
+                } else {
+                    raw
+                }
+            }
+            "ticket_vintage" -> if (raw.isEmpty() || hasFlightKw) "硬卧 · 爱意专属" else raw
+            "ticket_modern" -> if (raw.isEmpty() || hasFlightKw) "二等座 · 靠窗" else raw
+            else -> raw.ifEmpty { "记得带好心情" }
+        }
+    }
+
     private fun cityAirportCode(city: String, fallback: String): String {
         val cleaned = city.trim().removeSuffix("市")
         return CITY_AIRPORT_CODES[cleaned] ?: fallback
     }
 
     /**
-     * 时光手帐小组件专用的 PendingIntent requestCode 高位基址（B16）。
+     * 时光手帐小组件专用的 PendingIntent requestCode 高位基址。
      * 与打卡小组件 `widgetId * 100 + slot` 彻底隔离，避免长期增删后出现碰撞。
      */
     private const val REQ_TIME_BASE = 100_000_000
@@ -111,7 +177,7 @@ internal object TimeWidgetRenderer {
     /**
      * 统一按皮肤与尺寸计算右上角纯三点配置图标着色：
      * 深色背景（含深色节日皮肤、自动暗夜态）及深海蓝/朱红/深青顶带统一使用柔和纯白，其余浅底使用克制墨色。
-     * 与预览引擎 [TimeSpecialThemeRenderer] 共用 [TimeSpecialThemeExtrasRenderer.usesLightConfigIcon] 单一来源（A3）。
+     * 与预览引擎 [TimeSpecialThemeRenderer] 共用 [TimeSpecialThemeExtrasRenderer.usesLightConfigIcon] 单一来源。
      */
     private fun resolveConfigIconTint(
         context: Context,
@@ -328,7 +394,7 @@ internal object TimeWidgetRenderer {
      * 1. 严禁写入 `cacheDir/time_widgets`，严禁调用 `cleanupStaleCachedFiles` 与 `grantUriPermission`；
      * 2. 严禁读取 `WidgetDataProvider.getTimeWidgetConfig`，完全基于传入的草稿参数渲染；
      * 3. 严禁分配无用的 `PendingIntent`；
-     * 4. 四大专属艺术主题直接返回 [PreviewRenderTarget.DirectBitmap]，全程在后台线程完成绘制。
+     * 4. 专属艺术主题直接返回 [PreviewRenderTarget.DirectBitmap]，全程在后台线程完成绘制。
      */
     internal fun buildPreviewTarget(
         context: Context,
@@ -381,7 +447,7 @@ internal object TimeWidgetRenderer {
 
         val title = effectiveEntry?.optString("title", "重要日子").orEmpty().ifEmpty { "重要日子" }
 
-        // 分支 1：四大专属艺术主题直接复用 TimeSpecialThemeRenderer，0 偏差直出
+        // 分支 1：专属艺术主题直接复用 TimeSpecialThemeRenderer，0 偏差直出
         if (effectiveEntry != null && TimeWidgetContract.isSpecialArtSkin(skinId)) {
             val metrics = TimeLiveMetrics.computeLiveMetrics(
                 effectiveEntry,
@@ -399,6 +465,7 @@ internal object TimeWidgetRenderer {
                 entry = effectiveEntry,
                 familyMembers = familyMembers,
                 hideConfigBtn = !showConfigButton,
+                bgLocalPathOverride = bgLocalPathOverride,
             )
             // 注意：payload.avatar1/avatar2 由 WidgetAvatarHelper.bitmapCache 共享管理，严禁外部回收！
             val bmp = TimeSpecialThemeRenderer.renderPreviewBitmap(context, payload, showConfigButton)
@@ -847,7 +914,7 @@ internal object TimeWidgetRenderer {
         } else {
             views.setViewPadding(R.id.row_love_top_sq, 0, 0, topRightPadPx, 0)
         }
-        if (template == "ticket") {
+        if (template == "ticket" && !TimeWidgetContract.isSpecialArtSkin(skinId)) {
             // 票根模式：桌面走 FileProvider URI 下发；预览模式纯内存直传 Bitmap，严禁写盘与清理缓存！
             views.setInt(R.id.time_widget_root, "setBackgroundResource", android.R.color.transparent)
             views.setViewVisibility(R.id.iv_time_bg_photo, View.GONE)
@@ -859,10 +926,11 @@ internal object TimeWidgetRenderer {
             val meetCount = (extras?.optInt("meetingBaseCount", 0) ?: 0) +
                 (extras?.optJSONArray("meetingHistory")?.length() ?: 0)
             val bpBrandText = if (skinId == "ticket_boarding" && entry != null) {
+                val adaptedFlight = resolveTicketBrandNo(skinId, customTrain)
                 if (isWide) {
-                    if (customTrain.isNotEmpty()) "$customTrain · BOARDING PASS" else "BOARDING PASS · 爱意航空"
+                    if (adaptedFlight.isNotEmpty() && adaptedFlight != "CA520") "$adaptedFlight · BOARDING PASS" else "CA520 · 爱意航空"
                 } else {
-                    customTrain.ifEmpty { "CA520" }
+                    adaptedFlight
                 }
             } else {
                 ""
@@ -914,7 +982,36 @@ internal object TimeWidgetRenderer {
                 seasonCalendar = WidgetDataProvider.getSnapshot(context)?.optJSONArray("seasonCalendar"),
             )
             views.setInt(R.id.time_widget_root, "setBackgroundResource", palette.bgResId)
-            if (needsDynamicGradientFill(effSkinId, appTheme, useSkinAutoDark, context) || effSkinId.startsWith("season_")) {
+            if (effSkinId.startsWith("season_")) {
+                val seasonSizeMode = if (isWide) TimeSpecialThemeRenderer.SIZE_WIDE else TimeSpecialThemeRenderer.SIZE_SQUARE
+                val seasonUri = if (previewMode) {
+                    null
+                } else {
+                    SeasonDecorRenderer.getOrCreateSeasonUri(
+                        context = context,
+                        widgetId = widgetId,
+                        skinId = effSkinId,
+                        sizeMode = seasonSizeMode,
+                        bgStart = palette.bgStart,
+                        bgEnd = palette.bgEnd,
+                        grantUri = { ctx, uri -> WidgetBitmapKit.grantUriToAllLaunchers(ctx, uri) },
+                        cleanupStale = { ctx, dir, prefix, keep -> WidgetBitmapKit.cleanupStaleCachedFiles(ctx, dir, prefix, keep) },
+                    )
+                }
+                if (seasonUri != null) {
+                    views.setViewVisibility(R.id.iv_ticket_paper_bg, View.VISIBLE)
+                    views.setImageViewUri(R.id.iv_ticket_paper_bg, seasonUri)
+                } else {
+                    val seasonBmp = SeasonDecorRenderer.getOrRenderBitmap(
+                        skinId = effSkinId,
+                        sizeMode = seasonSizeMode,
+                        bgStart = palette.bgStart,
+                        bgEnd = palette.bgEnd,
+                    )
+                    views.setViewVisibility(R.id.iv_ticket_paper_bg, View.VISIBLE)
+                    views.setImageViewBitmap(R.id.iv_ticket_paper_bg, seasonBmp)
+                }
+            } else if (needsDynamicGradientFill(effSkinId, appTheme, useSkinAutoDark, context)) {
                 val fillBmp = WidgetBitmapKit.renderLinearGradientFill(
                     if (isWide) 96 else 64,
                     if (isWide) 48 else 64,
@@ -1056,7 +1153,7 @@ internal object TimeWidgetRenderer {
         }
     }
 
-    /** 绑定 4×4 大卡视图（支持四大专属艺术主题全幅直绘 + 普通皮肤舒展大卡）。 */
+    /** 绑定 4×4 大卡视图（支持专属艺术主题全幅直绘 + 普通皮肤舒展大卡）。 */
     private fun bindLargeContent(
         context: Context,
         views: RemoteViews,
@@ -1125,7 +1222,7 @@ internal object TimeWidgetRenderer {
             views.setTextColor(R.id.tv_empty_sub, palette.ink2)
             views.setTextViewText(R.id.tv_empty_title, TimeWidgetContract.templateLabel(template))
             views.setTextViewText(R.id.tv_empty_sub, TimeWidgetContract.emptyGuideForTemplate(template))
-            // 空态同样需要给右上角三点配置图标着色（A3）
+            // 空态同样需要给右上角三点配置图标着色
             views.setInt(
                 R.id.iv_time_config_icon,
                 "setColorFilter",
@@ -1179,7 +1276,35 @@ internal object TimeWidgetRenderer {
         )
         views.setViewVisibility(R.id.group_large_standard, View.VISIBLE)
         views.setInt(R.id.time_widget_root, "setBackgroundResource", palette.bgResId)
-        if (needsDynamicGradientFill(lgEffSkinId, appTheme, lgSkinAutoDark, context) || lgEffSkinId.startsWith("season_")) {
+        if (lgEffSkinId.startsWith("season_")) {
+            val seasonUri = if (previewMode) {
+                null
+            } else {
+                SeasonDecorRenderer.getOrCreateSeasonUri(
+                    context = context,
+                    widgetId = widgetId,
+                    skinId = lgEffSkinId,
+                    sizeMode = TimeSpecialThemeRenderer.SIZE_LARGE,
+                    bgStart = palette.bgStart,
+                    bgEnd = palette.bgEnd,
+                    grantUri = { ctx, uri -> WidgetBitmapKit.grantUriToAllLaunchers(ctx, uri) },
+                    cleanupStale = { ctx, dir, prefix, keep -> WidgetBitmapKit.cleanupStaleCachedFiles(ctx, dir, prefix, keep) },
+                )
+            }
+            if (seasonUri != null) {
+                views.setViewVisibility(R.id.iv_ticket_paper_bg, View.VISIBLE)
+                views.setImageViewUri(R.id.iv_ticket_paper_bg, seasonUri)
+            } else {
+                val seasonBmp = SeasonDecorRenderer.getOrRenderBitmap(
+                    skinId = lgEffSkinId,
+                    sizeMode = TimeSpecialThemeRenderer.SIZE_LARGE,
+                    bgStart = palette.bgStart,
+                    bgEnd = palette.bgEnd,
+                )
+                views.setViewVisibility(R.id.iv_ticket_paper_bg, View.VISIBLE)
+                views.setImageViewBitmap(R.id.iv_ticket_paper_bg, seasonBmp)
+            }
+        } else if (needsDynamicGradientFill(lgEffSkinId, appTheme, lgSkinAutoDark, context)) {
             val fillBmp = WidgetBitmapKit.renderLinearGradientFill(64, 64, palette.bgStart, palette.bgEnd)
             views.setViewVisibility(R.id.iv_ticket_paper_bg, View.VISIBLE)
             setTrackedBitmap(views, R.id.iv_ticket_paper_bg, fillBmp, ownedBitmaps)
@@ -1272,7 +1397,7 @@ internal object TimeWidgetRenderer {
         views.setTextColor(R.id.tv_lg_foot_right, palette.ink2)
     }
 
-    /** 构造四大专属艺术主题的数据快照（桌面缓存下发与纯内存预览共用，确保字段 100% 一致）。 */
+    /** 构造专属艺术主题的数据快照（桌面缓存下发与纯内存预览共用，确保字段 100% 一致）。 */
     private fun buildSpecialArtPayload(
         context: Context,
         sizeMode: String,
@@ -1285,11 +1410,12 @@ internal object TimeWidgetRenderer {
         canvasWidth: Int = 0,
         canvasHeight: Int = 0,
         hideConfigBtn: Boolean = false,
+        bgLocalPathOverride: String? = null,
     ): TimeSpecialThemeRenderer.Payload {
         val memberIds = entry.optJSONArray("memberIds")
         val m1 = memberIds?.optString(0)?.let { WidgetRenderHelper.findMember(familyMembers, it) }
         val m2 = memberIds?.optString(1)?.let { WidgetRenderHelper.findMember(familyMembers, it) }
-        // 统一复用 usesDualAvatars 单一来源，确保 love_constellation / love_film 也能拿到双人头像（A2）
+        // 统一复用 usesDualAvatars 单一来源，确保 love_constellation / love_film 也能拿到双人头像
         val needAvatars = TimeSpecialThemeExtrasRenderer.usesDualAvatars(skinId)
         val av1 = if (needAvatars && m1 != null) WidgetAvatarHelper.createAvatarBitmap(context, m1, 64, circleCrop = true) else null
         val av2 = if (needAvatars && m2 != null) WidgetAvatarHelper.createAvatarBitmap(context, m2, 64, circleCrop = true) else null
@@ -1304,6 +1430,18 @@ internal object TimeWidgetRenderer {
             m.nextMilestoneTarget > 0 -> m.nextMilestoneProgress.coerceIn(0f, 1f)
             else -> 0f
         }
+        // 显式区分 null（未覆盖）与空串 ""（预览主动清除照片，不回落 entry 旧值）
+        val bgLocalPath = bgLocalPathOverride ?: entry.optString("bgLocalPath", "")
+        val styleObj = entry.optJSONObject("widgetStyle")
+        val extrasObj = styleObj?.optJSONObject("extras")
+        val cropKey = if (sizeMode == TimeSpecialThemeRenderer.SIZE_WIDE) "bgCropRect" else "bgCropRectSquare"
+        val bgCropRectJson = (styleObj?.optJSONArray(cropKey) ?: styleObj?.optJSONArray("bgCropRect"))?.toString().orEmpty()
+        val trainNo = extrasObj?.optString("trainNo", "").orEmpty().trim()
+        val seatNote = extrasObj?.optString("seatNote", "").orEmpty().trim()
+        // 与登机牌统一口径：meetingBaseCount + meetingHistory.length()
+        val meetingCount = (extrasObj?.optInt("meetingBaseCount", 0) ?: 0) +
+            (extrasObj?.optJSONArray("meetingHistory")?.length() ?: 0)
+        val locationNote = entry.optString("locationNote", "").trim()
         return TimeSpecialThemeRenderer.Payload(
             skinId = skinId,
             sizeMode = sizeMode,
@@ -1331,10 +1469,16 @@ internal object TimeWidgetRenderer {
             canvasWidth = canvasWidth,
             canvasHeight = canvasHeight,
             hideConfigBtn = hideConfigBtn,
+            bgLocalPath = bgLocalPath,
+            bgCropRectJson = bgCropRectJson,
+            trainNo = trainNo,
+            seatNote = seatNote,
+            meetingCount = meetingCount,
+            locationNote = locationNote,
         )
     }
 
-    /** 构造并下发四大专属艺术主题（情书邮戳 / 黑胶情歌 / 复古撕页日历 / 机械里程表）全幅高清 PNG。 */
+    /** 构造并下发专属艺术主题（含情书邮戳 / 黑胶情歌 / 复古撕页日历 / 机械里程表等）全幅高清 PNG。 */
     private fun applySpecialArtBitmap(
         context: Context,
         views: RemoteViews,
@@ -1373,7 +1517,7 @@ internal object TimeWidgetRenderer {
         if (uri != null) {
             views.setImageViewUri(R.id.iv_ticket_paper_bg, uri)
         } else {
-            // 磁盘异常导致 URI 为空时，将位图降采样至 ≤600KB 后再塞进 RemoteViews，防止 Binder 超限崩溃（B1）
+            // 磁盘异常导致 URI 为空时，将位图降采样至 ≤600KB 后再塞进 RemoteViews，防止 Binder 超限崩溃
             val safeBmp = runCatching {
                 val raw = TimeSpecialThemeRenderer.renderBitmap(payload)
                 val scaled = WidgetBitmapKit.downsampleToMaxBytes(raw, 600 * 1024)
@@ -1740,17 +1884,10 @@ internal object TimeWidgetRenderer {
         val customSeat = extras?.optString("seatNote", "").orEmpty().trim()
         val meetCount = (extras?.optInt("meetingBaseCount", 0) ?: 0) +
             (extras?.optJSONArray("meetingHistory")?.length() ?: 0)
-        val trainTag = when {
-            customTrain.isNotEmpty() -> customTrain
-            isVintage -> "K520次"
-            isModern -> "G520"
-            isBoarding -> "CA520"
-            else -> "直达重逢"
-        }
+        val trainTag = resolveTicketBrandNo(skinId, customTrain)
         val serial = when {
-            isBoarding && customTrain.isNotEmpty() -> "$customTrain · BOARDING PASS"
-            isBoarding -> "CA520 · 爱意航空"
-            meetCount > 0 -> "NO.${meetCount.toString().padStart(4, '0')}"
+            isBoarding -> if (trainTag != "CA520") "$trainTag · BOARDING PASS" else "CA520 · 爱意航空"
+            // 老式红票与新式蓝票票号永久保留 05201314 浪漫编码，不再被 meetCount 覆盖
             isVintage -> "C05201314"
             isModern -> "B05201314"
             else -> if (meetCount > 0) "第${meetCount}次重逢" else "NEXT MEETING"
@@ -1760,13 +1897,7 @@ internal object TimeWidgetRenderer {
             isBoarding -> "登机口:520"
             else -> "检票口:520"
         }
-        val seat = when {
-            customSeat.isNotEmpty() -> customSeat
-            isVintage -> "硬卧 · 爱意专属"
-            isModern -> "二等座 · 靠窗"
-            isBoarding -> "头等舱 · 05A 靠窗"
-            else -> "记得带好心情"
-        }
+        val seat = resolveTicketSeatNote(skinId, customSeat)
         val serialColor = when {
             isBoarding -> Color.WHITE
             isVintage -> Color.parseColor("#B82D26")
@@ -1824,7 +1955,7 @@ internal object TimeWidgetRenderer {
 
             views.setTextViewText(R.id.tv_bp_date, m.targetDate.ifEmpty { "待定" })
             views.setTextViewText(R.id.tv_bp_gate, if (meetCount > 0) "$meetCount" else "520")
-            views.setTextViewText(R.id.tv_bp_seat, if (customSeat.isNotEmpty()) customSeat else "头等舱 05A")
+            views.setTextViewText(R.id.tv_bp_seat, resolveTicketSeatNote(skinId, customSeat, compactBoarding = true))
 
             views.setTextViewText(R.id.tv_bp_dir, m.directionLabel)
             setTrackedBitmap(
@@ -2015,7 +2146,10 @@ internal object TimeWidgetRenderer {
 
         // ── 分支 B：通用手帐撕口票根 或 方卡微缩版 ──
         views.setViewVisibility(R.id.group_ticket, View.VISIBLE)
-        views.setTextViewText(R.id.tv_ticket_tag, trainTag)
+        views.setTextViewText(
+            R.id.tv_ticket_tag,
+            if (!isWide && customTrain.isEmpty() && !isTrainStyle) "520次" else trainTag,
+        )
         views.setTextColor(R.id.tv_ticket_tag, if (!isWide && isBoarding) Color.WHITE else p.accent)
 
         setTrackedBitmap(

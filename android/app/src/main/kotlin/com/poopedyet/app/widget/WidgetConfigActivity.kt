@@ -372,9 +372,14 @@ open class WidgetConfigActivity : Activity() {
             (resources.displayMetrics.heightPixels * 0.44f).toInt()
 
         val snapshot = WidgetDataProvider.getSnapshot(this)
+        val isIncognito = snapshot?.optBoolean("isIncognito", false) ?: false
         val familyMembers = snapshot?.optJSONArray("familyMembers")
         val defaultPooper = snapshot?.optJSONObject("defaultPooper")
         val boundPooperId = WidgetDataProvider.getWidgetPooperId(this, appWidgetId)
+
+        // 职场隐身模式下标题同步改为克制文案，避免弹层穿帮
+        findViewById<TextView>(R.id.config_title)?.text =
+            if (isIncognito) "选择成员" else "选择屙屎人"
 
         val hint = findViewById<TextView>(R.id.config_hint)
 
@@ -443,8 +448,9 @@ open class WidgetConfigActivity : Activity() {
 
         if (rendered == 0) {
             hint.visibility = View.VISIBLE
+            val appName = if (isIncognito) "应用" else "屙了么"
             hint.text = "还没读到可用的家庭成员。先选「跟随默认成员」也能正常用；" +
-                "打开一次屙了么之后，这里就会列出全部成员。"
+                "打开一次${appName}之后，这里就会列出全部成员。"
         } else {
             hint.visibility = View.GONE
         }
@@ -457,12 +463,17 @@ open class WidgetConfigActivity : Activity() {
         val currentSkin = PoopWidgetStyler.normalizeSkinId(
             WidgetDataProvider.getWidgetSkin(this, appWidgetId),
         )
+        val isIncognito = WidgetDataProvider.getSnapshot(this)?.optBoolean("isIncognito", false) ?: false
         val skins = PoopWidgetStyler.availableSkinsForDevice()
         val density = resources.displayMetrics.density
         skins.forEachIndexed { index, skinId ->
             val selected = skinId == currentSkin
             val btn = TextView(this).apply {
-                text = PoopWidgetStyler.skinLabel(skinId)
+                text = if (isIncognito && skinId == "poop_roll") {
+                    "纸卷手帐"
+                } else {
+                    PoopWidgetStyler.skinLabel(skinId)
+                }
                 textSize = 12f
                 gravity = android.view.Gravity.CENTER
                 isSingleLine = true

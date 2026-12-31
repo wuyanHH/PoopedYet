@@ -19,6 +19,7 @@ import '../../widget/widget_binding.dart';
 import '../widgets/app_notice.dart';
 import '../widgets/native_widget_preview.dart';
 import '../widgets/settings_widgets.dart';
+import '../widgets/sheet_shell.dart';
 import '../widgets/smooth_page_route.dart';
 import '../widgets/widget_bg_cropper_page.dart';
 import 'time_poster_share_sheet.dart';
@@ -57,6 +58,10 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
   final _mediaStore = MediaStore();
 
   late TimeWidgetStyle _style;
+  /// 进入装扮台或最近一次保存完成后的基线样式，用于判断是否存在未保存改动。
+  late TimeWidgetStyle _savedStyle;
+  /// 确认保存或放弃后允许放行 PopScope 退出页面。
+  bool _allowingPop = false;
   /// 实时预览尺寸档位：`wide` (4×2) | `square` (2×2) | `large` (4×4)
   String _previewSize = 'wide';
   /// 是否在预览舞台右上角叠加真桌面「三点配置按钮」，默认开启以便对齐真实避让空间。
@@ -68,6 +73,12 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
   File? _bgFile;
   /// 设备 Android API 级别（用于按 `minSdk` 隐藏低版本不支持的动态取色皮肤）。
   int _deviceSdkInt = 0;
+
+  /// 下方配置区的独立滚动控制器（用于在吸顶预览底边平滑挂起滚动阴影）。
+  final ScrollController _scrollCtrl = ScrollController();
+
+  /// 下方配置区是否已向下滚动，决定吸顶预览舞台底边是否显现微阴影。
+  bool _stageElevated = false;
 
   bool get _previewWide => _previewSize != 'square';
 
@@ -96,6 +107,8 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
   @override
   void initState() {
     super.initState();
+    // 监听下方配置区滚动偏移，仅在跨越阈值时刷新阴影状态，避免每帧触发 setState
+    _scrollCtrl.addListener(_handleConfigScroll);
     final memberCount = decodeMemberIds(widget.entry.memberIdsJson).length;
     final rawStyle = widget.initialStyleOverride ??
         TimeWidgetStyle.parse(
@@ -110,6 +123,7 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
       style: rawStyle,
       memberCount: memberCount,
     );
+    _savedStyle = _style;
     _previewSize = widget.initialSizeMode ??
         (_style.template == 'journal' ? 'square' : 'wide');
     _loadBgFile();
@@ -119,6 +133,40 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
         if (mounted) _pickOriginalPhoto();
       });
     }
+  }
+
+  void _handleConfigScroll() {
+    final next = _scrollCtrl.hasClients && _scrollCtrl.offset > 2.0;
+    if (next != _stageElevated && mounted) {
+      setState(() => _stageElevated = next);
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollCtrl.removeListener(_handleConfigScroll);
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  /// 清除拍立得自定义照片，恢复默认暖霞胶片风景。
+  void _clearPolaroidPhoto() {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _style = _style.copyWith(
+        clearBgMedia: true,
+        clearBgCropRect: true,
+        clearBgCropRectSquare: true,
+      );
+      _bgFile = null;
+      _bgResolved = true;
+    });
+    showAppNotice(
+      context,
+      tone: AppNoticeTone.info,
+      title: '已恢复默认暖霞风景',
+      subtitle: '保存装扮后桌面小组件将同步切换',
+    );
   }
 
   Future<void> _loadDeviceCaps() async {
@@ -193,7 +241,9 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
       if (!mounted) return;
       setState(() {
         _style = _style.copyWith(
-          skinId: 'photo',
+          skinId: _style.skinId == 'journal_polaroid'
+              ? 'journal_polaroid'
+              : 'photo',
           bgMediaHash: saved.hash,
           bgCropRect: cropResult.wideCropRect,
           bgCropRectSquare: cropResult.squareCropRect,
@@ -243,7 +293,9 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
         if (!mounted) return;
         setState(() {
           _style = _style.copyWith(
-            skinId: 'photo',
+            skinId: _style.skinId == 'journal_polaroid'
+                ? 'journal_polaroid'
+                : 'photo',
             bgMediaHash: saved.hash,
             bgCropRect: cropResult.wideCropRect,
             bgCropRectSquare: cropResult.squareCropRect,
@@ -254,7 +306,9 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
       } else {
         setState(() {
           _style = _style.copyWith(
-            skinId: 'photo',
+            skinId: _style.skinId == 'journal_polaroid'
+                ? 'journal_polaroid'
+                : 'photo',
             bgCropRect: cropResult.wideCropRect,
             bgCropRectSquare: cropResult.squareCropRect,
           );
@@ -266,7 +320,7 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
     }
   }
 
-  /// 将来源小组件实例的皮肤覆写清零（跟随条目默认装扮），并同步写入最新模板（A11）。
+  /// 将来源小组件实例的皮肤覆写清零（跟随条目默认装扮），并同步写入最新模板。
   ///
   /// 返回 `true` 表示同步成功或无需同步，`false` 表示 IPC 失败需提示用户。
   Future<bool> _syncSourceWidgetToFollowPhoto(int widgetId) async {
@@ -308,21 +362,84 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
         _ => _previewWide ? 'time_journal_wide' : 'time_journal',
       };
 
-  Future<void> _saveStyle({bool pinAfter = false}) async {
+  bool get _hasUnsavedChanges => _style.toJsonString() != _savedStyle.toJsonString();
+
+  /// 存在未保存的装扮改动时弹出底部确认抽屉，防止侧滑返回误丢弃配置。
+  Future<void> _confirmDiscardOrSave() async {
+    final action = await showPoopSheet<String>(
+      context,
+      builder: (ctx) => SheetShell(
+        title: '有未保存的装扮修改',
+        subtitle: '离开前是否保存当前调整？',
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  backgroundColor: ctx.tokens.brandFill,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+                onPressed: () => Navigator.of(ctx).pop('save'),
+                child: const Text('保存并离开', style: TextStyle(fontWeight: FontWeight.w700)),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  foregroundColor: ctx.tokens.ink2,
+                  side: BorderSide(color: ctx.tokens.line),
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+                onPressed: () => Navigator.of(ctx).pop('discard'),
+                child: const Text('放弃修改', style: TextStyle(fontWeight: FontWeight.w700)),
+              ),
+              const SizedBox(height: 4),
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop('stay'),
+                child: Text('继续编辑', style: TextStyle(color: ctx.tokens.ink3, fontWeight: FontWeight.w600)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (action == 'discard') {
+      setState(() => _allowingPop = true);
+      Navigator.of(context).pop();
+    } else if (action == 'save') {
+      final ok = await _saveStyle(pinAfter: false);
+      if (ok && mounted) {
+        setState(() => _allowingPop = true);
+        Navigator.of(context).pop();
+      }
+    }
+  }
+
+  Future<bool> _saveStyle({bool pinAfter = false}) async {
     // 防止同帧双击重复写入
-    if (_saving) return;
+    if (_saving) return false;
     setState(() => _saving = true);
     try {
       final db = ref.read(databaseProvider);
       // 仅更新外观字段，事务内保留最新 extras（同时持久化 skinAutoDark/scrimAuto/seasonalAuto 三开关）
       await db.updateTimeEntryAppearance(widget.entry.id, _style);
+      // 写入成功后同步基线样式，退出时不再误弹未保存提示
+      if (mounted) _savedStyle = _style;
       // 若用户是从桌面某小组件进入装扮台，保存后同步更新该实例的模板/皮肤覆盖，确保桌面立刻生效
       final srcWidgetId = widget.sourceWidgetId;
       var slotSynced = true;
       if (srcWidgetId != null) {
         slotSynced = await _syncSourceWidgetToFollowPhoto(srcWidgetId);
       }
-      if (!mounted) return;
+      if (!mounted) return true;
       if (pinAfter) {
         final raw = await _widgetChannel.invokeMethod<Object?>('requestPinWidget', {
           'type': _pinTypeForCurrentSize(),
@@ -330,7 +447,7 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
         });
         final pin = WidgetPinRequestResult.fromRaw(raw);
         final ok = pin.supported && pin.requested;
-        if (!mounted) return;
+        if (!mounted) return true;
         showAppNotice(
           context,
           tone: ok ? AppNoticeTone.success : AppNoticeTone.info,
@@ -353,10 +470,12 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
               : '可稍后在桌面小组件管理页手动刷新',
         );
       }
+      return true;
     } catch (e) {
       if (mounted) {
         showAppNotice(context, tone: AppNoticeTone.error, title: '操作失败：$e');
       }
+      return false;
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -376,8 +495,64 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
         .whereType<Pooper>()
         .toList();
 
-    return SettingsScaffold(
-      title: '装扮桌面小组件',
+    return PopScope(
+      canPop: _allowingPop || !_hasUnsavedChanges,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _confirmDiscardOrSave();
+      },
+      child: SettingsScaffold(
+        title: '装扮桌面小组件',
+      actions: [
+        Tooltip(
+          message: _showDesktopConfigIcon
+              ? '隐藏桌面右上角三点按钮预览'
+              : '显示桌面右上角三点按钮预览',
+          child: InkWell(
+            key: const Key('studio_config_btn_toggle'),
+            borderRadius: BorderRadius.circular(99),
+            onTap: () {
+              HapticFeedback.selectionClick();
+              setState(
+                () => _showDesktopConfigIcon = !_showDesktopConfigIcon,
+              );
+            },
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: _showDesktopConfigIcon
+                    ? t.brandSoft
+                    : t.surface.withValues(alpha: 0.72),
+                borderRadius: BorderRadius.circular(99),
+                border: Border.all(
+                  color: _showDesktopConfigIcon ? t.brand : t.line,
+                  width: 1,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    _showDesktopConfigIcon
+                        ? LucideIcons.eye
+                        : LucideIcons.eyeOff,
+                    size: 12,
+                    color: _showDesktopConfigIcon ? t.brandInk : t.ink3,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    '桌面三点',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: _showDesktopConfigIcon ? t.brandInk : t.ink3,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
       bottomBar: Row(
         children: [
           Expanded(
@@ -404,9 +579,16 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
             ),
             icon: Icon(LucideIcons.imageDown, size: 18, color: t.brandInk),
             onPressed: () {
+              // 保留库中最新业务字段，同时覆盖当前装扮台未保存的三项外观开关
               final latestExtras =
                   TimeWidgetStyle.parse(liveEntry.widgetStyleJson).extras;
-              final mergedStyle = _style.copyWith(extras: latestExtras);
+              final mergedStyle = _style.copyWith(
+                extras: latestExtras.copyWith(
+                  skinAutoDark: _style.extras.skinAutoDark,
+                  scrimAuto: _style.extras.scrimAuto,
+                  seasonalAuto: _style.extras.seasonalAuto,
+                ),
+              );
               showTimePosterShareSheet(
                 context,
                 entry: liveEntry.copyWith(
@@ -432,146 +614,176 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
           ),
         ],
       ),
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
-        children: [
-          // 实时预览舞台
-          Container(
-            clipBehavior: Clip.antiAlias,
-            decoration: BoxDecoration(
-              color: t.paperDeep,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: t.line),
-            ),
-            child: Stack(
-              children: [
-                if (_style.skinId == 'glass' || _style.template == 'ticket')
-                  Positioned.fill(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: t.isDark
-                              ? const [Color(0xFF1F2B38), Color(0xFF2D2433), Color(0xFF1B2E2B)]
-                              : const [Color(0xFFCDE0F0), Color(0xFFEBD9D3), Color(0xFFD2E5DC)],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                        ),
-                      ),
-                    ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final availH = constraints.maxHeight;
+          // 依据当前可用视口高度动态限幅预览区，杜绝小屏/大字号下挤压配置区或发生溢出
+          final double stageH = switch (_previewSize) {
+            'large' => (availH * 0.34).clamp(112.0, 210.0),
+            'square' => (availH * 0.28).clamp(104.0, 144.0),
+            _ => (availH * 0.27).clamp(100.0, 138.0),
+          };
+          final double refW =
+              _previewSize == 'large' ? 300 : (_previewSize == 'square' ? 168 : 316);
+          final double refH =
+              _previewSize == 'large' ? 300 : (_previewSize == 'square' ? 168 : 152);
+          final useWallpaperBackdrop =
+              _style.skinId == 'glass' || _style.template == 'ticket';
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // 一体化通栏固定吸顶预览舞台：向下滚动选皮肤时始终可见，实时反馈变化
+              Container(
+                key: const Key('studio_sticky_stage'),
+                decoration: BoxDecoration(
+                  color: t.paperDeep,
+                  border: Border(
+                    bottom: BorderSide(color: t.line, width: 1),
                   ),
-                Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    children: [
-                      Row(
-                        children: [
-                          Text(
-                            '实时效果预览',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: (_style.skinId == 'glass' || _style.template == 'ticket') && !t.isDark
-                                  ? const Color(0xFF2A3642)
-                                  : t.ink2,
+                  boxShadow: _stageElevated
+                      ? [
+                          BoxShadow(
+                            color: Colors.black.withValues(
+                              alpha: t.isDark ? 0.28 : 0.08,
+                            ),
+                            blurRadius: 10,
+                            offset: const Offset(0, 3),
+                          ),
+                        ]
+                      : null,
+                ),
+                child: Stack(
+                  children: [
+                    if (useWallpaperBackdrop)
+                      Positioned.fill(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: t.isDark
+                                  ? const [
+                                      Color(0xFF1F2B38),
+                                      Color(0xFF2D2433),
+                                      Color(0xFF1B2E2B),
+                                    ]
+                                  : const [
+                                      Color(0xFFCDE0F0),
+                                      Color(0xFFEBD9D3),
+                                      Color(0xFFD2E5DC),
+                                    ],
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
                             ),
                           ),
-                          const Spacer(),
-                          InkWell(
-                            borderRadius: BorderRadius.circular(99),
-                            onTap: () => setState(() => _showDesktopConfigIcon = !_showDesktopConfigIcon),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
-                              decoration: BoxDecoration(
-                                color: _showDesktopConfigIcon
-                                    ? t.brandSoft
-                                    : t.surface.withValues(alpha: 0.72),
-                                borderRadius: BorderRadius.circular(99),
-                                border: Border.all(
-                                  color: _showDesktopConfigIcon ? t.brand : t.line,
-                                  width: 1,
+                        ),
+                      ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            height: stageH,
+                            width: double.infinity,
+                            child: Center(
+                              child: FittedBox(
+                                fit: BoxFit.contain,
+                                child: NativeTimeWidgetPreview(
+                                  slotKey: 'studio_stage',
+                                  entry: liveEntry,
+                                  style: _style,
+                                  linkedPoopers: linked,
+                                  bgFile: _bgFile,
+                                  isWide: _previewSize != 'square',
+                                  isLarge: _previewSize == 'large',
+                                  width: refW,
+                                  height: refH,
+                                  showConfigButton: _showDesktopConfigIcon,
+                                  readyToRender: (_style.skinId != 'photo' &&
+                                          _style.skinId != 'journal_polaroid') ||
+                                      (_style.bgMediaHash == null ||
+                                          _style.bgMediaHash!.isEmpty) ||
+                                      _bgResolved,
+                                  debounce: _draggingScrim
+                                      ? const Duration(milliseconds: 80)
+                                      : Duration.zero,
                                 ),
                               ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    _showDesktopConfigIcon ? LucideIcons.eye : LucideIcons.eyeOff,
-                                    size: 12,
-                                    color: _showDesktopConfigIcon ? t.brandInk : t.ink3,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          // 单行紧凑控制栏：规格切换胶囊 + 轻量提示图标（收拢原常驻长说明文案）
+                          Row(
+                            children: [
+                              Expanded(
+                                child: SettingsSegmented<String>(
+                                  expanded: true,
+                                  itemHeight: 28.0,
+                                  options: const [
+                                    ('4×2', 'wide'),
+                                    ('2×2', 'square'),
+                                    ('4×4', 'large'),
+                                  ],
+                                  value: _previewSize,
+                                  onChanged: (v) =>
+                                      setState(() => _previewSize = v),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Tooltip(
+                                message: '预览与桌面排版说明',
+                                child: InkWell(
+                                  key: const Key('studio_preview_info_btn'),
+                                  borderRadius: BorderRadius.circular(99),
+                                  onTap: () => showAppNotice(
+                                    context,
+                                    tone: AppNoticeTone.info,
+                                    title: _previewSize == 'large'
+                                        ? '4×4 大格预览说明'
+                                        : '桌面排版说明',
+                                    subtitle: _previewSize == 'large'
+                                        ? '4×4 仅用于预览大格效果，添加至桌面后拉大即可自动展开'
+                                        : '添加至桌面后可自由拖动调整大小，点右上角三个点随时切换风格',
                                   ),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    '桌面三点',
-                                    style: TextStyle(
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: _showDesktopConfigIcon ? t.brandInk : t.ink3,
+                                  child: Container(
+                                    width: 28,
+                                    height: 28,
+                                    decoration: BoxDecoration(
+                                      color: useWallpaperBackdrop && !t.isDark
+                                          ? Colors.white.withValues(alpha: 0.65)
+                                          : t.surface,
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: useWallpaperBackdrop && !t.isDark
+                                            ? Colors.black12
+                                            : t.line,
+                                      ),
+                                    ),
+                                    child: Icon(
+                                      LucideIcons.info,
+                                      size: 14,
+                                      color: useWallpaperBackdrop && !t.isDark
+                                          ? const Color(0xFF3E4D5C)
+                                          : t.ink2,
                                     ),
                                   ),
-                                ],
+                                ),
                               ),
-                            ),
+                            ],
                           ),
                         ],
                       ),
-                      const SizedBox(height: 14),
-                      Center(
-                        child: NativeTimeWidgetPreview(
-                          slotKey: 'studio_stage',
-                          entry: liveEntry,
-                          style: _style,
-                          linkedPoopers: linked,
-                          bgFile: _bgFile,
-                          isWide: _previewSize != 'square',
-                          isLarge: _previewSize == 'large',
-                          width: _previewSize == 'large'
-                              ? 300
-                              : (_previewSize == 'square' ? 168 : 316),
-                          height: _previewSize == 'large'
-                              ? 300
-                              : (_previewSize == 'square' ? 168 : 152),
-                          showConfigButton: _showDesktopConfigIcon,
-                          readyToRender: _style.skinId != 'photo' ||
-                              (_style.bgMediaHash == null ||
-                                  _style.bgMediaHash!.isEmpty) ||
-                              _bgResolved,
-                          debounce: _draggingScrim
-                              ? const Duration(milliseconds: 80)
-                              : Duration.zero,
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      SettingsSegmented<String>(
-                        expanded: true,
-                        itemHeight: 30.0,
-                        options: const [
-                          ('4×2 宽幅', 'wide'),
-                          ('2×2 方卡', 'square'),
-                          ('4×4 大卡', 'large'),
-                        ],
-                        value: _previewSize,
-                        onChanged: (v) => setState(() => _previewSize = v),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        _previewSize == 'large'
-                            ? '4×4 仅用于预览大格效果，添加至桌面后拉大即可自动展开'
-                            : '添加至桌面后可自由拖动调整大小，点右上角三个点随时切换风格',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: (_style.skinId == 'glass' || _style.template == 'ticket') && !t.isDark
-                              ? const Color(0xFF3E4D5C)
-                              : t.ink3,
-                        ),
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 20),
+              ),
+              // 下方独立滚动配置区
+              Expanded(
+                child: ListView(
+                  key: const Key('studio_config_list'),
+                  controller: _scrollCtrl,
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+                  children: [
           Builder(
             builder: (context) {
               final allowedIds = allowedTemplatesForKind(widget.entry.kind);
@@ -839,11 +1051,12 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
             ),
           ],
           const SizedBox(height: 16),
-          Container(
-            decoration: BoxDecoration(
-              color: t.surface,
+          Material(
+            color: t.surface,
+            clipBehavior: Clip.antiAlias,
+            shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: t.line),
+              side: BorderSide(color: t.line),
             ),
             child: Column(
               children: [
@@ -896,7 +1109,7 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
             ),
           ),
 
-          if (_style.skinId == 'photo') ...[
+          if (_style.skinId == 'journal_polaroid') ...[
             const SizedBox(height: 16),
             Container(
               padding: const EdgeInsets.all(14),
@@ -906,6 +1119,119 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
                 border: Border.all(color: t.line),
               ),
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(LucideIcons.camera, size: 15, color: t.brandInk),
+                      const SizedBox(width: 6),
+                      Text(
+                        '拍立得相片',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: t.ink,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  if (_style.bgMediaHash == null ||
+                      _style.bgMediaHash!.isEmpty) ...[
+                    Text(
+                      '当前使用默认暖霞胶片风景，可选载入自定义照片裁入拍立得相框',
+                      style: TextStyle(fontSize: 11.5, color: t.ink3),
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: _pickOriginalPhoto,
+                        icon: const Icon(LucideIcons.imagePlus, size: 15),
+                        label: const Text(
+                          '载入自定义照片（可选）',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: t.brandInk,
+                          side: BorderSide(color: t.brand),
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ] else ...[
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: _adjustExistingCrop,
+                          icon: const Icon(LucideIcons.crop, size: 14),
+                          label: const Text(
+                            '调整裁剪',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: t.brandInk,
+                            side: BorderSide(color: t.brand),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: _pickOriginalPhoto,
+                          icon: const Icon(LucideIcons.image, size: 14),
+                          label: const Text(
+                            '更换照片',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: _clearPolaroidPhoto,
+                          icon: const Icon(LucideIcons.rotateCcw, size: 14),
+                          label: const Text(
+                            '恢复默认风景',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                          style: TextButton.styleFrom(foregroundColor: t.ink2),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '已启用 0 压缩原图云同步',
+                      style: TextStyle(fontSize: 11, color: t.live),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ] else if (_style.skinId == 'photo') ...[
+            const SizedBox(height: 16),
+            Material(
+              color: t.surface,
+              clipBehavior: Clip.antiAlias,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+                side: BorderSide(color: t.line),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
@@ -992,9 +1318,16 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
                   Text('已启用 0 压缩原图云同步', style: TextStyle(fontSize: 11, color: t.live)),
                 ],
               ),
+              ),
             ),
           ],
-        ],
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
+      ),
       ),
     );
   }

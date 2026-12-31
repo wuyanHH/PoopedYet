@@ -97,7 +97,7 @@
             <FrameLayout
                 android:id="@+id/wrap_medium_streak"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content">
+                android:layout_height="22dp">
 
                 <ImageView
                     android:id="@+id/iv_m_streak_bg"
@@ -109,12 +109,11 @@
                 <TextView
                     android:id="@+id/tv_medium_streak"
                     android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
+                    android:layout_height="match_parent"
                     android:background="@drawable/bg_badge_soft"
+                    android:gravity="center"
                     android:paddingStart="8dp"
                     android:paddingEnd="8dp"
-                    android:paddingTop="3dp"
-                    android:paddingBottom="3dp"
                     android:text="连续顺畅 5 天"
                     android:textColor="@color/widget_brand_ink"
                     android:textSize="10.5sp"

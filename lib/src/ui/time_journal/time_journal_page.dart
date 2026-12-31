@@ -73,7 +73,7 @@ class _TimeJournalPageState extends ConsumerState<TimeJournalPage>
   bool? _cachedListsSmartSort;
   Map<String, List<_PreparedTimeEntry>> _sortedListsByKind = const {};
 
-  // 【A10】仅当列表存在 displayFormat == 'dh' 条目时才启动对齐整分的定时器
+  // 仅当列表存在 displayFormat == 'dh' 条目时才启动对齐整分的定时器
   Timer? _dhMinuteTimer;
   bool _hasDhEntry = false;
   bool _isForeground = true;
@@ -178,7 +178,7 @@ class _TimeJournalPageState extends ConsumerState<TimeJournalPage>
 
   /// 确保当前 `allEntries` 与真实时刻 `now` 对应的预计算结果与分组排序列表已缓存。
   ///
-  /// 【A10】必须使用带真实时分秒的 `now`（不能用零点 `todayProvider`），
+  /// 必须使用带真实时分秒的 `now`（不能用零点 `todayProvider`），
   /// 否则 `displayFormat == 'dh'` 条目会永远按 00:00 算小时数，与详情页和桌面小组件分叉。
   void _ensurePrepared(List<TimeEntry> allEntries, DateTime now) {
     final hasDh = allEntries.any((e) => e.displayFormat == 'dh');
@@ -715,8 +715,12 @@ class _HeroCard extends StatelessWidget {
     final t = context.tokens;
     final needsBackdrop = style.skinId == 'glass' || style.template == 'ticket';
     final bgHash = style.bgMediaHash;
+    // 拍立得同样支持自定义照片，等待异步加载完成避免首帧闪切默认风景
     final bgReady =
-        style.skinId != 'photo' || bgHash == null || bgHash.isEmpty || bgResolved;
+        (style.skinId != 'photo' && style.skinId != 'journal_polaroid') ||
+            bgHash == null ||
+            bgHash.isEmpty ||
+            bgResolved;
     final readyToRender = poopersReady && bgReady;
 
     // 顶部极简控制行 + 下方完整无遮挡的同源主题卡，避免压住邮戳火漆/登机牌/原图人像等细节

@@ -114,7 +114,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 1));
       });
 
-      testWidgets('装扮台在 ${logical.width.toInt()}×${logical.height.toInt()} 无异常溢出', (tester) async {
+      testWidgets('装扮台在 ${logical.width.toInt()}×${logical.height.toInt()} 吸顶预览固定、可切规格且无溢出', (tester) async {
         tester.view.physicalSize = logical;
         tester.view.devicePixelRatio = 1.0;
         addTearDown(tester.view.reset);
@@ -122,6 +122,35 @@ void main() {
         await tester.pumpWidget(wrap(logical, WidgetStudioPage(entry: entry)));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
+
+        // 记录顶部吸顶预览舞台初始纵坐标
+        final stageFinder = find.byKey(const Key('studio_sticky_stage'));
+        expect(stageFinder, findsOneWidget);
+        final initialStageTop = tester.getTopLeft(stageFinder).dy;
+
+        // 依次切换 4×2 / 2×2 / 4×4 规格胶囊，确认吸顶区域始终无溢出
+        for (final label in ['2×2', '4×4', '4×2']) {
+          await tester.tap(find.text(label));
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+        }
+
+        // 向下滚动下方配置列表，断言吸顶预览舞台位置严格固定不动
+        final listFinder = find.byKey(const Key('studio_config_list'));
+        expect(listFinder, findsOneWidget);
+        await tester.drag(listFinder, const Offset(0, -300));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(tester.getTopLeft(stageFinder).dy, equals(initialStageTop));
+
+        // 顶部栏「桌面三点」开关与轻量说明图标可正常点击交互
+        await tester.tap(find.byKey(const Key('studio_config_btn_toggle')));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        await tester.tap(find.byKey(const Key('studio_preview_info_btn')));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
         await tester.pumpWidget(const SizedBox());
         await tester.pump(const Duration(milliseconds: 1));
       });
@@ -153,5 +182,62 @@ void main() {
         await tester.pump(const Duration(milliseconds: 1));
       });
     }
+
+    testWidgets('装扮台有未保存修改时返回会弹出确认抽屉（继续编辑/放弃修改）', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            databaseProvider.overrideWithValue(db),
+            sharedPrefsProvider.overrideWithValue(prefs),
+          ],
+          child: MaterialApp(
+            home: Builder(
+              builder: (ctx) => Scaffold(
+                body: Center(
+                  child: TextButton(
+                    onPressed: () => Navigator.of(ctx).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => WidgetStudioPage(entry: entry),
+                      ),
+                    ),
+                    child: const Text('进入装扮台'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('进入装扮台'));
+      await tester.pumpAndSettle();
+
+      // 切换一款皮肤制造未保存修改
+      await tester.tap(find.text('老式红票'));
+      await tester.pumpAndSettle();
+
+      // 点击返回按钮，断言拦截并弹出确认抽屉
+      await tester.tap(find.byTooltip('返回上一页'));
+      await tester.pumpAndSettle();
+      expect(find.text('有未保存的装扮修改'), findsOneWidget);
+
+      // 点击「继续编辑」仍停留在装扮台
+      await tester.tap(find.text('继续编辑'));
+      await tester.pumpAndSettle();
+      expect(find.text('装扮桌面小组件'), findsOneWidget);
+
+      // 再次点击返回并选择「放弃修改」，成功退回上一页
+      await tester.tap(find.byTooltip('返回上一页'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('放弃修改'));
+      await tester.pumpAndSettle();
+      expect(find.text('进入装扮台'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(milliseconds: 1));
+    });
   });
 }

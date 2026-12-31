@@ -512,7 +512,7 @@ DateTime? parseIsoDate(String? raw) {
   if (m < 1 || m > 12 || d < 1 || d > 31) return null;
   final parsed = DateTime(y, m, d);
   // `DateTime` 构造会把 2026-02-31 静默进位成 2026-03-03；
-  // 这里回读年/月/日，不一致即视为非法日期并返回 null（B7）。
+  // 这里回读年/月/日，不一致即视为非法日期并返回 null。
   if (parsed.year != y || parsed.month != m || parsed.day != d) return null;
   return parsed;
 }
@@ -626,7 +626,7 @@ const List<int> _kDefaultMilestoneLadderWithZero = [
 
 /// 解析条目自定义里程碑阶梯，返回「含 0 起点、升序去重」的列表。
 ///
-/// 口径与 Android 原生 `TimeLiveMetrics.parseMilestonePresets` 严格一致（A7）：
+/// 口径与 Android 原生 `TimeLiveMetrics.parseMilestonePresets` 严格一致：
 /// - 先过滤掉所有 `<= 0` 的值（`[0]`、`[-5]` 视为无有效自定义档位）；
 /// - 过滤后为空（含空数组、非法 JSON、空串）一律回退默认阶梯，
 ///   避免 Dart 端出现「仅 0 档」导致里程碑目标/进度与桌面小组件分叉。

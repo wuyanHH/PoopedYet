@@ -32,13 +32,16 @@ v2.0 确立四条支柱：
 | `widget_paper` | `#FFFFFF` | `#1C1917` | 组件根卡片底（纯白，现代感来源） |
 | `widget_surface_2` | `#F5F2EF` | `#302B28` | 成员行 / 周历格 / 次要按钮底 |
 | `widget_line` | `#ECE6E0` | `#3A342F` | 1dp 分隔线、根卡片描边 |
-| `widget_ink` | `#1A1613` | `#F5F1EC` | 姓名、日期大数字（对白底 16.1:1） |
-| `widget_ink_2` | `#5F5852` | `#BDB4AB` | 次级文字（7.2:1） |
-| `widget_ink_3` | `#8A817A` | `#928880` | 三级文字、状态行（4.6:1） |
+| `widget_ink` | `#1A1613` | `#F5F1EC` | 姓名、日期大数字（对白底 17.5:1） |
+| `widget_ink_2` | `#5F5852` | `#C8BFB6` | 次级文字（6.9:1） |
+| `widget_ink_3` | `#6F665E` | `#B0A69E` | 三级文字、状态行（浅 5.5:1 / 深 7.3:1） |
 | `widget_brand_fill` | `#A85F29` | `#A85F29` | **主按钮底**，白字对其 4.85:1 |
 | `widget_brand_ink` | `#8F4A15` | `#F0A05C` | 焦糖色**文字**（对 `brand_soft` 5.94:1） |
 | `widget_brand_soft` | `#FDF0E4` | `#3A2716` | 焦糖浅底（胶囊、今天格） |
-| `widget_live` | `#2F7A4F` | `#5CB37E` | 进行中呼吸点、卡片绿描边 |
+| `widget_live` | `#2F7A4F` | `#5CB37E` | 进行中呼吸点、卡片绿描边与计时文字 |
+| `widget_btn_finish_bg` | `#2F7A4F` | `#2F7A4F` | 进行中「完成打卡」按钮底，纯白字对比度 5.14:1 |
+
+> **日夜间原子同步铁律**：`classic` 皮肤通过 `setClassicTextColorRes` 保留 XML `@color/widget_*` 动态资源绑定，严禁写死整型文字色；非 `classic` 皮肤通过 `PoopWidgetStyler.resolvePair` + `setDynamic*`（API 31+ `RemoteViews.setColorInt`）原子切换深浅色，并由 `MainActivity.onConfigurationChanged` 兜底刷新低版本及位图类组件。
 
 **品牌焦糖一色三分**：`brand_fill` 只能当**底**（上面盖白字），`brand_ink` 只能当**文字**，`brand_soft` 只能当**浅底**。把 `brand_fill` 拿去写文字会掉到 4.5:1 以下 —— 这是 v1.0 踩过的坑。
 
@@ -609,7 +612,7 @@ drift 的 `DateTime` 编码、`ux_active_record` 唯一索引（一个人同时�
 
 > 本节记录与打卡小组件并列的**时光手帐（Time Journal）**小组件完整契约，对应实现为：
 > - 契约单一真理源：`lib/src/domain/time_entry_calculator.dart` ↔ `android/app/src/main/kotlin/com/poopedyet/app/widget/TimeWidgetContract.kt`
-> - 原生渲染：`TimeWidgetRenderer.kt`（普通皮肤与票根）+ `TimeSpecialThemeRenderer.kt`（四大专属艺术主题全幅 Canvas 直绘）
+> - 原生渲染：`TimeWidgetRenderer.kt`（普通皮肤与票根）+ `TimeSpecialThemeRenderer.kt` / `TimeSpecialThemeExtrasRenderer.kt`（委托 `TimeJournalMilestoneExtrasRenderer.kt` 与 `TimeLoveTicketExtrasRenderer.kt`）+ `SeasonDecorRenderer.kt` + `WidgetCraftPrimitives.kt`（线程安全工艺原语）
 > - Flutter 同构预览：`lib/src/ui/time_journal/time_card_preview.dart` + `time_special_theme_card.dart`
 
 ### 9.1 8 款互补规格与三档响应式路由
@@ -651,4 +654,11 @@ drift 的 `DateTime` 编码、`ux_active_record` 唯一索引（一个人同时�
   - `NativeTimeWidgetPreview` 与 `NativePoopWidgetPreview` 配备有界 LRU 内存缓存（最多 14 条 / 10MB）、滑块防抖（松手即时发精确帧）、递增序号防乱序、跨午夜 / `dh` 跨整点及系统深浅色切换自动失效；
   - 分享海报导出通过 `readyNotifier` + `precacheImage` 预解码防截出空白帧；非 Android 或通道异常时自动平滑降级至 `TimeCardPreview` / 静态资源。
 - **配置契约单一真理源**：桌面快照与实时预览统一复用 `buildTimeEntryWidgetPayload` / `buildPooperWidgetMemberPayload`；新增 `getTimeWidgetConfig` 方法与 `configBtnMode`（`show`/`hide`）字段控制小组件右上角三点按钮显隐。
+
+### 9.5 v1.4.0 扩展：全皮肤化打卡矩阵、17 款时光专属主题、4 款节日皮肤与深色原子同步
+
+- **线程安全工艺原语与 Binder 防护**：通用噪声/材质着色器收拢至 `WidgetCraftPrimitives.kt`，全部 `BitmapShader` 改为只读 128×128 基底 + `ThreadLocal<BitmapShader>` 消除多线程 native 竞态；节日限定皮肤下发桌面走 `FileProvider` URI，根除 Android 12+ `RemoteViews(sizeMap)` 击穿 Binder 1MB 限制；撕页日历 `2×2 / 4×4` 撕口精确对齐 `428/600`、`334/900`。
+- **装扮工坊与桌面三点浮窗**：`WidgetStudioPage` 改为固定吸顶紧凑预览舞台 + 独立滚动配置区，支持 `PopScope` 未保存改动确认抽屉、拍立得「恢复默认风景」与海报开关同步；`TimeWidgetConfigActivity` 补齐全部 17 款专属与 4 款节日主题 2 列网格及直达装扮台入口。
+- **深链返回栈与语义细节**：`openTimeEntry` / `openTimeStudio` 先无动画垫入 `TimeJournalPage` 再压入目标页，返回先回时光日子列表；红/蓝车票永久保留 `C05201314` / `B05201314` 票号，跨皮肤车次/航班/影厅/巡演/线路智能 520 语义防串味；见面表单标签随皮肤动态切换；职场隐身模式全面脱敏；新增纪念日/整百/520/1314 限定视觉彩蛋。
+- **打卡小组件深色模式原子同步与对比度守卫**：5 款打卡小组件（`small / medium / large / quick / week_heat`）全面接入 `PoopWidgetStyler.resolvePair`、`setClassicTextColorRes` 与 `setDynamic*`，分离 `liveFill`（按钮深翡翠绿 `#2F7A4F`）与 `live`（计时文本亮绿）；`widget_medium.xml` / `widget_large.xml` 固定胶囊 `FrameLayout` 高度避免非经典皮肤底图 `0×0` 消失；由 JVM 单测 `PoopWidgetStylerContrastTest` 自动守卫全部文字与按钮对比度。
 

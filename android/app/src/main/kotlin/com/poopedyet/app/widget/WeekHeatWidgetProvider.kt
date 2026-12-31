@@ -5,7 +5,6 @@ import android.content.Context
 import android.graphics.Color
 import android.view.View
 import android.widget.RemoteViews
-import androidx.core.content.ContextCompat
 import com.poopedyet.app.R
 import org.json.JSONObject
 
@@ -51,7 +50,8 @@ class WeekHeatWidgetProvider : BasePoopWidgetProvider() {
             }
             val skinId = PoopWidgetStyler.normalizeSkinId(rawSkinId)
             val useClassic = skinId == "classic"
-            val palette = PoopWidgetStyler.resolve(context, snapshot, skinId)
+            val (lightPalette, darkPalette) = PoopWidgetStyler.resolvePair(context, snapshot, skinId)
+            val isCurrentlyDark = PoopWidgetStyler.isNightMode(context, snapshot?.optJSONObject("appTheme"))
 
             val defaultPooper = snapshot?.optJSONObject("defaultPooper")
             val familyMembers = snapshot?.optJSONArray("familyMembers")
@@ -73,23 +73,31 @@ class WeekHeatWidgetProvider : BasePoopWidgetProvider() {
                 views.setViewVisibility(R.id.iv_h_skin_bg, View.GONE)
                 views.setViewVisibility(R.id.iv_h_skin_stroke, View.GONE)
                 views.setInt(R.id.widget_heat_root, "setBackgroundResource", R.drawable.bg_widget_paper)
-                views.setTextColor(R.id.tv_h_name, ContextCompat.getColor(context, R.color.widget_ink))
-                views.setTextColor(R.id.tv_h_total, ContextCompat.getColor(context, R.color.widget_ink_3))
+                // 经典模式保留 XML @color/widget_* 动态资源绑定
+                PoopWidgetStyler.setClassicTextColorRes(views, R.id.tv_h_name, R.color.widget_ink, context)
+                PoopWidgetStyler.setClassicTextColorRes(views, R.id.tv_h_total, R.color.widget_ink_3, context)
             } else {
                 views.setInt(R.id.widget_heat_root, "setBackgroundColor", Color.TRANSPARENT)
+                // 跨天保护：快照日期非今日时卷纸皮肤撕痕归零，防止沿用昨日打卡次数
+                val heatSnapDate = snapshot?.optJSONObject("todaySummary")?.optString("dateStr", "") ?: ""
+                val heatIsSameDay = heatSnapDate.isEmpty() || heatSnapDate == WidgetRenderHelper.todayDateKey()
+                val heatTodayCount = if (heatIsSameDay) (memberData?.optInt("todayCount", 0) ?: 0) else 0
                 PoopWidgetStyler.applyCardBackground(
-                    views,
-                    R.id.iv_h_skin_bg,
-                    R.id.iv_h_skin_stroke,
-                    palette,
+                    views = views,
+                    bgViewId = R.id.iv_h_skin_bg,
+                    strokeViewId = R.id.iv_h_skin_stroke,
+                    lightPalette = lightPalette,
+                    darkPalette = darkPalette,
+                    isCurrentlyDark = isCurrentlyDark,
                     isLive = false,
                     lastBristolType = memberBristol,
                     streakDays = memberStreak,
                     aspectW = 320,
                     aspectH = 80,
+                    todayCount = heatTodayCount,
                 )
-                views.setTextColor(R.id.tv_h_name, palette.ink)
-                views.setTextColor(R.id.tv_h_total, palette.ink3)
+                PoopWidgetStyler.setDynamicTextColor(views, R.id.tv_h_name, lightPalette.ink, darkPalette.ink, isCurrentlyDark)
+                PoopWidgetStyler.setDynamicTextColor(views, R.id.tv_h_total, lightPalette.ink3, darkPalette.ink3, isCurrentlyDark)
             }
 
             val cellIds = intArrayOf(
@@ -108,7 +116,7 @@ class WeekHeatWidgetProvider : BasePoopWidgetProvider() {
             val weekDays = snapshot?.optJSONArray("weekDays")
             val weekCountsArr = memberData?.optJSONArray("weekCounts")
             val fallbackLabels = arrayOf("一", "二", "三", "四", "五", "六", "日")
-            // 【B2】跨周校验：若快照 7 天不包含今天，说明已进入新一周且用户尚未打开 App，
+            // 跨周校验：若快照 7 天不包含今天，说明已进入新一周且用户尚未打开 App，
             // 按当前周空数据渲染并重建今天所在周的日期，绝不把上周热力条标为「本周」。
             val todayDateKey = WidgetRenderHelper.todayDateKey()
             var containsToday = false
@@ -143,7 +151,29 @@ class WeekHeatWidgetProvider : BasePoopWidgetProvider() {
             }
             var totalWeek = 0
 
-            val baseFill = palette.brandFill
+            // 4 档热力着色：按浅色/深色双调色板分别合成不透明背景色并自动匹配高对比度文字色
+            fun heatCellStyle(p: PoopWidgetPalette, count: Int): Pair<Int, Int> {
+                val baseFill = p.brandFill
+                fun mixOver(bg: Int, fg: Int, alpha: Float): Int {
+                    val r = (Color.red(bg) * (1f - alpha) + Color.red(fg) * alpha).toInt().coerceIn(0, 255)
+                    val g = (Color.green(bg) * (1f - alpha) + Color.green(fg) * alpha).toInt().coerceIn(0, 255)
+                    val b = (Color.blue(bg) * (1f - alpha) + Color.blue(fg) * alpha).toInt().coerceIn(0, 255)
+                    return Color.rgb(r, g, b)
+                }
+                return when {
+                    count <= 0 -> p.surface2 to PoopWidgetStyler.ensureMinContrast(p.ink3, p.surface2, 4.5, preferLight = p.isDark)
+                    count == 1 -> {
+                        val bg = mixOver(p.cardBg, baseFill, 0.28f)
+                        bg to PoopWidgetStyler.pickHighContrastOnColor(bg)
+                    }
+                    count == 2 -> {
+                        val bg = mixOver(p.cardBg, baseFill, 0.62f)
+                        bg to PoopWidgetStyler.pickHighContrastOnColor(bg)
+                    }
+                    else -> baseFill to PoopWidgetStyler.pickHighContrastOnColor(baseFill)
+                }
+            }
+
             for (i in 0 until 7) {
                 val dayObj = if (containsToday) weekDays?.optJSONObject(i) else null
                 val dateStr = activeWeekDates?.get(i)?.first ?: dayObj?.optString("dateStr", "").orEmpty()
@@ -162,16 +192,11 @@ class WeekHeatWidgetProvider : BasePoopWidgetProvider() {
                 }
                 totalWeek += count
 
-                // 4 档热力着色：0 浅底 / 1 28% / 2 62% / 3+ 100% 满色
-                val (cellColor, textColor) = when {
-                    count <= 0 -> palette.surface2 to palette.ink3
-                    count == 1 -> Color.argb(72, Color.red(baseFill), Color.green(baseFill), Color.blue(baseFill)) to palette.ink
-                    count == 2 -> Color.argb(158, Color.red(baseFill), Color.green(baseFill), Color.blue(baseFill)) to Color.WHITE
-                    else -> baseFill to Color.WHITE
-                }
-                views.setInt(bgIds[i], "setColorFilter", cellColor)
+                val (lightBg, lightText) = heatCellStyle(lightPalette, count)
+                val (darkBg, darkText) = heatCellStyle(darkPalette, count)
+                PoopWidgetStyler.setDynamicColorFilter(views, bgIds[i], lightBg, darkBg, isCurrentlyDark)
                 views.setTextViewText(lblIds[i], if (count > 0) "$label$count" else label)
-                views.setTextColor(lblIds[i], textColor)
+                PoopWidgetStyler.setDynamicTextColor(views, lblIds[i], lightText, darkText, isCurrentlyDark)
                 views.setContentDescription(cellIds[i], "$targetName $dateStr 共 $count 次，点击查看当天记录")
 
                 if (!previewMode && dateStr.isNotEmpty()) {

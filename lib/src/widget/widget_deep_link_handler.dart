@@ -48,7 +48,7 @@ class WidgetActionTriggerNotifier extends Notifier<WidgetUiAction?> {
   bool pendingAutoPickPhoto = false;
   int? pendingWidgetId;
 
-  /// 【A6】热力条深链携带的目标日期（已通过 parseIsoDate 校验合法）。
+  /// 热力条深链携带的目标日期（已通过 parseIsoDate 校验合法）。
   DateTime? pendingFocusDay;
 
   void trigger(

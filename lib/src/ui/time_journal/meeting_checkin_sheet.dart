@@ -384,11 +384,28 @@ class _MeetingCheckInSheetState extends ConsumerState<_MeetingCheckInSheet> {
             ),
             const SizedBox(height: 14),
 
-            Text('车次 / 航班（选填）', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: t.ink2)),
-            const SizedBox(height: 6),
-            TextField(
-              controller: _trainCtrl,
-              decoration: _deco(t, '如 G1314'),
+            Builder(
+              builder: (_) {
+                final curSkin = TimeWidgetStyle.parse(widget.entry.widgetStyleJson).skinId;
+                final (lbl, hint) = switch (curSkin) {
+                  'ticket_boarding' => ('航班号（选填）', '如 CA520'),
+                  'ticket_cinema' => ('影厅 / 场次（选填）', '如 IMAX 520厅'),
+                  'ticket_concert' => ('巡演 / 专场（选填）', '如 LIVE TOUR 520'),
+                  'ticket_metro' => ('线路名（选填）', '如 520号线'),
+                  _ => ('车次 / 航班（选填）', '如 G520 / K520 / CA520'),
+                };
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(lbl, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: t.ink2)),
+                    const SizedBox(height: 6),
+                    TextField(
+                      controller: _trainCtrl,
+                      decoration: _deco(t, hint),
+                    ),
+                  ],
+                );
+              },
             ),
 
             if (!_scheduleOnly || widget.backfillMode) ...[

@@ -123,7 +123,7 @@ class _HistoryStatsViewState extends ConsumerState<HistoryStatsView> {
     _wasEmpty = summary?.isEmpty ?? true;
 
     final Widget bodyContent;
-    // 【A4】首次聚合失败且没有任何旧数据时，展示带「重试」的错误卡，而不是永远转圈；
+    // 首次聚合失败且没有任何旧数据时，展示带「重试」的错误卡，而不是永远转圈；
     // 已有旧数据而刷新失败时保留旧数据，并在顶部给一条轻提示，避免静默展示过期口径。
     final hasError = summaryAsync.hasError && !summaryAsync.isLoading;
     // 缓存 `_cachedSummary` 可能属于上一个筛选（其他成员/周期），当前查询自身失败且无自己的数据时

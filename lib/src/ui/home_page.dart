@@ -69,8 +69,12 @@ class HomePage extends ConsumerWidget {
           Navigator.of(context).popUntil((route) => route.isFirst);
           showCreateRecordSheet(context);
         } else if (next == WidgetUiAction.openTimeEntry && entryId != null && entryId.isNotEmpty) {
-          Navigator.of(context).popUntil((route) => route.isFirst);
-          Navigator.of(context).push(
+          // 从桌面时光小组件直达详情页时，先垫入时光手帐日子列表，
+          // 确保用户点左上角返回先回到日子列表，再返回才是打卡首页
+          final nav = Navigator.of(context);
+          nav.popUntil((route) => route.isFirst);
+          nav.push(smoothPageRoute(const TimeJournalPage(), instantPush: true));
+          nav.push(
             smoothPageRoute(
               TimeEntryDetailPage(
                 entryId: entryId,
@@ -81,19 +85,19 @@ class HomePage extends ConsumerWidget {
           );
         } else if (next == WidgetUiAction.openTimeStudio) {
           final db = ref.read(databaseProvider);
-          Navigator.of(context).popUntil((route) => route.isFirst);
+          final nav = Navigator.of(context);
+          nav.popUntil((route) => route.isFirst);
           if (entryId == null || entryId.isEmpty) {
-            Navigator.of(context).push(
-              smoothPageRoute(const TimeJournalPage(), instantPush: true),
-            );
+            nav.push(smoothPageRoute(const TimeJournalPage(), instantPush: true));
             return;
           }
           (db.select(db.timeEntries)..where((t) => t.id.equals(entryId)))
               .getSingleOrNull()
               .then((entry) {
             if (!context.mounted) return;
+            nav.push(smoothPageRoute(const TimeJournalPage(), instantPush: true));
             if (entry != null) {
-              Navigator.of(context).push(
+              nav.push(
                 smoothPageRoute(
                   WidgetStudioPage(
                     entry: entry,
@@ -102,10 +106,6 @@ class HomePage extends ConsumerWidget {
                   ),
                   instantPush: true,
                 ),
-              );
-            } else {
-              Navigator.of(context).push(
-                smoothPageRoute(const TimeJournalPage(), instantPush: true),
               );
             }
           });

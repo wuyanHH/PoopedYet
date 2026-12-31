@@ -438,7 +438,7 @@ class _BackfillSheetState extends ConsumerState<BackfillSheet> {
       final db = ref.read(databaseProvider);
       final cleanStart = toMinutePrecision(_start);
       final cleanEnd = _end == null ? null : toMinutePrecision(_end!);
-      // 将记录与全部备注包入同一事务，避免中途写备注失败后重试产生重复主记录（B10）
+      // 将记录与全部备注包入同一事务，避免中途写备注失败后重试产生重复主记录
       await db.transaction(() async {
         final rec = await db.addHistoricalRecord(
           pooperId: id,

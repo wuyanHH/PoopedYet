@@ -10,7 +10,7 @@ import android.os.Build
 import org.json.JSONObject
 
 /**
- * 「应用内一键添加桌面小组件」统一入口（打卡 3 款 + 时光主题 4 款共用）。
+ * 「应用内一键添加桌面小组件」统一入口（打卡 5 款 + 时光主题 8 款共用）。
  *
  * 职责：
  * 1. 把 [type]（`small` / `medium` / `large` / `time_love` / `time_journal` /

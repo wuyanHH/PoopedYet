@@ -70,7 +70,7 @@ class ThemeSettingsPage extends ConsumerWidget {
           SettingsCard(
             children: [
               // 4 项分段器若放进 SettingsRow.trailing 会得到无界宽度，导致自动等宽失效并挤压标题；
-              // 因此改为标题行下方独立通栏展开，保证窄屏与大字号下依然舒展无溢出（B13）。
+              // 因此改为标题行下方独立通栏展开，保证窄屏与大字号下依然舒展无溢出。
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
                 child: Column(

@@ -30,7 +30,7 @@ import 'history_stats_view.dart';
 class HistoryPage extends ConsumerStatefulWidget {
   const HistoryPage({super.key, this.focusDay});
 
-  /// 【A6】从桌面「本周热力条」点击格子进入时携带的目标日期。
+  /// 从桌面「本周热力条」点击格子进入时携带的目标日期。
   ///
   /// 非 null 时：直接停在「明细」页，并临时把筛选器设为这一天（from=to=该日）；
   /// 退出历史页时恢复进入前的筛选条件，避免污染用户已有的筛选状态。
@@ -84,7 +84,7 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
 
   @override
   void dispose() {
-    // 【A6】退出定位模式时恢复进入前的筛选；dispose 期间不能修改 provider，改用微任务延后。
+    // 退出定位模式时恢复进入前的筛选；dispose 期间不能修改 provider，改用微任务延后。
     final saved = _savedFilter;
     if (saved != null) {
       final notifier = _filterNotifier;

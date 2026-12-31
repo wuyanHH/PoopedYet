@@ -23,10 +23,10 @@
     <color name="widget_line">#ECE6E0</color>
     <color name="widget_line_strong">#DED5CC</color>
 
-    <!-- 文字层级（对白底 16.1:1 / 7.2:1 / 4.6:1） -->
+    <!-- 文字层级（对白底 17.5:1 / 6.9:1 / 5.5:1） -->
     <color name="widget_ink">#1A1613</color>
     <color name="widget_ink_2">#5F5852</color>
-    <color name="widget_ink_3">#8A817A</color>
+    <color name="widget_ink_3">#6F665E</color>
 
     <!-- 品牌焦糖 -->
     <color name="widget_brand_fill">#A85F29</color>

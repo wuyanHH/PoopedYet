@@ -538,3 +538,4 @@ CREATE UNIQUE INDEX ux_default ON poopers(is_default) WHERE is_default = 1;
 - **4 款打卡小组件专属皮肤**：`poop_roll`（卷纸手帐）、`poop_bristol`（布里斯托健康色带，读取 `lastBristolType`）、`poop_streak`（连续打卡暖金徽纹，读取 `streakDays`）、`poop_sticky`（便签贴纸）。
 - **2 款新打卡小组件形态**：`QuickStartWidgetProvider`（2×1 快捷胶囊，一键开屙+实时计时）与 `WeekHeatWidgetProvider`（4×1 本周热力条，读取 `weekCounts`，点击直达 `poopedyet://history?date=yyyy-MM-dd`）。
 - 全部 29 套时光皮肤统一登记于 `assets/skins/skins.json` 并通过 `test/theme/time_widget_skins_contrast_test.dart`（WCAG AA ≥ 4.5:1）与 `test/tool/skins_generated_in_sync_test.dart` 一致性守卫。
+- **深浅模式原子同步与体验精修**：`values-night/colors.xml` 提亮 `widget_ink_2`（`#C8BFB6`）/ `widget_ink_3`（`#B0A69E`），`values/colors.xml` 压深 `widget_ink_3`（`#6F665E`），并分离 `liveFill`（`#2F7A4F`）与 `live` 语义，由 `PoopWidgetStylerContrastTest` 自动守卫；装扮工坊升级为固定吸顶预览舞台 + 未保存确认抽屉，补齐职场隐身文案脱敏与纪念日/整百/520/1314 限定彩蛋。

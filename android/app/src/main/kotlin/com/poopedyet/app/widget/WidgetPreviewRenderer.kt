@@ -133,7 +133,7 @@ internal object WidgetPreviewRenderer {
                     entry = entry,
                     styleOverride = styleOverride,
                     sizeMode = sizeMode,
-                    bgLocalPathOverride = bgLocalPath,
+                    bgLocalPathOverride = bgLocalPath ?: "",
                     targetDaysOverride = targetDaysOverride,
                     showConfigButton = showConfigButton,
                     familyMembers = familyMembers,
@@ -187,7 +187,7 @@ internal object WidgetPreviewRenderer {
     }
 
     /**
-     * 渲染噗噗打卡 3 款桌面小组件（small / medium / large）实时预览图。
+     * 渲染噗噗打卡 5 款桌面小组件（small / medium / large / quick / week_heat）实时预览图。
      */
     fun renderPoopWidgetPreview(
         context: Context,

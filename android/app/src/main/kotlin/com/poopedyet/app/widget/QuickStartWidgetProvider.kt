@@ -6,7 +6,6 @@ import android.graphics.Color
 import android.os.SystemClock
 import android.view.View
 import android.widget.RemoteViews
-import androidx.core.content.ContextCompat
 import com.poopedyet.app.R
 import org.json.JSONObject
 
@@ -52,7 +51,8 @@ class QuickStartWidgetProvider : BasePoopWidgetProvider() {
             }
             val skinId = PoopWidgetStyler.normalizeSkinId(rawSkinId)
             val useClassic = skinId == "classic"
-            val palette = PoopWidgetStyler.resolve(context, snapshot, skinId)
+            val (lightPalette, darkPalette) = PoopWidgetStyler.resolvePair(context, snapshot, skinId)
+            val isCurrentlyDark = PoopWidgetStyler.isNightMode(context, snapshot?.optJSONObject("appTheme"))
 
             val isIncognito = snapshot?.optBoolean("isIncognito", false) ?: false
             val defaultPooper = snapshot?.optJSONObject("defaultPooper")
@@ -93,29 +93,46 @@ class QuickStartWidgetProvider : BasePoopWidgetProvider() {
                     "setBackgroundResource",
                     if (isLive) R.drawable.bg_btn_live else R.drawable.bg_btn_brand,
                 )
-                views.setTextColor(R.id.tv_q_name, ContextCompat.getColor(context, R.color.widget_ink))
-                views.setTextColor(R.id.tv_q_status, ContextCompat.getColor(context, R.color.widget_ink_3))
-                views.setTextColor(R.id.chrono_q_timer, ContextCompat.getColor(context, R.color.widget_live))
-                views.setTextColor(R.id.tv_q_btn_text, ContextCompat.getColor(context, R.color.widget_on_brand))
+                // 经典模式使用动态 @color/widget_* 资源绑定，避免写死 ARGB 整数导致系统深浅切换撕裂
+                PoopWidgetStyler.setClassicTextColorRes(views, R.id.tv_q_name, R.color.widget_ink, context)
+                PoopWidgetStyler.setClassicTextColorRes(views, R.id.tv_q_status, R.color.widget_ink_3, context)
+                PoopWidgetStyler.setClassicTextColorRes(views, R.id.chrono_q_timer, R.color.widget_live, context)
+                PoopWidgetStyler.setClassicTextColorRes(views, R.id.tv_q_btn_text, R.color.widget_on_brand, context)
             } else {
                 views.setInt(R.id.widget_quick_root, "setBackgroundColor", Color.TRANSPARENT)
                 views.setInt(R.id.btn_q_action, "setBackgroundColor", Color.TRANSPARENT)
                 PoopWidgetStyler.applyCardBackground(
-                    views,
-                    R.id.iv_q_skin_bg,
-                    R.id.iv_q_skin_stroke,
-                    palette,
+                    views = views,
+                    bgViewId = R.id.iv_q_skin_bg,
+                    strokeViewId = R.id.iv_q_skin_stroke,
+                    lightPalette = lightPalette,
+                    darkPalette = darkPalette,
+                    isCurrentlyDark = isCurrentlyDark,
                     isLive = isLive,
                     lastBristolType = memberBristol,
                     streakDays = memberStreak,
                     aspectW = 240,
                     aspectH = 100,
+                    todayCount = todayCount,
                 )
-                PoopWidgetStyler.applyActionPill(views, R.id.iv_q_btn_bg, palette, isLive = isLive)
-                views.setTextColor(R.id.tv_q_name, palette.ink)
-                views.setTextColor(R.id.tv_q_status, palette.ink3)
-                views.setTextColor(R.id.chrono_q_timer, palette.live)
-                views.setTextColor(R.id.tv_q_btn_text, palette.onBrand)
+                PoopWidgetStyler.applyActionPill(
+                    views = views,
+                    pillBgViewId = R.id.iv_q_btn_bg,
+                    lightPalette = lightPalette,
+                    darkPalette = darkPalette,
+                    isCurrentlyDark = isCurrentlyDark,
+                    isLive = isLive,
+                )
+                PoopWidgetStyler.setDynamicTextColor(views, R.id.tv_q_name, lightPalette.ink, darkPalette.ink, isCurrentlyDark)
+                PoopWidgetStyler.setDynamicTextColor(views, R.id.tv_q_status, lightPalette.ink3, darkPalette.ink3, isCurrentlyDark)
+                PoopWidgetStyler.setDynamicTextColor(views, R.id.chrono_q_timer, lightPalette.live, darkPalette.live, isCurrentlyDark)
+                PoopWidgetStyler.setDynamicTextColor(
+                    views,
+                    R.id.tv_q_btn_text,
+                    if (isLive) lightPalette.onLiveFill else lightPalette.onBrand,
+                    if (isLive) darkPalette.onLiveFill else darkPalette.onBrand,
+                    isCurrentlyDark,
+                )
             }
 
             if (isLive) {

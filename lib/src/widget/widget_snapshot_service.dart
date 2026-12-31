@@ -594,7 +594,7 @@ List<Map<String, String>> buildSeasonCalendar({DateTime? now}) {
   // 2) 农历窗口（从 today - 15 天起检索，防止正处春节或中秋期间遗漏当前窗口）
   final lookback = addDays(today, -15);
 
-  /// 【A8】预测窗口为 400 天（> 13 个月），同一农历节日可能在窗口内出现两次
+  /// 预测窗口为 400 天（> 13 个月），同一农历节日可能在窗口内出现两次
   /// （例如 9 月初起算会同时覆盖当年与次年中秋），因此循环取「下一次出现」，
   /// 直到该次出现的窗口起点已超过预测终点为止。
   void addLunarFestival({

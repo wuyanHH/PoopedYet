@@ -87,6 +87,8 @@ class _TimeEntryEditorSheetState extends ConsumerState<_TimeEntryEditorSheet> {
   late bool _reminderEnabled;
   late List<int> _reminderDays;
   late String _reminderTime;
+  /// 当前条目已选皮肤 ID，用于在见面记录中按皮肤动态切换车次/影厅/线路等标签。
+  late final String _currentSkinId;
   bool _saving = false;
 
   @override
@@ -99,6 +101,7 @@ class _TimeEntryEditorSheetState extends ConsumerState<_TimeEntryEditorSheet> {
     _fromCityCtrl = TextEditingController(text: initFrom);
     _toCityCtrl = TextEditingController(text: initTo);
     final parsedStyle = TimeWidgetStyle.parse(e?.widgetStyleJson);
+    _currentSkinId = parsedStyle.skinId;
     final ex = parsedStyle.extras;
     _trainNoCtrl = TextEditingController(text: ex.trainNo);
     _seatNoteCtrl = TextEditingController(text: ex.seatNote);
@@ -616,47 +619,90 @@ class _TimeEntryEditorSheetState extends ConsumerState<_TimeEntryEditorSheet> {
                     ],
                   ),
                   const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      Expanded(
-                        flex: 3,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const _FieldLabel('车次 / 航班（选填）'),
-                            TextField(
-                              controller: _trainNoCtrl,
-                              maxLength: 16,
-                              decoration: _inputDeco(t, hint: '如 G1314'),
-                              buildCounter: (_, {required currentLength, required isFocused, maxLength}) => null,
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        flex: 2,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const _FieldLabel('历史已见次数'),
-                            TextField(
-                              controller: _baseCountCtrl,
-                              keyboardType: TextInputType.number,
-                              decoration: _inputDeco(t, hint: '如 0', suffix: '次'),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  const _FieldLabel('席别 / 票面寄语（选填）'),
-                  TextField(
-                    controller: _seatNoteCtrl,
-                    maxLength: 32,
-                    decoration: _inputDeco(t, hint: '如 二等座 · 靠窗'),
-                    buildCounter: (_, {required currentLength, required isFocused, maxLength}) => null,
+                  Builder(
+                    builder: (_) {
+                      // 按当前票根皮肤动态切换字段语义，让用户填写电影票/演唱会/地铁卡时一目了然
+                      final (trainLabel, trainHint, seatLabel, seatHint) =
+                          switch (_currentSkinId) {
+                        'ticket_boarding' => (
+                            '航班号（选填）',
+                            '如 CA520',
+                            '舱位 / 座位（选填）',
+                            '如 头等舱 · 05A 靠窗',
+                          ),
+                        'ticket_cinema' => (
+                            '影厅 / 场次（选填）',
+                            '如 IMAX 520厅',
+                            '座位（选填）',
+                            '如 05排20座',
+                          ),
+                        'ticket_concert' => (
+                            '巡演 / 专场（选填）',
+                            '如 LIVE TOUR 520',
+                            '区域 / 看台（选填）',
+                            '如 VIP 内场前排',
+                          ),
+                        'ticket_metro' => (
+                            '线路名（选填）',
+                            '如 520号线',
+                            '站点路线（选填）',
+                            '如 心动站 → 重逢站',
+                          ),
+                        _ => (
+                            '车次 / 航班（选填）',
+                            '如 G520 / K520 / CA520',
+                            '席别 / 票面寄语（选填）',
+                            '如 二等座 · 靠窗',
+                          ),
+                      };
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                flex: 3,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    _FieldLabel(trainLabel),
+                                    TextField(
+                                      controller: _trainNoCtrl,
+                                      maxLength: 16,
+                                      decoration: _inputDeco(t, hint: trainHint),
+                                      buildCounter: (_, {required currentLength, required isFocused, maxLength}) => null,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                flex: 2,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const _FieldLabel('历史已见次数'),
+                                    TextField(
+                                      controller: _baseCountCtrl,
+                                      keyboardType: TextInputType.number,
+                                      decoration: _inputDeco(t, hint: '如 0', suffix: '次'),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 14),
+                          _FieldLabel(seatLabel),
+                          TextField(
+                            controller: _seatNoteCtrl,
+                            maxLength: 32,
+                            decoration: _inputDeco(t, hint: seatHint),
+                            buildCounter: (_, {required currentLength, required isFocused, maxLength}) => null,
+                          ),
+                        ],
+                      );
+                    },
                   ),
                 ],
                 const SizedBox(height: 14),

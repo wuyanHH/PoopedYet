@@ -6,7 +6,6 @@ import android.graphics.Color
 import android.os.SystemClock
 import android.view.View
 import android.widget.RemoteViews
-import androidx.core.content.ContextCompat
 import com.poopedyet.app.R
 import org.json.JSONObject
 
@@ -55,7 +54,8 @@ class MediumWidgetProvider : BasePoopWidgetProvider() {
             }
             val skinId = PoopWidgetStyler.normalizeSkinId(rawSkinId)
             val useClassic = skinId == "classic"
-            val palette = PoopWidgetStyler.resolve(context, snapshot, skinId)
+            val (lightPalette, darkPalette) = PoopWidgetStyler.resolvePair(context, snapshot, skinId)
+            val isCurrentlyDark = PoopWidgetStyler.isNightMode(context, snapshot?.optJSONObject("appTheme"))
 
             val isIncognito = snapshot?.optBoolean("isIncognito", false) ?: false
             val todaySummary = snapshot?.optJSONObject("todaySummary")
@@ -147,16 +147,17 @@ class MediumWidgetProvider : BasePoopWidgetProvider() {
                 views.setViewVisibility(R.id.iv_m_streak_bg, View.GONE)
                 views.setInt(R.id.widget_medium_root, "setBackgroundResource", R.drawable.bg_widget_paper)
                 views.setInt(R.id.tv_medium_streak, "setBackgroundResource", R.drawable.bg_badge_soft)
-                views.setInt(R.id.div_m_h, "setBackgroundColor", ContextCompat.getColor(context, R.color.widget_line))
-                views.setInt(R.id.div_m_v, "setBackgroundColor", ContextCompat.getColor(context, R.color.widget_line))
-                views.setTextColor(R.id.tv_m_name, ContextCompat.getColor(context, R.color.widget_ink))
-                views.setTextColor(R.id.tv_m_status, ContextCompat.getColor(context, R.color.widget_ink_3))
-                views.setTextColor(R.id.tv_medium_streak, ContextCompat.getColor(context, R.color.widget_brand_ink))
-                views.setTextColor(R.id.tv_m_big_num, ContextCompat.getColor(context, R.color.widget_ink))
-                views.setTextColor(R.id.tv_m_big_label, ContextCompat.getColor(context, R.color.widget_ink_3))
-                views.setTextColor(R.id.chrono_m_timer, ContextCompat.getColor(context, R.color.widget_live))
-                views.setTextColor(R.id.tv_m_elapsed, ContextCompat.getColor(context, R.color.widget_live))
-                views.setTextColor(R.id.tv_btn_m_action_text, ContextCompat.getColor(context, R.color.widget_on_brand))
+                // 经典模式保留 XML @color/widget_* 动态资源引用（API 31+ 随系统深浅色自动切换）
+                views.setInt(R.id.div_m_h, "setBackgroundResource", R.color.widget_line)
+                views.setInt(R.id.div_m_v, "setBackgroundResource", R.color.widget_line)
+                PoopWidgetStyler.setClassicTextColorRes(views, R.id.tv_m_name, R.color.widget_ink, context)
+                PoopWidgetStyler.setClassicTextColorRes(views, R.id.tv_m_status, R.color.widget_ink_3, context)
+                PoopWidgetStyler.setClassicTextColorRes(views, R.id.tv_medium_streak, R.color.widget_brand_ink, context)
+                PoopWidgetStyler.setClassicTextColorRes(views, R.id.tv_m_big_num, R.color.widget_ink, context)
+                PoopWidgetStyler.setClassicTextColorRes(views, R.id.tv_m_big_label, R.color.widget_ink_3, context)
+                PoopWidgetStyler.setClassicTextColorRes(views, R.id.chrono_m_timer, R.color.widget_live, context)
+                PoopWidgetStyler.setClassicTextColorRes(views, R.id.tv_m_elapsed, R.color.widget_live, context)
+                PoopWidgetStyler.setClassicTextColorRes(views, R.id.tv_btn_m_action_text, R.color.widget_on_brand, context)
                 views.setInt(R.id.iv_m_chevron, "setColorFilter", Color.TRANSPARENT)
                 views.setInt(R.id.iv_m_live_dot, "setColorFilter", Color.TRANSPARENT)
                 views.setInt(R.id.iv_btn_m_action_icon, "setColorFilter", Color.TRANSPARENT)
@@ -166,36 +167,50 @@ class MediumWidgetProvider : BasePoopWidgetProvider() {
                 views.setInt(R.id.tv_medium_streak, "setBackgroundColor", Color.TRANSPARENT)
                 val mBristol = memberData?.takeIf { !it.isNull("lastBristolType") }?.optInt("lastBristolType")
                 PoopWidgetStyler.applyCardBackground(
-                    views,
-                    R.id.iv_m_skin_bg,
-                    R.id.iv_m_skin_stroke,
-                    palette,
+                    views = views,
+                    bgViewId = R.id.iv_m_skin_bg,
+                    strokeViewId = R.id.iv_m_skin_stroke,
+                    lightPalette = lightPalette,
+                    darkPalette = darkPalette,
+                    isCurrentlyDark = isCurrentlyDark,
                     isLive = isLive,
                     lastBristolType = mBristol,
                     streakDays = streak,
                     aspectW = 320,
                     aspectH = 160,
+                    todayCount = totalToday,
                 )
-                PoopWidgetStyler.applyActionPill(views, R.id.iv_btn_m_action_bg, palette, isLive = isLive)
+                PoopWidgetStyler.applyActionPill(
+                    views = views,
+                    pillBgViewId = R.id.iv_btn_m_action_bg,
+                    lightPalette = lightPalette,
+                    darkPalette = darkPalette,
+                    isCurrentlyDark = isCurrentlyDark,
+                    isLive = isLive,
+                )
                 PoopWidgetStyler.applyTintedDrawable(
                     views,
                     R.id.iv_m_streak_bg,
                     R.drawable.bg_widget_pill_tintable,
-                    palette.brandSoft,
+                    lightPalette.brandSoft,
+                    darkPalette.brandSoft,
+                    isCurrentlyDark,
                 )
-                views.setInt(R.id.div_m_h, "setBackgroundColor", palette.line)
-                views.setInt(R.id.div_m_v, "setBackgroundColor", palette.line)
-                views.setTextColor(R.id.tv_m_name, palette.ink)
-                views.setTextColor(R.id.tv_m_status, palette.ink3)
-                views.setTextColor(R.id.tv_medium_streak, palette.brandInk)
-                views.setTextColor(R.id.tv_m_big_num, palette.ink)
-                views.setTextColor(R.id.tv_m_big_label, palette.ink3)
-                views.setTextColor(R.id.chrono_m_timer, palette.live)
-                views.setTextColor(R.id.tv_m_elapsed, palette.live)
-                views.setTextColor(R.id.tv_btn_m_action_text, palette.onBrand)
-                views.setInt(R.id.iv_m_chevron, "setColorFilter", palette.ink3)
-                views.setInt(R.id.iv_m_live_dot, "setColorFilter", palette.live)
-                views.setInt(R.id.iv_btn_m_action_icon, "setColorFilter", palette.onBrand)
+                PoopWidgetStyler.setDynamicBackgroundColor(views, R.id.div_m_h, lightPalette.line, darkPalette.line, isCurrentlyDark)
+                PoopWidgetStyler.setDynamicBackgroundColor(views, R.id.div_m_v, lightPalette.line, darkPalette.line, isCurrentlyDark)
+                PoopWidgetStyler.setDynamicTextColor(views, R.id.tv_m_name, lightPalette.ink, darkPalette.ink, isCurrentlyDark)
+                PoopWidgetStyler.setDynamicTextColor(views, R.id.tv_m_status, lightPalette.ink3, darkPalette.ink3, isCurrentlyDark)
+                PoopWidgetStyler.setDynamicTextColor(views, R.id.tv_medium_streak, lightPalette.brandInk, darkPalette.brandInk, isCurrentlyDark)
+                PoopWidgetStyler.setDynamicTextColor(views, R.id.tv_m_big_num, lightPalette.ink, darkPalette.ink, isCurrentlyDark)
+                PoopWidgetStyler.setDynamicTextColor(views, R.id.tv_m_big_label, lightPalette.ink3, darkPalette.ink3, isCurrentlyDark)
+                PoopWidgetStyler.setDynamicTextColor(views, R.id.chrono_m_timer, lightPalette.live, darkPalette.live, isCurrentlyDark)
+                PoopWidgetStyler.setDynamicTextColor(views, R.id.tv_m_elapsed, lightPalette.live, darkPalette.live, isCurrentlyDark)
+                val btnLightFg = if (isLive) lightPalette.onLiveFill else lightPalette.onBrand
+                val btnDarkFg = if (isLive) darkPalette.onLiveFill else darkPalette.onBrand
+                PoopWidgetStyler.setDynamicTextColor(views, R.id.tv_btn_m_action_text, btnLightFg, btnDarkFg, isCurrentlyDark)
+                PoopWidgetStyler.setDynamicColorFilter(views, R.id.iv_m_chevron, lightPalette.ink3, darkPalette.ink3, isCurrentlyDark)
+                PoopWidgetStyler.setDynamicColorFilter(views, R.id.iv_m_live_dot, lightPalette.live, darkPalette.live, isCurrentlyDark)
+                PoopWidgetStyler.setDynamicColorFilter(views, R.id.iv_btn_m_action_icon, btnLightFg, btnDarkFg, isCurrentlyDark)
             }
 
             if (isLive) {
@@ -290,7 +305,7 @@ class MediumWidgetProvider : BasePoopWidgetProvider() {
             }
 
             // ⑤ 右侧 7 天周历（只点亮当前成员自己的打卡）
-            renderWeekStrip(views, context, snapshot, widgetId, targetId, isIncognito, targetName, previewMode, useClassic, palette)
+            renderWeekStrip(views, context, snapshot, widgetId, targetId, isIncognito, targetName, previewMode, useClassic, lightPalette, darkPalette, isCurrentlyDark)
 
             return views
         }
@@ -305,7 +320,9 @@ class MediumWidgetProvider : BasePoopWidgetProvider() {
             targetName: String,
             previewMode: Boolean = false,
             useClassic: Boolean = true,
-            palette: PoopWidgetPalette? = null,
+            lightPalette: PoopWidgetPalette? = null,
+            darkPalette: PoopWidgetPalette? = null,
+            isCurrentlyDark: Boolean = false,
         ) {
             val weekDays = snapshot?.optJSONArray("weekDays") ?: return
 
@@ -339,21 +356,6 @@ class MediumWidgetProvider : BasePoopWidgetProvider() {
                 R.id.iv_cell_stroke_3, R.id.iv_cell_stroke_4, R.id.iv_cell_stroke_5,
                 R.id.iv_cell_stroke_6,
             )
-            val todayInkColor = if (!useClassic && palette != null) {
-                palette.brandInk
-            } else {
-                ContextCompat.getColor(context, R.color.widget_brand_ink)
-            }
-            val normalInkColor = if (!useClassic && palette != null) {
-                palette.ink
-            } else {
-                ContextCompat.getColor(context, R.color.widget_ink)
-            }
-            val normalWkColor = if (!useClassic && palette != null) {
-                palette.ink3
-            } else {
-                ContextCompat.getColor(context, R.color.widget_ink_3)
-            }
             val todayDateKey = WidgetRenderHelper.todayDateKey()
 
             // 检查快照的 7 天是否包含今天；若已跨入新一周且用户尚未打开 App，
@@ -430,10 +432,20 @@ class MediumWidgetProvider : BasePoopWidgetProvider() {
                     views.setTextViewText(wkViewIds[i], wkLabel)
                 }
                 views.setTextViewText(numViewIds[i], dayNum.toString())
-                views.setTextColor(wkViewIds[i], if (isToday) todayInkColor else normalWkColor)
-                views.setTextColor(numViewIds[i], if (isToday) todayInkColor else normalInkColor)
                 views.setViewVisibility(dotViewIds[i], if (ownCount > 0) View.VISIBLE else View.INVISIBLE)
-                if (useClassic || palette == null) {
+                if (useClassic || lightPalette == null || darkPalette == null) {
+                    PoopWidgetStyler.setClassicTextColorRes(
+                        views,
+                        wkViewIds[i],
+                        if (isToday) R.color.widget_brand_ink else R.color.widget_ink_3,
+                        context,
+                    )
+                    PoopWidgetStyler.setClassicTextColorRes(
+                        views,
+                        numViewIds[i],
+                        if (isToday) R.color.widget_brand_ink else R.color.widget_ink,
+                        context,
+                    )
                     views.setViewVisibility(cellBgViewIds[i], View.GONE)
                     views.setViewVisibility(cellStrokeViewIds[i], View.GONE)
                     views.setInt(dotViewIds[i], "setColorFilter", Color.TRANSPARENT)
@@ -443,24 +455,48 @@ class MediumWidgetProvider : BasePoopWidgetProvider() {
                         if (isToday) R.drawable.bg_cell_today else R.drawable.bg_cell_normal,
                     )
                 } else {
+                    PoopWidgetStyler.setDynamicTextColor(
+                        views,
+                        wkViewIds[i],
+                        if (isToday) lightPalette.brandInk else lightPalette.ink3,
+                        if (isToday) darkPalette.brandInk else darkPalette.ink3,
+                        isCurrentlyDark,
+                    )
+                    PoopWidgetStyler.setDynamicTextColor(
+                        views,
+                        numViewIds[i],
+                        if (isToday) lightPalette.brandInk else lightPalette.ink,
+                        if (isToday) darkPalette.brandInk else darkPalette.ink,
+                        isCurrentlyDark,
+                    )
                     views.setInt(cellViewIds[i], "setBackgroundColor", Color.TRANSPARENT)
                     PoopWidgetStyler.applyTintedDrawable(
                         views,
                         cellBgViewIds[i],
                         R.drawable.bg_widget_cell_tintable,
-                        if (isToday) palette.brandSoft else palette.surface2,
+                        if (isToday) lightPalette.brandSoft else lightPalette.surface2,
+                        if (isToday) darkPalette.brandSoft else darkPalette.surface2,
+                        isCurrentlyDark,
                     )
                     if (isToday) {
                         PoopWidgetStyler.applyTintedDrawable(
                             views,
                             cellStrokeViewIds[i],
                             R.drawable.bg_widget_cell_stroke_tintable,
-                            palette.brandFill,
+                            lightPalette.brandFill,
+                            darkPalette.brandFill,
+                            isCurrentlyDark,
                         )
                     } else {
                         views.setViewVisibility(cellStrokeViewIds[i], View.GONE)
                     }
-                    views.setInt(dotViewIds[i], "setColorFilter", palette.brandFill)
+                    PoopWidgetStyler.setDynamicColorFilter(
+                        views,
+                        dotViewIds[i],
+                        lightPalette.brandFill,
+                        darkPalette.brandFill,
+                        isCurrentlyDark,
+                    )
                 }
 
                 val label = if (isIncognito) {

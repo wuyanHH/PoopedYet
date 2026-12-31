@@ -271,7 +271,7 @@ extension CalendarQueries on AppDatabase {
       '  $noteWhere'
       ') GROUP BY content '
       'ORDER BY cnt DESC, content ASC '
-      // 提高粗聚候选上限至 200（B5）：防止含 \u00A0 等非常规空白的同词变体在 SQL 端分桶后被过早截断，
+      // 提高粗聚候选上限至 200：防止含 \u00A0 等非常规空白的同词变体在 SQL 端分桶后被过早截断，
       // 再统一在 Dart 侧执行 String.trim() 归并取 Top 5，保证与旧全量水合口径一致。
       'LIMIT 200',
       variables: vars,

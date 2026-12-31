@@ -48,7 +48,7 @@ internal object TimeLiveMetrics {
         val includeStart = entry.optBoolean("includeStartDay", true)
         val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("UTC")
-            // 严禁宽松解析把 2026-02-30 静默滚成 2026-03-02（B8）
+            // 严禁宽松解析把 2026-02-30 静默滚成 2026-03-02
             isLenient = false
         }
         // 固定 Locale.US 避免非拉丁/佛历区域产出与 sdf 不匹配的日期串
