@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pooped_yet/src/data/database.dart';
 import 'package:pooped_yet/src/data/queries.dart';
 import 'package:pooped_yet/src/domain/history_filter.dart';
+import 'package:pooped_yet/src/domain/poop_stats.dart';
 import 'package:pooped_yet/src/providers.dart';
 import 'package:pooped_yet/src/state/calendar_data.dart';
 import 'package:pooped_yet/src/state/history.dart';
@@ -183,6 +184,95 @@ void main() {
       expect(find.text('2 次'), findsOneWidget, reason: '12 号有两条');
       expect(find.text('1 次'), findsOneWidget);
       expect(_findTotal(3), findsOneWidget);
+    });
+
+    testWidgets('A6：focusDay 直达明细并单日筛选，退出后恢复原筛选', (tester) async {
+      await rec(meId, DateTime(2026, 10, 12, 9));
+      await rec(meId, DateTime(2026, 10, 11, 9));
+      await rec(dogId, DateTime(2026, 10, 11, 20));
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 2.625;
+      addTearDown(tester.view.reset);
+
+      // 进入前先设置一个用户自己的关键词筛选，用于验证退出后会被恢复
+      final container = ProviderContainer(overrides: [
+        sharedPrefsProvider.overrideWithValue(prefs),
+        databaseProvider.overrideWithValue(db),
+        holidaysProvider.overrideWith((ref) async => const <String, Holiday>{}),
+      ]);
+      addTearDown(container.dispose);
+      container.read(historyFilterProvider.notifier).setKeyword('保留我');
+
+      final showPage = ValueNotifier<bool>(true);
+      addTearDown(showPage.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            home: ValueListenableBuilder<bool>(
+              valueListenable: showPage,
+              builder: (_, show, _) => show
+                  ? HistoryPage(focusDay: DateTime(2026, 10, 11))
+                  : const SizedBox(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final f = container.read(historyFilterProvider);
+      expect(f.from, DateTime(2026, 10, 11));
+      expect(f.to, DateTime(2026, 10, 11));
+      // 单日筛选下只剩 10-11 当天的两条（我 + 阿狗），并且直接停在明细 Tab
+      expect(_findTotal(2), findsOneWidget);
+
+      // 卸载历史页 → 恢复进入前的筛选
+      showPage.value = false;
+      await tester.pumpAndSettle();
+      final restored = container.read(historyFilterProvider);
+      expect(restored.keyword, '保留我');
+      expect(restored.from, isNull);
+      expect(restored.to, isNull);
+    });
+
+    testWidgets('A4：统计聚合抛错时展示错误卡，点重试后恢复，不永远转圈', (tester) async {
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 2.625;
+      addTearDown(tester.view.reset);
+      await rec(meId, DateTime.now());
+
+      var shouldFail = true;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            sharedPrefsProvider.overrideWithValue(prefs),
+            databaseProvider.overrideWithValue(db),
+            holidaysProvider
+                .overrideWith((ref) async => const <String, Holiday>{}),
+            historyStatsSummaryProvider.overrideWith((ref, query) async {
+              if (shouldFail) throw StateError('模拟聚合失败');
+              return computePoopStatsFromRows(
+                await ref.watch(databaseProvider).queryStatsData(
+                      const HistoryFilter(),
+                    ),
+                range: query.range,
+                now: DateTime.now(),
+                weekStart: query.weekStart,
+              );
+            }),
+          ],
+          child: const MaterialApp(home: HistoryPage()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('stats_body_error')), findsOneWidget);
+      expect(find.byKey(const ValueKey('stats_body_loading')), findsNothing);
+
+      shouldFail = false;
+      await tester.tap(find.byKey(const ValueKey('stats_retry_btn')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('stats_body_error')), findsNothing);
     });
 
     testWidgets('顶部按人筛选：点「阿狗」只剩他的', (tester) async {

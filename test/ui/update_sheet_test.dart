@@ -33,7 +33,8 @@ ReleaseAssetInfo _makeAsset({
 }
 
 UpdateReleaseInfo _makeRelease({
-  String version = '1.4.0',
+  // 模拟远端更新版本需严格高于当前 kAppVersion（1.4.0），避免与当前版本标签重名
+  String version = '1.5.0',
   DateTime? publishedAt,
   String changelog = '## 新增功能\n- 新增手帐主题\n## 优化\n- 优化启动速度\n## 修复\n- 修复偶现闪退',
   List<ReleaseAssetInfo>? assets,
@@ -119,7 +120,7 @@ void main() {
     expect(find.text('发现新版本'), findsOneWidget);
     expect(find.text('2026年12月30日 · 本机 arm64-v8a'), findsOneWidget);
     expect(find.text('v$kAppVersion'), findsOneWidget);
-    expect(find.text('v1.4.0'), findsOneWidget);
+    expect(find.text('v1.5.0'), findsOneWidget);
     expect(find.text('已智能匹配 arm64-v8a · 14.0 MB'), findsOneWidget);
     expect(find.text('新增手帐主题'), findsOneWidget);
     expect(find.text('发布页'), findsOneWidget);

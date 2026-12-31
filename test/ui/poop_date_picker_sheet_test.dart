@@ -10,6 +10,7 @@ import 'package:pooped_yet/src/state/settings.dart';
 import 'package:pooped_yet/src/theme/tokens.dart';
 import 'package:pooped_yet/src/ui/records/record_form_widgets.dart';
 import 'package:pooped_yet/src/ui/time_journal/time_entry_editor_sheet.dart';
+import 'package:pooped_yet/src/ui/widgets/poop_date_bounds.dart';
 import 'package:pooped_yet/src/ui/widgets/poop_date_picker_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -652,6 +653,139 @@ void main() {
       expect(result!.lunar.month, todayLunar.month);
       expect(result!.lunar.day, todayLunar.day);
       expect(result!.lunar.isLeap, todayLunar.isLeap);
+    });
+
+    testWidgets('PoopDateBounds.history 透传至弹窗与内部年月选择器可达 1900 年与 2100 年', (tester) async {
+      // 使用整数逻辑宽度（避免 1080/2.625 在 2412 页 SliverFillViewport 上触发 Flutter 框架 1e-10 浮点断言）
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final prefs = await SharedPreferences.getInstance();
+      DateTime? picked;
+
+      await tester.pumpWidget(
+        _wrapApp(
+          prefs: prefs,
+          fakeToday: DateTime(2026, 12, 30),
+          child: Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () async {
+                picked = await showPoopDatePickerSheet(
+                  ctx,
+                  initialDate: DateTime(2026, 6, 15),
+                  bounds: PoopDateBounds.history,
+                  title: '历史日期',
+                );
+              },
+              child: const Text('打开历史'),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('打开历史'));
+      await tester.pumpAndSettle();
+
+      // 真正点击弹窗顶部「点击选择年份与月份」标题打开二级年月选择器
+      await tester.tap(find.byTooltip('点击选择年份与月份'));
+      await tester.pumpAndSettle();
+      // 点击年份标题展开年代/年份网格（标题格式为「2026 年」，中间带空格），验证 1900s 与 2100s 可达
+      final yearToggle = find.text('2026 年');
+      expect(yearToggle, findsOneWidget);
+      await tester.tap(yearToggle);
+      await tester.pumpAndSettle();
+      expect(find.text('1900s'), findsOneWidget);
+      await tester.ensureVisible(find.text('1900s'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('1900s'));
+      await tester.pumpAndSettle();
+      expect(find.text('1900'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('2100s'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('2100s'));
+      await tester.pumpAndSettle();
+      expect(find.text('2100'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('1900s'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('1900s'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('1900'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('1月').first);
+      await tester.pumpAndSettle();
+      // 切换年月只会移动视图到 1900-01，必须再点选 15 号才能把 _selected 改到 1900-01-15
+      await tester.tap(find.text('15').first);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('确定'));
+      await tester.pumpAndSettle();
+      expect(picked, DateTime(1900, 1, 15));
+    });
+
+    testWidgets('1900-01-15 早于农历表起点时，公历↔农历往返不得跳改至 1900-01-31', (tester) async {
+      final prefs = await SharedPreferences.getInstance();
+      PoopDatePickResult? result;
+
+      await tester.pumpWidget(
+        _wrapApp(
+          prefs: prefs,
+          fakeToday: DateTime(2026, 12, 30),
+          child: Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () async {
+                result = await showPoopDatePickerWithCalendar(
+                  ctx,
+                  initialDate: DateTime(1900, 1, 15),
+                  bounds: PoopDateBounds.history,
+                  title: '边界测试',
+                );
+              },
+              child: const Text('打开边界'),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('打开边界'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('农历'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('公历'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('确定'));
+      await tester.pumpAndSettle();
+      expect(result?.date, DateTime(1900, 1, 15));
+    });
+
+    testWidgets('既不传 bounds 也不传 firstDate/lastDate 时抛 ArgumentError（release 同样生效）', (tester) async {
+      final prefs = await SharedPreferences.getInstance();
+      Object? caught;
+      await tester.pumpWidget(
+        _wrapApp(
+          prefs: prefs,
+          fakeToday: DateTime(2026, 12, 30),
+          child: Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () async {
+                try {
+                  await showPoopDatePickerSheet(
+                    ctx,
+                    initialDate: DateTime(2026, 1, 1),
+                  );
+                } catch (e) {
+                  caught = e;
+                }
+              },
+              child: const Text('无边界'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('无边界'));
+      await tester.pump();
+      expect(caught, isA<ArgumentError>());
     });
   });
 }

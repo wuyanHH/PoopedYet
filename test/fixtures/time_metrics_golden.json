@@ -1,0 +1,409 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "event_past_include_start_default_milestones",
+      "today": "2026-12-29",
+      "slotTemplate": "love",
+      "targetDaysOverride": 0,
+      "entry": {
+        "id": "e1",
+        "kind": "event",
+        "anchorDate": "2026-04-13",
+        "repeatRule": "none",
+        "includeStartDay": true
+      },
+      "expect": {
+        "primaryDays": 261,
+        "directionLabel": "已经",
+        "ymdText": "8个月16天",
+        "nextMilestoneTarget": 300,
+        "nextMilestoneLeft": 39,
+        "nextMilestoneDate": "2027-02-06",
+        "nextMilestoneProgress": 0.61
+      }
+    },
+    {
+      "name": "event_past_exclude_start",
+      "today": "2026-12-29",
+      "slotTemplate": "journal",
+      "targetDaysOverride": 0,
+      "entry": {
+        "id": "e2",
+        "kind": "event",
+        "anchorDate": "2026-04-13",
+        "repeatRule": "none",
+        "includeStartDay": false
+      },
+      "expect": {
+        "primaryDays": 260,
+        "directionLabel": "已经",
+        "ymdText": "8个月16天",
+        "nextMilestoneTarget": 300,
+        "nextMilestoneLeft": 40,
+        "nextMilestoneDate": "2027-02-07",
+        "nextMilestoneProgress": 0.6
+      }
+    },
+    {
+      "name": "event_past_custom_milestones",
+      "today": "2026-12-29",
+      "slotTemplate": "love",
+      "targetDaysOverride": 0,
+      "entry": {
+        "id": "e3",
+        "kind": "event",
+        "anchorDate": "2026-01-01",
+        "repeatRule": "none",
+        "includeStartDay": true,
+        "autoMilestonesJson": "[180, 365, 500]"
+      },
+      "expect": {
+        "primaryDays": 363,
+        "directionLabel": "已经",
+        "ymdText": "11个月28天",
+        "nextMilestoneTarget": 365,
+        "nextMilestoneLeft": 2,
+        "nextMilestoneDate": "2026-12-31",
+        "nextMilestoneProgress": 0.9891891891891892
+      }
+    },
+    {
+      "name": "event_past_milestones_only_zero_falls_back_default",
+      "today": "2026-12-29",
+      "slotTemplate": "love",
+      "targetDaysOverride": 0,
+      "entry": {
+        "id": "e3_1",
+        "kind": "event",
+        "anchorDate": "2026-01-01",
+        "repeatRule": "none",
+        "includeStartDay": true,
+        "autoMilestonesJson": "[0]"
+      },
+      "expect": {
+        "primaryDays": 363,
+        "directionLabel": "已经",
+        "ymdText": "11个月28天",
+        "nextMilestoneTarget": 520,
+        "nextMilestoneLeft": 157,
+        "nextMilestoneDate": "2027-06-04",
+        "nextMilestoneProgress": 0.2863636363636364
+      }
+    },
+    {
+      "name": "event_past_milestones_only_negative_falls_back_default",
+      "today": "2026-12-29",
+      "slotTemplate": "love",
+      "targetDaysOverride": 0,
+      "entry": {
+        "id": "e3_2",
+        "kind": "event",
+        "anchorDate": "2026-01-01",
+        "repeatRule": "none",
+        "includeStartDay": true,
+        "autoMilestonesJson": "[-5]"
+      },
+      "expect": {
+        "primaryDays": 363,
+        "directionLabel": "已经",
+        "ymdText": "11个月28天",
+        "nextMilestoneTarget": 520,
+        "nextMilestoneLeft": 157,
+        "nextMilestoneDate": "2027-06-04",
+        "nextMilestoneProgress": 0.2863636363636364
+      }
+    },
+    {
+      "name": "event_past_milestones_empty_array_falls_back_default",
+      "today": "2026-12-29",
+      "slotTemplate": "love",
+      "targetDaysOverride": 0,
+      "entry": {
+        "id": "e3_3",
+        "kind": "event",
+        "anchorDate": "2026-01-01",
+        "repeatRule": "none",
+        "includeStartDay": true,
+        "autoMilestonesJson": "[]"
+      },
+      "expect": {
+        "primaryDays": 363,
+        "directionLabel": "已经",
+        "ymdText": "11个月28天",
+        "nextMilestoneTarget": 520,
+        "nextMilestoneLeft": 157,
+        "nextMilestoneDate": "2027-06-04",
+        "nextMilestoneProgress": 0.2863636363636364
+      }
+    },
+    {
+      "name": "event_today_include_start",
+      "today": "2026-12-29",
+      "slotTemplate": "journal",
+      "targetDaysOverride": 0,
+      "entry": {
+        "id": "e4",
+        "kind": "event",
+        "anchorDate": "2026-12-29",
+        "repeatRule": "none",
+        "includeStartDay": true
+      },
+      "expect": {
+        "primaryDays": 1,
+        "directionLabel": "就是今天",
+        "ymdText": "0天",
+        "nextMilestoneTarget": 0,
+        "nextMilestoneLeft": 0
+      }
+    },
+    {
+      "name": "event_today_exclude_start",
+      "today": "2026-12-29",
+      "slotTemplate": "journal",
+      "targetDaysOverride": 0,
+      "entry": {
+        "id": "e5",
+        "kind": "event",
+        "anchorDate": "2026-12-29",
+        "repeatRule": "none",
+        "includeStartDay": false
+      },
+      "expect": {
+        "primaryDays": 0,
+        "directionLabel": "就是今天",
+        "ymdText": "0天",
+        "nextMilestoneTarget": 0,
+        "nextMilestoneLeft": 0
+      }
+    },
+    {
+      "name": "event_future_countdown",
+      "today": "2026-12-29",
+      "slotTemplate": "journal",
+      "targetDaysOverride": 0,
+      "entry": {
+        "id": "e6",
+        "kind": "event",
+        "anchorDate": "2027-01-10",
+        "repeatRule": "none",
+        "includeStartDay": true
+      },
+      "expect": {
+        "primaryDays": 12,
+        "directionLabel": "还有",
+        "ymdText": "12天",
+        "targetDate": "2027-01-10"
+      }
+    },
+    {
+      "name": "milestone_explicit_target_10000",
+      "today": "2026-12-29",
+      "slotTemplate": "milestone",
+      "targetDaysOverride": 0,
+      "entry": {
+        "id": "m1",
+        "kind": "event",
+        "anchorDate": "2001-01-15",
+        "repeatRule": "yearly",
+        "includeStartDay": true,
+        "targetDays": 10000
+      },
+      "expect": {
+        "primaryDays": 520,
+        "directionLabel": "还剩",
+        "targetDate": "2028-06-01",
+        "nextMilestoneTarget": 10000,
+        "nextMilestoneLeft": 520,
+        "nextMilestoneProgress": 0.948
+      }
+    },
+    {
+      "name": "milestone_override_30000",
+      "today": "2026-12-29",
+      "slotTemplate": "milestone",
+      "targetDaysOverride": 30000,
+      "entry": {
+        "id": "m2",
+        "kind": "event",
+        "anchorDate": "2001-01-15",
+        "repeatRule": "yearly",
+        "includeStartDay": true,
+        "targetDays": 10000
+      },
+      "expect": {
+        "primaryDays": 20520,
+        "directionLabel": "还剩",
+        "targetDate": "2083-03-05",
+        "nextMilestoneTarget": 30000,
+        "nextMilestoneLeft": 20520,
+        "nextMilestoneProgress": 0.316
+      }
+    },
+    {
+      "name": "milestone_reached_exact_today",
+      "today": "2026-07-21",
+      "slotTemplate": "milestone",
+      "targetDaysOverride": 0,
+      "entry": {
+        "id": "m3",
+        "kind": "milestone",
+        "anchorDate": "2026-04-13",
+        "repeatRule": "none",
+        "includeStartDay": true,
+        "targetDays": 100
+      },
+      "expect": {
+        "primaryDays": 0,
+        "directionLabel": "就是今天",
+        "targetDate": "2026-07-21",
+        "nextMilestoneTarget": 100,
+        "nextMilestoneLeft": 0,
+        "nextMilestoneProgress": 1.0
+      }
+    },
+    {
+      "name": "meeting_future_reunion",
+      "today": "2026-12-29",
+      "slotTemplate": "ticket",
+      "targetDaysOverride": 0,
+      "entry": {
+        "id": "t1",
+        "kind": "meeting",
+        "anchorDate": "2026-12-01",
+        "lastMetDate": "2026-12-17",
+        "nextMeetDate": "2027-01-03",
+        "repeatRule": "none",
+        "includeStartDay": true
+      },
+      "expect": {
+        "primaryDays": 5,
+        "directionLabel": "距离重逢",
+        "targetDate": "2027-01-03",
+        "lastMetDaysAgo": 12
+      }
+    },
+    {
+      "name": "meeting_today",
+      "today": "2026-12-29",
+      "slotTemplate": "ticket",
+      "targetDaysOverride": 0,
+      "entry": {
+        "id": "t2",
+        "kind": "meeting",
+        "anchorDate": "2026-12-01",
+        "lastMetDate": "2026-12-20",
+        "nextMeetDate": "2026-12-29",
+        "repeatRule": "none",
+        "includeStartDay": true
+      },
+      "expect": {
+        "primaryDays": 0,
+        "directionLabel": "就是今天",
+        "targetDate": "2026-12-29",
+        "lastMetDaysAgo": 9
+      }
+    },
+    {
+      "name": "meeting_past_since_last",
+      "today": "2026-12-29",
+      "slotTemplate": "ticket",
+      "targetDaysOverride": 0,
+      "entry": {
+        "id": "t3",
+        "kind": "meeting",
+        "anchorDate": "2026-12-01",
+        "lastMetDate": "2026-12-17",
+        "nextMeetDate": "",
+        "repeatRule": "none",
+        "includeStartDay": true
+      },
+      "expect": {
+        "primaryDays": 12,
+        "directionLabel": "上次见面已",
+        "lastMetDaysAgo": 12
+      }
+    },
+    {
+      "name": "event_yearly_repeat_next_year",
+      "today": "2026-12-29",
+      "slotTemplate": "journal",
+      "targetDaysOverride": 0,
+      "entry": {
+        "id": "r1",
+        "kind": "event",
+        "anchorDate": "2020-01-10",
+        "repeatRule": "yearly",
+        "includeStartDay": true
+      },
+      "expect": {
+        "primaryDays": 12,
+        "directionLabel": "还有",
+        "ymdText": "12天",
+        "targetDate": "2027-01-10"
+      }
+    },
+    {
+      "name": "event_monthly_repeat_clamps_feb",
+      "today": "2026-02-01",
+      "slotTemplate": "journal",
+      "targetDaysOverride": 0,
+      "entry": {
+        "id": "r2",
+        "kind": "event",
+        "anchorDate": "2025-12-31",
+        "repeatRule": "monthly",
+        "includeStartDay": true
+      },
+      "expect": {
+        "primaryDays": 27,
+        "directionLabel": "还有",
+        "ymdText": "27天",
+        "targetDate": "2026-02-28"
+      }
+    },
+    {
+      "name": "milestone_auto_ladder_no_explicit_target",
+      "today": "2026-12-29",
+      "slotTemplate": "milestone",
+      "targetDaysOverride": 0,
+      "entry": {
+        "id": "m4",
+        "kind": "event",
+        "anchorDate": "2026-04-13",
+        "repeatRule": "none",
+        "includeStartDay": true
+      },
+      "expect": {
+        "primaryDays": 39,
+        "directionLabel": "还剩",
+        "targetDate": "2027-02-06",
+        "nextMilestoneTarget": 300,
+        "nextMilestoneLeft": 39,
+        "nextMilestoneProgress": 0.87
+      }
+    },
+    {
+      "name": "milestone_exceeded_past_target",
+      "today": "2026-08-01",
+      "slotTemplate": "milestone",
+      "targetDaysOverride": 0,
+      "entry": {
+        "id": "m5",
+        "kind": "milestone",
+        "anchorDate": "2026-04-13",
+        "repeatRule": "none",
+        "includeStartDay": true,
+        "targetDays": 100
+      },
+      "expect": {
+        "primaryDays": 11,
+        "directionLabel": "已达成",
+        "targetDate": "2026-07-21",
+        "nextMilestoneTarget": 100,
+        "nextMilestoneLeft": 0,
+        "nextMilestoneProgress": 1.0
+      }
+    }
+  ]
+}

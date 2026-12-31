@@ -208,6 +208,11 @@
 3. **公共组件单一来源与防重复编写准则**：
    - 新增页面或弹层前，必须先检索 `lib/src/ui/widgets/` 与 `lib/src/ui/calendar/` 复用已有能力：`SheetShell`、`WeekdayHeader`（支持 `showWeekNumberColumn: false` 复用）、`RollingNumberText`、`SettingsSegmented`、`PrimaryButton`、`SheetGhostButton`、`PressScaleTap` 以及 `record_form_widgets.dart` 中的 `rebaseRecordTimesToDay` 等纯函数。
    - 若现有组件仅差少量配置即可满足新场景，应向后兼容地扩展可选参数，禁止复制一份近似组件另起炉灶。
+4. **全链路边界透传与自动化守卫（v1.4.0 M1）**：
+   - 公共日期/时间选择器统一优先通过 `PoopDateBounds`（`lib/src/ui/widgets/poop_date_bounds.dart`，历史场景使用 `PoopDateBounds.history`）全链路透传，严禁二级弹窗静默回落近 5 年。
+   - `test/guard/ui_conventions_test.dart` 已将禁止原生 `AlertDialog` / `showDatePicker` / `showDateRangePicker` / `showTimePicker` / 裸 `showModalBottomSheet` 固化为自动门禁。
+   - `test/theme/tokens_distinct_test.dart` 强制守卫同主题内 `brandFill` 与状态色 `live / danger / off / work` 的 CIEDE2000 色差 ≥ 8.8；抹茶已向橄榄黄绿偏移、陶土已向橘赭偏移、深色焦糖 `brandFill` 压至 `#A85F29` 以满足白字 AA。
+   - 小组件皮肤唯一真理源为 `assets/skins/skins.json`；变更后执行 `dart run tool/gen_skins.dart` 同步生成 `lib/src/domain/time_skins.g.dart` 与 `TimeSkins.g.kt`，由 `test/tool/skins_generated_in_sync_test.dart` 与 `test/theme/time_widget_skins_contrast_test.dart` 强制校验。
 
 **FAB**
 焦糖渐变药丸，`＋ 现在开屙`。这是首页唯一的高饱和元素，视觉权重必须压过一切。
@@ -498,7 +503,7 @@ CREATE UNIQUE INDEX ux_default ON poopers(is_default) WHERE is_default = 1;
 - **页面范围**：20 页（含边界态与首次空状态），见第 9 节。
 - **记录状态名**：「正在屙」（不用"进行中"）、「未记结束」、「时长不详」。
 - **命名**：中文「屙了么」+ 英文 PoopedYet，包名 `com.poopedyet.app`。见 [naming.md](naming.md)。
-- **深色模式**：已落地（跟随系统 / 浅色 / 深色三档，五套主题色均通过 WCAG 2.1 AA 对比度测试守卫）。
+- **深色模式**：已落地（跟随系统 / 浅色 / 深色三档，八套主题色 × 四档纸张材质 × 明暗共 56 组有效矩阵均通过 WCAG 2.1 AA 对比度测试守卫）。
 - **弹窗与选择器统一铁律**：全应用底部弹层、日期/区间/时间选择器与二次确认框均统一收口至 `showPoopSheet` + `SheetShell` 及单一来源公共组件（详见 §6a），禁止新增原生 `showDatePicker` / `showDateRangePicker` / `showTimePicker`。
 
 **后续演进观察项**
@@ -509,3 +514,27 @@ CREATE UNIQUE INDEX ux_default ON poopers(is_default) WHERE is_default = 1;
 4. **读屏（TalkBack）语义与触控目标**：持续完善日历格与各操作入口的无障碍标签和最小命中热区。
 
 > 完整的问题清单（含阻塞项、工程与合规）见 [review.md](review.md)。
+
+---
+
+## 12. v1.4.0 主题矩阵、材质维度与桌面小组件皮肤化（M2）
+
+- **品牌色扩展（8 色）**：在经典 5 色（焦糖、抹茶、海盐、陶土、芋泥）末尾追加 `sakura`（樱粉 `#B84770`）、`graphite`（石墨 `#4E5866`）、`indigo`（靛蓝 `#4654A3`）；全部经过 CIEDE2000 辨识度守卫与 WCAG 2.1 AA 对比度校验。
+- **纸张材质维度（4 档）**：`AppPaperMaterial { warm, cool, slate, oled }`（默认 `warm` 与历史版本逐位一致，`oled` 在浅色模式下自动回落 `warm`、深色模式下使用纯黑 `#000000`）。8 色 × 4 材质 × 2 明暗（有效 56 组）均通过 `test/theme/tokens_contrast_test.dart` 自动化守卫。
+- **统一阴影、圆角与间距常量**：新增 `PoopTokens.shadow1`、`PoopRadii.{cell13, cell14, chip}`、`PoopSpacing.{s4..s24}` 以及深色适配头像色板 `kAvatarPaletteDark` / `avatarColorFor(id, {isDark})`。
+- **打卡小组件皮肤化**：每个已放置打卡小组件实例独立持久化 `skinId`（缺省 `classic`，老用户升级零变化），支持 `classic` / `follow_app`（读取 `appTheme.tokensLight` 与 `tokensDark`）/ `material_you`（仅 Android 12+ / API 31+ 展示并生效，低版本自动回落 `follow_app`）。
+- **时光小组件通用皮肤增强**：`paper` / `rose` / `matcha` / `glass` 已补齐完整 `darkPalette`（配合 `extras.skinAutoDark` 按需启用）；`glass` 提高底色不透明度以在白/中/黑三色壁纸上均达到 ≥ 4.5:1 对比度；新增 `extras.scrimAuto` 基于原图 16×16 下采样感知亮度自动计算遮罩强度 `clamp(0.28 + 0.50*L, 0.28, 0.78)`；主题切换后即时触发 `WidgetSyncManager.sync`。
+
+---
+
+## 13. v1.4.0 专属主题、节日自动换肤与新小组件形态（M3）
+
+- **10 款新增时光专属艺术皮肤（决策 A：仅 Kotlin Canvas 直绘，App 内通过 `NativeTimeWidgetPreview` 1:1 实时预览，非 Android 端优雅降级）**：
+  - 手帐倒数：`journal_polaroid`（拍立得）、`journal_chalk`（黑板粉笔）
+  - 里程碑进度：`milestone_sprout`（植物生长 5 阶段）、`milestone_summit`（登山海拔）、`milestone_stamps`（集章册）
+  - 相恋时光：`love_constellation`（双星星图）、`love_film`（胶片三帧）
+  - 见面票根：`ticket_cinema`（电影票）、`ticket_concert`（演唱会门票）、`ticket_metro`（地铁卡）
+- **4 款节日/季节限定自动换肤（`scope: "seasonal"`）**：`season_spring_festival`（春节红金）、`season_mid_autumn`（中秋月夜）、`season_christmas`（圣诞松红）、`season_sakura`（樱花季）；Dart 侧预计算未来 400 天 `seasonCalendar` 窗口，Kotlin 纯 JVM `SeasonResolver` 仅在 `extras.seasonalAuto == true` 时覆盖，跨午夜自动恢复原皮肤。
+- **4 款打卡小组件专属皮肤**：`poop_roll`（卷纸手帐）、`poop_bristol`（布里斯托健康色带，读取 `lastBristolType`）、`poop_streak`（连续打卡暖金徽纹，读取 `streakDays`）、`poop_sticky`（便签贴纸）。
+- **2 款新打卡小组件形态**：`QuickStartWidgetProvider`（2×1 快捷胶囊，一键开屙+实时计时）与 `WeekHeatWidgetProvider`（4×1 本周热力条，读取 `weekCounts`，点击直达 `poopedyet://history?date=yyyy-MM-dd`）。
+- 全部 29 套时光皮肤统一登记于 `assets/skins/skins.json` 并通过 `test/theme/time_widget_skins_contrast_test.dart`（WCAG AA ≥ 4.5:1）与 `test/tool/skins_generated_in_sync_test.dart` 一致性守卫。

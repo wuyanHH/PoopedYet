@@ -1,0 +1,5 @@
+# 默认 flutter test 跳过重型性能基准（10 万次历法 + 5 万条 SQLite）；
+# 需要测速时请显式运行：flutter test -t benchmark
+tags:
+  benchmark:
+    skip: "性能基准套件默认跳过，请显式运行 flutter test -t benchmark"

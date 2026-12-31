@@ -6,6 +6,7 @@ import 'package:pooped_yet/src/calendar/calendar_math.dart';
 import 'package:pooped_yet/src/state/calendar_data.dart';
 import 'package:pooped_yet/src/state/settings.dart';
 import 'package:pooped_yet/src/ui/calendar/year_month_picker.dart';
+import 'package:pooped_yet/src/ui/widgets/poop_date_bounds.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// 年月 / 周选择器的**接线**测试。
@@ -201,6 +202,23 @@ void main() {
       // 旧版这里靠 calendarRange 图标做跨月标记，重构后图标已移除 ——
       // 跨月周的区分改由右侧日期条里「非本月日期淡化」承担，
       // 那个是绘制层面的颜色差异，没有可断言的 widget，所以不再断言图标。
+    });
+
+    testWidgets('PoopDateBounds.history 解锁年月选择器回翻至 1900 年', (tester) async {
+      await tester.pumpWidget(host(
+        result: result,
+        useMonth: true,
+        openMonth: (ctx) => showYearMonthPickerSheet(
+          ctx,
+          current: DateTime(1900, 3, 1),
+          bounds: PoopDateBounds.history,
+        ),
+        openWeek: (_) async => null,
+      ));
+
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('1900'), findsWidgets);
     });
   });
 }

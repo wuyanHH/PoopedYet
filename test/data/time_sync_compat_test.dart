@@ -160,6 +160,64 @@ void main() {
       expect(parsed.extras.meetingHistory.single.memo, '伴侣新加的回忆');
     });
 
+    test('A1：updateTimeEntryAppearance 必须持久化三个外观自动开关，且仍保留并发票根', () async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+
+      await db.upsertTimeEntry(
+        TimeEntriesCompanion(
+          id: const Value('t_flags'),
+          title: const Value('跨城重逢'),
+          kind: const Value('meeting'),
+          anchorDate: const Value('2026-12-01'),
+          widgetStyleJson: Value(
+            const TimeWidgetStyle(template: 'ticket', skinId: 'ticket_modern')
+                .toJsonString(),
+          ),
+        ),
+      );
+      // 模拟伴侣端并发写入一张新票根
+      await db.recordTimeMeeting(
+        id: 't_flags',
+        metDateIso: '2026-12-28',
+        memo: '并发票根',
+      );
+
+      // 装扮台打开三个开关后保存
+      const edited = TimeWidgetStyle(
+        template: 'ticket',
+        skinId: 'ticket_modern',
+        extras: TimeEntryExtras(
+          skinAutoDark: true,
+          scrimAuto: true,
+          seasonalAuto: true,
+        ),
+      );
+      await db.updateTimeEntryAppearance('t_flags', edited);
+
+      final after = await db.getTimeEntryById('t_flags');
+      final parsed = TimeWidgetStyle.parse(after!.widgetStyleJson);
+      expect(parsed.extras.skinAutoDark, isTrue, reason: '随深浅模式自动切暗');
+      expect(parsed.extras.scrimAuto, isTrue, reason: '按图片亮度自动调节');
+      expect(parsed.extras.seasonalAuto, isTrue, reason: '节日限定自动换肤');
+      // 并发写入的票根历史不得被装扮台旧快照覆盖
+      expect(parsed.extras.totalMeetingCount, 1);
+      expect(parsed.extras.meetingHistory.single.memo, '并发票根');
+
+      // 再次保存并关闭三个开关，也必须落库为 false
+      await db.updateTimeEntryAppearance(
+        't_flags',
+        const TimeWidgetStyle(template: 'ticket', skinId: 'ticket_modern'),
+      );
+      final off = TimeWidgetStyle.parse(
+        (await db.getTimeEntryById('t_flags'))!.widgetStyleJson,
+      );
+      expect(off.extras.skinAutoDark, isFalse);
+      expect(off.extras.scrimAuto, isFalse);
+      expect(off.extras.seasonalAuto, isFalse);
+      expect(off.extras.totalMeetingCount, 1);
+    });
+
     test('BackupService 覆盖还原空 timeEntries 备份会清空旧条目并写入墓碑，局部覆盖不误删', () async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();

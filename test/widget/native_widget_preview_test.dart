@@ -490,6 +490,8 @@ void main() {
         ),
       );
       await tester.pump();
+      // clear() 现已同步驱逐 ImageCache 中的解码纹理，因此需给真实异步 PNG 解码留出完成时间
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
       await tester.pump();
       await tester.pump();
 
@@ -497,6 +499,215 @@ void main() {
       expect(ready.value, isTrue);
       expect(find.text('READY'), findsOneWidget);
       ready.dispose();
+    });
+
+    testWidgets('readyToRender 为 false 时暂不发请求，转为 true 后仅发一次', (tester) async {
+      var callCount = 0;
+      final ready = ValueNotifier<bool>(false);
+      Future<Uint8List?> loader(TimeWidgetPreviewRequest req) async {
+        callCount++;
+        return _pngA;
+      }
+
+      final entry = _sampleEntry();
+      await tester.pumpWidget(
+        _wrap(
+          NativeTimeWidgetPreview(
+            slotKey: 'test_ready_to_render',
+            entry: entry,
+            style: const TimeWidgetStyle(template: 'journal', skinId: 'paper'),
+            linkedPoopers: [_samplePooper()],
+            readyToRender: false,
+            readyNotifier: ready,
+            renderLoader: loader,
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(callCount, 0);
+      expect(ready.value, isFalse);
+
+      await tester.pumpWidget(
+        _wrap(
+          NativeTimeWidgetPreview(
+            slotKey: 'test_ready_to_render',
+            entry: entry,
+            style: const TimeWidgetStyle(template: 'journal', skinId: 'paper'),
+            linkedPoopers: [_samplePooper()],
+            readyToRender: true,
+            readyNotifier: ready,
+            renderLoader: loader,
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump();
+      await tester.pump();
+      expect(callCount, 1);
+      expect(ready.value, isTrue);
+      ready.dispose();
+    });
+
+    testWidgets('路由推入动画进行中未命中缓存时暂缓渲染，动画结束后发起；命中缓存则 0ms 直出',
+        (tester) async {
+      var callCount = 0;
+      Future<Uint8List?> loader(TimeWidgetPreviewRequest req) async {
+        callCount++;
+        return _pngA;
+      }
+
+      final entry = _sampleEntry();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData.light()
+              .copyWith(extensions: const [PoopTokens.light]),
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () => Navigator.of(context).push(
+                    PageRouteBuilder<void>(
+                      transitionDuration: const Duration(milliseconds: 260),
+                      pageBuilder: (_, _, _) => Scaffold(
+                        body: Center(
+                          child: NativeTimeWidgetPreview(
+                            slotKey: 'test_route_defer',
+                            entry: entry,
+                            style: const TimeWidgetStyle(
+                              template: 'journal',
+                              skinId: 'paper',
+                            ),
+                            linkedPoopers: [_samplePooper()],
+                            clock: () => DateTime(2026, 12, 30),
+                            renderLoader: loader,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  child: const Text('PushPreview'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // 1. 首次冷进页（未命中缓存）：推入动画进行中不得发起原生渲染
+      await tester.tap(find.text('PushPreview'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(callCount, 0);
+
+      // 2. 推入动画结束后自动发起 1 次原生渲染
+      await tester.pumpAndSettle();
+      expect(callCount, 1);
+
+      // 3. 返回后再次推入（已命中 LRU 缓存）：首帧即直接展示 Image，不再发起新 IPC
+      Navigator.of(tester.element(find.byType(NativeTimeWidgetPreview))).pop();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('PushPreview'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(callCount, 1);
+      expect(find.byType(Image), findsOneWidget);
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('路由动画结束异步回调命中 LRU 缓存时也能正确触发重建显示 Image', (tester) async {
+      var callCount = 0;
+      Future<Uint8List?> loader(TimeWidgetPreviewRequest req) async {
+        callCount++;
+        return _pngA;
+      }
+
+      final entry = _sampleEntry();
+      final showWarmer = ValueNotifier<bool>(false);
+      addTearDown(showWarmer.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData.light()
+              .copyWith(extensions: const [PoopTokens.light]),
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Stack(
+                children: [
+                  Center(
+                    child: ElevatedButton(
+                      onPressed: () => Navigator.of(context).push(
+                        PageRouteBuilder<void>(
+                          transitionDuration: const Duration(milliseconds: 260),
+                          pageBuilder: (_, _, _) => Scaffold(
+                            body: Center(
+                              child: NativeTimeWidgetPreview(
+                                slotKey: 'test_async_cache_hit',
+                                entry: entry,
+                                style: const TimeWidgetStyle(
+                                  template: 'journal',
+                                  skinId: 'paper',
+                                ),
+                                linkedPoopers: [_samplePooper()],
+                                clock: () => DateTime(2026, 12, 30),
+                                renderLoader: loader,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      child: const Text('PushAsyncCache'),
+                    ),
+                  ),
+                  ValueListenableBuilder<bool>(
+                    valueListenable: showWarmer,
+                    builder: (_, visible, _) => visible
+                        ? NativeTimeWidgetPreview(
+                            slotKey: 'test_async_cache_warmer',
+                            entry: entry,
+                            style: const TimeWidgetStyle(
+                              template: 'journal',
+                              skinId: 'paper',
+                            ),
+                            linkedPoopers: [_samplePooper()],
+                            clock: () => DateTime(2026, 12, 30),
+                            deferDuringRouteTransition: false,
+                            renderLoader: loader,
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // 1. 缓存为空时推入路由：目标组件因路由推入动画挂起
+      await tester.tap(find.text('PushAsyncCache'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(callCount, 0);
+
+      // 2. 在推入动画尚未结束时，由底页同款预热组件填满同一缓存键
+      showWarmer.value = true;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(callCount, 1);
+
+      // 3. 推入动画结束回调命中 LRU 缓存：不得再发第 2 次 IPC，且目标页面必须重建出 Image
+      await tester.pumpAndSettle();
+      expect(callCount, 1);
+      final targetPreview = find.byWidgetPredicate(
+        (w) =>
+            w is NativeTimeWidgetPreview &&
+            w.slotKey == 'test_async_cache_hit',
+      );
+      expect(
+        find.descendant(of: targetPreview, matching: find.byType(Image)),
+        findsOneWidget,
+      );
     });
   });
 }

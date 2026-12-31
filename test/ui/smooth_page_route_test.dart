@@ -225,4 +225,124 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     }
   });
+
+  testWidgets('push / pop / 预测性返回全流程零 Reparenting（不触发 deactivate）',
+      (tester) async {
+    final binding = TestWidgetsFlutterBinding.ensureInitialized();
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    var firstDeactivate = 0;
+    var secondDeactivate = 0;
+    var secondDisposed = false;
+
+    try {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(
+            useMaterial3: true,
+            pageTransitionsTheme: const PageTransitionsTheme(
+              builders: {
+                TargetPlatform.android: PoopPageTransitionsBuilder(),
+              },
+            ),
+          ),
+          home: _DeactivateCounterPage(
+            label: 'FirstPage',
+            onDeactivate: () => firstDeactivate++,
+            onPressed: (ctx) => Navigator.of(ctx).push(
+              smoothPageRoute(
+                _DeactivateCounterPage(
+                  label: 'SecondPage',
+                  onDeactivate: () {
+                    if (!secondDisposed) secondDeactivate++;
+                  },
+                  onDispose: () => secondDisposed = true,
+                  onPressed: (c) => Navigator.of(c).maybePop(),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // 1. 推入第二页（过程中底页和前景页均不得触发 Reparenting）
+      await tester.tap(find.text('FirstPage'));
+      await tester.pumpAndSettle();
+      expect(firstDeactivate, 0, reason: 'push 过程中底页不应发生 Reparenting');
+      expect(secondDeactivate, 0, reason: 'push 过程中前景页不应发生 Reparenting');
+
+      // 2. 预测性返回开始 → 更新 → 取消（前景页不得发生 Reparenting）
+      await sendBackGesture(binding, 'startBackGesture', {
+        'touchOffset': <double>[6.0, 300.0],
+        'progress': 0.0,
+        'swipeEdge': 0,
+      });
+      await tester.pump();
+      await sendBackGesture(binding, 'updateBackGestureProgress', {
+        'touchOffset': <double>[180.0, 300.0],
+        'progress': 0.4,
+        'swipeEdge': 0,
+      });
+      await tester.pump();
+      await sendBackGesture(binding, 'cancelBackGesture');
+      await tester.pumpAndSettle();
+      expect(firstDeactivate, 0, reason: '预测性返回取消不应触发底页 Reparenting');
+      expect(secondDeactivate, 0, reason: '预测性返回取消不应触发前景页 Reparenting');
+
+      // 3. 常规返回退场，验证底页全程零 Reparenting
+      await tester.tap(find.text('SecondPage'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 90));
+      expect(firstDeactivate, 0, reason: 'pop 中途底页不应发生 Reparenting');
+      // 尚未 dispose 前景页时的 deactivate 计数仍应为 0
+      expect(secondDeactivate, 0, reason: 'pop 中途前景页不应发生 Reparenting');
+      await tester.pumpAndSettle();
+      expect(find.text('FirstPage'), findsOneWidget);
+      expect(firstDeactivate, 0, reason: 'pop 结束后底页不应发生 Reparenting');
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+}
+
+class _DeactivateCounterPage extends StatefulWidget {
+  const _DeactivateCounterPage({
+    required this.label,
+    required this.onDeactivate,
+    required this.onPressed,
+    this.onDispose,
+  });
+
+  final String label;
+  final VoidCallback onDeactivate;
+  final VoidCallback? onDispose;
+  final ValueChanged<BuildContext> onPressed;
+
+  @override
+  State<_DeactivateCounterPage> createState() => _DeactivateCounterPageState();
+}
+
+class _DeactivateCounterPageState extends State<_DeactivateCounterPage> {
+  @override
+  void deactivate() {
+    widget.onDeactivate();
+    super.deactivate();
+  }
+
+  @override
+  void dispose() {
+    widget.onDispose?.call();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: ElevatedButton(
+          onPressed: () => widget.onPressed(context),
+          child: Text(widget.label),
+        ),
+      ),
+    );
+  }
 }
