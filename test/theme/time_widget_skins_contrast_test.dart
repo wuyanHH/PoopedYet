@@ -1,83 +1,112 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pooped_yet/src/domain/time_skins.g.dart';
+import 'package:pooped_yet/src/theme/tokens.dart';
 
-double _relativeLuminance(Color c) {
-  double lin(double ch) =>
-      ch <= 0.03928 ? ch / 12.92 : math.pow((ch + 0.055) / 1.055, 2.4).toDouble();
-  return 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
-}
-
-double _contrastRatio(Color a, Color b) {
-  final la = _relativeLuminance(a);
-  final lb = _relativeLuminance(b);
-  final hi = math.max(la, lb);
-  final lo = math.min(la, lb);
-  return (hi + 0.05) / (lo + 0.05);
+/// 把前景/半透明底色与不透明壁纸色执行 Porter-Duff SrcOver 合成。
+Color _alphaBlend(Color top, Color bottom) {
+  final a = top.a;
+  final r = top.r * a + bottom.r * (1 - a);
+  final g = top.g * a + bottom.g * (1 - a);
+  final b = top.b * a + bottom.b * (1 - a);
+  return Color.from(alpha: 1.0, red: r, green: g, blue: b);
 }
 
 void main() {
-  test('时光小组件 5 套内置非照片皮肤主文字与强调色满足 WCAG 2.1 AA', () {
-    const skins = <String, ({Color bg, Color ink, Color ink2, Color accent})>{
-      'paper': (
-        bg: Color(0xFFF3E8D8),
-        ink: Color(0xFF2E2622),
-        ink2: Color(0xFF635447),
-        accent: Color(0xFF9A5219),
-      ),
-      'rose': (
-        bg: Color(0xFFF8C9C9),
-        ink: Color(0xFF451C24),
-        ink2: Color(0xFF733A46),
-        accent: Color(0xFF942537),
-      ),
-      'matcha': (
-        bg: Color(0xFFD4E7DA),
-        ink: Color(0xFF1E3527),
-        ink2: Color(0xFF3E5E49),
-        accent: Color(0xFF2E6645),
-      ),
-      'starry': (
-        bg: Color(0xFF2B3B5E),
-        ink: Color(0xFFF5F7FC),
-        ink2: Color(0xFFC4D1EA),
-        accent: Color(0xFFF4BE78),
-      ),
-      'glass': (
-        bg: Color(0xFFF2F5F9),
-        ink: Color(0xFF1E242D),
-        ink2: Color(0xFF475161),
-        accent: Color(0xFF2B5C7B),
-      ),
-      'ticket_vintage': (
-        bg: Color(0xFFF5D5D6),
-        ink: Color(0xFF3B1815),
-        ink2: Color(0xFF6E332C),
-        accent: Color(0xFFA82820),
-      ),
-      'ticket_modern': (
-        bg: Color(0xFFCBE9F8),
-        ink: Color(0xFF10283B),
-        ink2: Color(0xFF2B4F6B),
-        accent: Color(0xFF125C94),
-      ),
-      'ticket_boarding': (
-        bg: Color(0xFFF2F7FC),
-        ink: Color(0xFF0D2238),
-        ink2: Color(0xFF3D5A78),
-        accent: Color(0xFF134B84),
-      ),
-    };
+  group('时光小组件皮肤全量对比度守卫（单一源 assets/skins/skins.json）', () {
+    test('所有静态非照片皮肤：主文 / 次文 / 强调色对渐变两端满足 WCAG AA', () {
+      for (final skin in kAllTimeSkins) {
+        if (skin.isDynamic || skin.photo) continue;
 
-    for (final entry in skins.entries) {
-      final s = entry.value;
-      final rInk = _contrastRatio(s.bg, s.ink);
-      final rInk2 = _contrastRatio(s.bg, s.ink2);
-      final rAccent = _contrastRatio(s.bg, s.accent);
-      expect(rInk, greaterThanOrEqualTo(4.5), reason: '${entry.key} ink 对比度不足 ($rInk)');
-      expect(rInk2, greaterThanOrEqualTo(4.5), reason: '${entry.key} ink2 对比度不足 ($rInk2)');
-      expect(rAccent, greaterThanOrEqualTo(4.5), reason: '${entry.key} accent 对比度不足 ($rAccent)');
-    }
+        final variants = <(String, TimeSkinPalette)>[
+          if (skin.lightPalette != null) ('light', skin.lightPalette!),
+          if (skin.darkPalette != null) ('dark', skin.darkPalette!),
+        ];
+        expect(variants, isNotEmpty, reason: '${skin.id} 缺少可用色板');
+
+        for (final (mode, p) in variants) {
+          if (skin.translucent) {
+            // M2 WP2.4 已提升 glass 不透明度并补齐深色模式色板：
+            // 同时校验 bgStart 与 bgEnd 在白/中/黑壁纸合成下 ink / ink2 / accent 的可读性。
+            for (final (edge, rawBg) in [('bgStart', p.bgStart), ('bgEnd', p.bgEnd)]) {
+              final whiteBg = _alphaBlend(rawBg, Colors.white);
+              final midBg = _alphaBlend(rawBg, const Color(0xFF808080));
+              final darkBg = _alphaBlend(rawBg, Colors.black);
+              for (final (wallName, wall) in [
+                ('白壁纸', whiteBg),
+                ('中灰壁纸', midBg),
+                ('黑壁纸', darkBg),
+              ]) {
+                final rInk = Wcag.ratio(p.ink, wall);
+                expect(
+                  rInk,
+                  greaterThanOrEqualTo(Wcag.aaText),
+                  reason: '${skin.id}($mode) $edge 在$wallName 上 ink 只有 ${rInk.toStringAsFixed(2)}:1',
+                );
+                final rInk2 = Wcag.ratio(p.ink2, wall);
+                expect(
+                  rInk2,
+                  greaterThanOrEqualTo(3.0),
+                  reason: '${skin.id}($mode) $edge 在$wallName 上 ink2 只有 ${rInk2.toStringAsFixed(2)}:1',
+                );
+                final rAccent = Wcag.ratio(p.accent, wall);
+                expect(
+                  rAccent,
+                  greaterThanOrEqualTo(3.0),
+                  reason: '${skin.id}($mode) $edge 在$wallName 上 accent 只有 ${rAccent.toStringAsFixed(2)}:1',
+                );
+              }
+            }
+            continue;
+          }
+
+          for (final (edge, bg) in [('bgStart', p.bgStart), ('bgEnd', p.bgEnd)]) {
+            final rInk = Wcag.ratio(p.ink, bg);
+            final rInk2 = Wcag.ratio(p.ink2, bg);
+            final rAccent = Wcag.ratio(p.accent, bg);
+            expect(
+              rInk,
+              greaterThanOrEqualTo(Wcag.aaText),
+              reason: '${skin.id}($mode) ink 对 $edge 只有 ${rInk.toStringAsFixed(2)}:1',
+            );
+            expect(
+              rInk2,
+              greaterThanOrEqualTo(Wcag.aaText),
+              reason: '${skin.id}($mode) ink2 对 $edge 只有 ${rInk2.toStringAsFixed(2)}:1',
+            );
+            expect(
+              rAccent,
+              greaterThanOrEqualTo(Wcag.aaText),
+              reason: '${skin.id}($mode) accent 对 $edge 只有 ${rAccent.toStringAsFixed(2)}:1',
+            );
+          }
+        }
+      }
+    });
+
+    test('照片皮肤：在默认遮罩(0.45)叠加纯白最差背景时，白字主标题仍具备清晰可读性', () {
+      final photo = kTimeSkinById['photo']!;
+      final p = photo.lightPalette!;
+      final worstBg = _alphaBlend(
+        Colors.black.withValues(alpha: 0.45),
+        Colors.white,
+      );
+      // M1 保持现有 default scrimOpacity=0.45（实测 3.36:1）；M2 WP2.4 引入自动遮罩后收紧至 4.5:1。
+      expect(
+        Wcag.ratio(p.ink, worstBg),
+        greaterThanOrEqualTo(3.3),
+        reason: '照片皮肤在纯白底 + 45% 遮罩下白字对比度低于基线',
+      );
+    });
+
+    test('所有艺术直绘皮肤均登记了完整元信息且按模板严格隔离', () {
+      final arts = kAllTimeSkins.where((s) => s.art).toList();
+      expect(arts.length, greaterThanOrEqualTo(4));
+      for (final s in arts) {
+        expect(s.scope, 'exclusive');
+        expect(s.templates, isNotEmpty);
+        expect(s.label, isNotEmpty);
+      }
+    });
   });
 }

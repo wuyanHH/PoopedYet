@@ -22,15 +22,36 @@ enum AppThemeMode {
 /// 主题色彩方案。
 enum AppThemeColor {
   caramel('经典焦糖', Color(0xFFA85F29)),
-  matcha('抹茶森林', Color(0xFF3F7A57)),
-  ocean('深海微风', Color(0xFF376C8E)),
+  matcha('抹茶森林', Color(0xFF5E6F1A)),
+  ocean('深海微风', Color(0xFF386D8F)),
   lavender('烟雨丁香', Color(0xFF764E8C)),
-  terracotta('落日陶土', Color(0xFFA14333));
+  terracotta('落日陶土', Color(0xFFAB5020)),
+  // M2 新增三款主题色（末尾追加，旧版遇到未知值自动回落 caramel）
+  sakura('樱粉', Color(0xFFB84770)),
+  graphite('石墨灰', Color(0xFF4E5866)),
+  indigo('靛蓝', Color(0xFF4654A3));
 
   const AppThemeColor(this.label, this.primaryColor);
 
   final String label;
   final Color primaryColor;
+}
+
+/// 纸张材质维度（独立于品牌主题色）。
+///
+/// - [warm]：经典暖米手帐纸 / 暖咖暗夜（与 v1.3.x 逐位一致）；
+/// - [cool]：清爽冷白纸 / 冷灰暗夜；
+/// - [slate]：柔和灰蓝纸 / 石板夜蓝；
+/// - [oled]：OLED 纯黑（**仅深色模式生效**，浅色下自动回落 [warm]）。
+enum AppPaperMaterial {
+  warm('暖米'),
+  cool('冷白'),
+  slate('灰蓝'),
+  oled('纯黑');
+
+  const AppPaperMaterial(this.label);
+
+  final String label;
 }
 
 /// 设计令牌 —— 与 `.design/ui-reference.html` 的 `:root` **同源**。
@@ -190,7 +211,7 @@ class PoopTokens extends ThemeExtension<PoopTokens> {
     lineSoft: Color(0xFF29221C),
     brand: Color(0xFFDC8C4F),
     brandInk: Color(0xFFF09A55),
-    brandFill: Color(0xFFB36730),
+    brandFill: Color(0xFFA85F29),
     brandSoft: Color(0xFF3D2717),
     off: Color(0xFFDE5547),
     offSoft: Color(0xFF3C1D1A),
@@ -203,78 +224,201 @@ class PoopTokens extends ThemeExtension<PoopTokens> {
     isDark: true,
   );
 
-  /// 依据主题色彩方案和明暗度生成设计令牌。
+  /// 依据主题色彩方案、明暗度与纸张材质生成设计令牌。
+  ///
+  /// [material] 默认 [AppPaperMaterial.warm]，与既有视觉逐位一致；
+  /// [AppPaperMaterial.oled] 仅在 [isDark] 为 `true` 时生效，浅色模式自动回落 [AppPaperMaterial.warm]。
   factory PoopTokens.create({
     required AppThemeColor color,
     required bool isDark,
+    AppPaperMaterial material = AppPaperMaterial.warm,
   }) {
+    final effectiveMaterial =
+        (!isDark && material == AppPaperMaterial.oled)
+            ? AppPaperMaterial.warm
+            : material;
+
+    // 1. 先选择纸张材质底色与中性文字层级
+    final PoopTokens base = _materialBase(effectiveMaterial, isDark: isDark);
+
+    // 2. 再叠加品牌主题色四件套（一色三分 + 浅底）
     if (!isDark) {
-      // ---- 浅色模式 ----
       return switch (color) {
-        AppThemeColor.caramel => light,
-        AppThemeColor.matcha => light.copyWith(
-            brand: const Color(0xFF4D885B),
-            brandInk: const Color(0xFF30623A),
-            brandFill: const Color(0xFF3F7A57),
-            brandSoft: const Color(0xFFE0ECE3),
-            isDark: false,
+        AppThemeColor.caramel => base.copyWith(
+            brand: light.brand,
+            brandInk: light.brandInk,
+            brandFill: light.brandFill,
+            brandSoft: effectiveMaterial == AppPaperMaterial.warm
+                ? light.brandSoft
+                : const Color(0xFFF5E6D6),
           ),
-        AppThemeColor.ocean => light.copyWith(
+        // 抹茶向橄榄黄绿偏移，避免与状态色 live（#3F7A57）完全撞色（ΔE2000: 0.0 -> 16.1）
+        AppThemeColor.matcha => base.copyWith(
+            brand: const Color(0xFF7C9028),
+            brandInk: const Color(0xFF4B5A12),
+            brandFill: const Color(0xFF5E6F1A),
+            brandSoft: const Color(0xFFEFF2D8),
+          ),
+        AppThemeColor.ocean => base.copyWith(
             brand: const Color(0xFF4B7E9F),
             brandInk: const Color(0xFF2B5B78),
             brandFill: const Color(0xFF386D8F),
             brandSoft: const Color(0xFFE0EBF2),
-            isDark: false,
           ),
-        AppThemeColor.lavender => light.copyWith(
+        AppThemeColor.lavender => base.copyWith(
             brand: const Color(0xFF8A659E),
             brandInk: const Color(0xFF654079),
             brandFill: const Color(0xFF764E8C),
             brandSoft: const Color(0xFFEFE4F3),
-            isDark: false,
           ),
-        AppThemeColor.terracotta => light.copyWith(
-            brand: const Color(0xFFBD5D4C),
-            brandInk: const Color(0xFF8F392A),
-            brandFill: const Color(0xFFA14333),
-            brandSoft: const Color(0xFFF8E3DF),
-            isDark: false,
+        // 陶土向橘赭偏移，与危险态 danger / 假日 off 拉开辨识度（ΔE2000 > 10.5）
+        AppThemeColor.terracotta => base.copyWith(
+            brand: const Color(0xFFCC6833),
+            brandInk: const Color(0xFF984418),
+            brandFill: const Color(0xFFAB5020),
+            brandSoft: const Color(0xFFFAE7DA),
+          ),
+        AppThemeColor.sakura => base.copyWith(
+            brand: const Color(0xFFBE6585),
+            brandInk: const Color(0xFFA43C62),
+            brandFill: const Color(0xFFB84770),
+            brandSoft: const Color(0xFFF0E5E9),
+          ),
+        AppThemeColor.graphite => base.copyWith(
+            brand: const Color(0xFF687485),
+            brandInk: const Color(0xFF404955),
+            brandFill: const Color(0xFF4E5866),
+            brandSoft: const Color(0xFFE9EAEC),
+          ),
+        AppThemeColor.indigo => base.copyWith(
+            brand: const Color(0xFF616EB6),
+            brandInk: const Color(0xFF3B4890),
+            brandFill: const Color(0xFF4654A3),
+            brandSoft: const Color(0xFFE5E7F0),
           ),
       };
     } else {
-      // ---- 深色模式 ----
       return switch (color) {
-        AppThemeColor.caramel => dark,
-        AppThemeColor.matcha => dark.copyWith(
-            brand: const Color(0xFF5AA36E),
-            brandInk: const Color(0xFF74BD87),
-            brandFill: const Color(0xFF3B7752),
-            brandSoft: const Color(0xFF183120),
-            isDark: true,
+        AppThemeColor.caramel => base,
+        AppThemeColor.matcha => base.copyWith(
+            brand: const Color(0xFF8CA838),
+            brandInk: const Color(0xFFA7C44F),
+            brandFill: const Color(0xFF5C731D),
+            brandSoft: const Color(0xFF242D12),
           ),
-        AppThemeColor.ocean => dark.copyWith(
+        AppThemeColor.ocean => base.copyWith(
             brand: const Color(0xFF5898BF),
             brandInk: const Color(0xFF72B1D7),
             brandFill: const Color(0xFF356A8C),
             brandSoft: const Color(0xFF172B38),
-            isDark: true,
           ),
-        AppThemeColor.lavender => dark.copyWith(
+        AppThemeColor.lavender => base.copyWith(
             brand: const Color(0xFFA57EBC),
             brandInk: const Color(0xFFBE97D5),
             brandFill: const Color(0xFF724A88),
             brandSoft: const Color(0xFF2F1D38),
-            isDark: true,
           ),
-        AppThemeColor.terracotta => dark.copyWith(
-            brand: const Color(0xFFD7715F),
-            brandInk: const Color(0xFFEB8472),
-            brandFill: const Color(0xFF9E3E2E),
-            brandSoft: const Color(0xFF3D1B15),
-            isDark: true,
+        AppThemeColor.terracotta => base.copyWith(
+            brand: const Color(0xFFE07A42),
+            brandInk: const Color(0xFFF2945E),
+            brandFill: const Color(0xFFAB4F21),
+            brandSoft: const Color(0xFF3D1F13),
+          ),
+        AppThemeColor.sakura => base.copyWith(
+            brand: const Color(0xFFC57793),
+            brandInk: const Color(0xFFD69AAF),
+            brandFill: const Color(0xFFAE476C),
+            brandSoft: const Color(0xFF331F26),
+          ),
+        AppThemeColor.graphite => base.copyWith(
+            brand: const Color(0xFF929CAA),
+            brandInk: const Color(0xFFAFB6C1),
+            brandFill: const Color(0xFF4A5360),
+            brandSoft: const Color(0xFF26282C),
+          ),
+        AppThemeColor.indigo => base.copyWith(
+            brand: const Color(0xFF7B86C1),
+            brandInk: const Color(0xFF9DA5D3),
+            brandFill: const Color(0xFF45529A),
+            brandSoft: const Color(0xFF202332),
           ),
       };
     }
+  }
+
+  /// 按纸张材质返回中性底色与文字层级基座（[AppPaperMaterial.warm] 与静态 [light]/[dark] 逐位一致）。
+  static PoopTokens _materialBase(
+    AppPaperMaterial material, {
+    required bool isDark,
+  }) {
+    if (!isDark) {
+      return switch (material) {
+        AppPaperMaterial.warm || AppPaperMaterial.oled => light,
+        AppPaperMaterial.cool => light.copyWith(
+            paper: const Color(0xFFF6F8FB),
+            paperDeep: const Color(0xFFEAEEF4),
+            surface: const Color(0xFFFFFFFF),
+            surface2: const Color(0xFFFBFDFE),
+            ink: const Color(0xFF1D2430),
+            ink2: const Color(0xFF4D5868),
+            ink3: const Color(0xFF5B6678),
+            ink4: const Color(0xFF7C8798),
+            line: const Color(0xFFDCE2EC),
+            lineSoft: const Color(0xFFEAEEF4),
+          ),
+        AppPaperMaterial.slate => light.copyWith(
+            paper: const Color(0xFFEEF2F6),
+            paperDeep: const Color(0xFFE1E7EF),
+            surface: const Color(0xFFFAFBFD),
+            surface2: const Color(0xFFF4F7FA),
+            ink: const Color(0xFF1E293B),
+            ink2: const Color(0xFF475569),
+            ink3: const Color(0xFF526075),
+            ink4: const Color(0xFF728096),
+            line: const Color(0xFFCBD5E1),
+            lineSoft: const Color(0xFFE1E7EF),
+          ),
+      };
+    }
+    return switch (material) {
+      AppPaperMaterial.warm => dark,
+      AppPaperMaterial.cool => dark.copyWith(
+          paper: const Color(0xFF14171D),
+          paperDeep: const Color(0xFF1D222B),
+          surface: const Color(0xFF1B2029),
+          surface2: const Color(0xFF232A35),
+          ink: const Color(0xFFE7ECF3),
+          ink2: const Color(0xFFB5BFCE),
+          ink3: const Color(0xFF8E9BAE),
+          ink4: const Color(0xFF5E6A7D),
+          line: const Color(0xFF2D3542),
+          lineSoft: const Color(0xFF222934),
+        ),
+      AppPaperMaterial.slate => dark.copyWith(
+          paper: const Color(0xFF0F172A),
+          paperDeep: const Color(0xFF182238),
+          surface: const Color(0xFF162034),
+          surface2: const Color(0xFF1F2B43),
+          ink: const Color(0xFFE6ECF5),
+          ink2: const Color(0xFFB4C0D3),
+          ink3: const Color(0xFF8B9AB3),
+          ink4: const Color(0xFF5C6B82),
+          line: const Color(0xFF2B3952),
+          lineSoft: const Color(0xFF1F2B43),
+        ),
+      AppPaperMaterial.oled => dark.copyWith(
+          paper: const Color(0xFF000000),
+          paperDeep: const Color(0xFF121212),
+          surface: const Color(0xFF0D0D0D),
+          surface2: const Color(0xFF161616),
+          ink: const Color(0xFFF0ECE6),
+          ink2: const Color(0xFFBDB5AA),
+          ink3: const Color(0xFF968E83),
+          ink4: const Color(0xFF69625A),
+          line: const Color(0xFF262626),
+          lineSoft: const Color(0xFF1A1A1A),
+        ),
+    };
   }
 
   @override
@@ -379,6 +523,33 @@ class PoopTokens extends ThemeExtension<PoopTokens> {
           offset: const Offset(0, 1.5),
         ),
       ];
+
+  /// 随当前明暗与纸张色调动态派生的卡片轻投影（深色/纯黑模式下自动降权）。
+  List<BoxShadow> get shadow1 {
+    if (isDark) {
+      return paper == const Color(0xFF000000)
+          ? const []
+          : const [
+              BoxShadow(
+                color: Color(0x33000000),
+                blurRadius: 6,
+                offset: Offset(0, 2),
+              ),
+            ];
+    }
+    return [
+      BoxShadow(
+        color: ink.withValues(alpha: 0.05),
+        blurRadius: 2,
+        offset: const Offset(0, 1),
+      ),
+      BoxShadow(
+        color: ink.withValues(alpha: 0.05),
+        blurRadius: 12,
+        offset: const Offset(0, 4),
+      ),
+    ];
+  }
 }
 
 /// 头像的配色对。
@@ -410,18 +581,31 @@ const List<AvatarColor> kAvatarPalette = [
   AvatarColor(Color(0xFFE7E6F4), Color(0xFF5A5A94)), // 灰紫
 ];
 
-/// 由 id 稳定地取一个头像配色。
+/// 深色模式头像色板（与 [kAvatarPalette] 色相一一对应，每对前景对底色均 ≥ 3:1）。
+const List<AvatarColor> kAvatarPaletteDark = [
+  AvatarColor(Color(0xFF3B2618), Color(0xFFF0A970)), // 焦糖
+  AvatarColor(Color(0xFF1A3122), Color(0xFF7AD098)), // 苔绿
+  AvatarColor(Color(0xFF2D1F36), Color(0xFFCFA6EA)), // 淡紫
+  AvatarColor(Color(0xFF1A2936), Color(0xFF8EC0E4)), // 雾蓝
+  AvatarColor(Color(0xFF391D18), Color(0xFFEE9A88)), // 陶土
+  AvatarColor(Color(0xFF26301B), Color(0xFFAECB88)), // 橄榄
+  AvatarColor(Color(0xFF33251A), Color(0xFFE0B490)), // 拿铁
+  AvatarColor(Color(0xFF23233A), Color(0xFFAEAEF0)), // 灰紫
+];
+
+/// 由 id 稳定地取一个头像配色（[isDark] 为 `true` 时自动切换深色高对比色板）。
 ///
 /// **不能用 `String.hashCode`** —— Dart 的字符串哈希不保证跨进程稳定，
 /// 那样每次冷启动同一个人会换颜色，日历看着像随机闪烁。
 /// 这里用 FNV-1a，跨平台跨版本都稳定。
-AvatarColor avatarColorFor(String id) {
+AvatarColor avatarColorFor(String id, {bool isDark = false}) {
   var hash = 0x811c9dc5;
   for (var i = 0; i < id.length; i++) {
     hash ^= id.codeUnitAt(i);
     hash = (hash * 0x01000193) & 0xFFFFFFFF;
   }
-  return kAvatarPalette[hash % kAvatarPalette.length];
+  final palette = isDark ? kAvatarPaletteDark : kAvatarPalette;
+  return palette[hash % palette.length];
 }
 
 /// 姓名的首字（用于没有图标也没有照片时兜底）。
@@ -475,8 +659,23 @@ abstract final class PoopRadii {
   /// 卡片外框圆角：收敛曲率（由20微调为15），骨架利落干练，彻底消除臃肿膨胀感
   static const double card = 15;
 
+  /// 日历月格 / 周格 / 通用胶囊圆角令牌。
+  static const double cell13 = 13;
+  static const double cell14 = 14;
+  static const double chip = 10;
+
   static const double sheet = 28;
   static const double pill = 99;
+}
+
+/// 间距基数令牌（新代码优先使用令牌代替魔法数）。
+abstract final class PoopSpacing {
+  static const double s4 = 4;
+  static const double s8 = 8;
+  static const double s12 = 12;
+  static const double s16 = 16;
+  static const double s20 = 20;
+  static const double s24 = 24;
 }
 
 /// 阴影。**一律用暖调** `rgba(94,66,42,·)`，绝不用中性灰 ——

@@ -3,14 +3,18 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../providers.dart';
 import '../../state/settings.dart';
 import '../../theme/tokens.dart';
+import '../../widget/widget_snapshot_service.dart';
+import '../widgets/native_widget_preview.dart';
 import '../widgets/poop_button_icon.dart';
 import '../widgets/settings_widgets.dart';
 
 /// 外观与主题设置页。
 ///
-/// 包含深浅模式切换与 5 款手账色系选择，顶部配备实时响应的预览卡。
+/// 包含深浅模式切换、4 档纸张材质与 8 色手账色系选择（共 56 组有效矩阵），
+/// 顶部配备实时响应的预览卡。
 class ThemeSettingsPage extends ConsumerWidget {
   const ThemeSettingsPage({super.key});
 
@@ -53,7 +57,63 @@ class ThemeSettingsPage extends ConsumerWidget {
                   onChanged: (mode) {
                     HapticFeedback.selectionClick();
                     s.setThemeMode(mode);
+                    NativeWidgetPreviewCache.clearPoopPreviews();
+                    WidgetSyncManager.sync(ref.read(databaseProvider));
                   },
+                ),
+              ),
+            ],
+          ),
+
+          // ---------------- 纸张材质 ----------------
+          const SettingsSectionLabel('纸张材质'),
+          SettingsCard(
+            children: [
+              // 4 项分段器若放进 SettingsRow.trailing 会得到无界宽度，导致自动等宽失效并挤压标题；
+              // 因此改为标题行下方独立通栏展开，保证窄屏与大字号下依然舒展无溢出（B13）。
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      '底纸色调',
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                        color: t.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      switch (settings.paperMaterial) {
+                        AppPaperMaterial.warm => '经典暖米手帐纸与暖咖暗夜',
+                        AppPaperMaterial.cool => '通透清爽冷白纸与冷灰暗夜',
+                        AppPaperMaterial.slate => '柔和灰蓝纸感与石板夜蓝',
+                        AppPaperMaterial.oled => t.isDark
+                            ? 'OLED 纯黑底色，极低功耗'
+                            : '仅深色模式生效，当前浅色自动回落暖米',
+                      },
+                      style: TextStyle(fontSize: 11.5, color: t.ink3),
+                    ),
+                    const SizedBox(height: 12),
+                    SettingsSegmented<AppPaperMaterial>(
+                      expanded: true,
+                      options: const [
+                        ('暖米', AppPaperMaterial.warm),
+                        ('冷白', AppPaperMaterial.cool),
+                        ('灰蓝', AppPaperMaterial.slate),
+                        ('纯黑', AppPaperMaterial.oled),
+                      ],
+                      value: settings.paperMaterial,
+                      onChanged: (material) {
+                        HapticFeedback.selectionClick();
+                        s.setPaperMaterial(material);
+                        NativeWidgetPreviewCache.clearPoopPreviews();
+                        WidgetSyncManager.sync(ref.read(databaseProvider));
+                      },
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -101,7 +161,7 @@ class ThemeSettingsPage extends ConsumerWidget {
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      '5 种暖调手账色系，自动适配浅色暖纸与暗夜深咖',
+                      '8 种手账色系，独立叠加任意纸张材质与深浅模式',
                       style: TextStyle(fontSize: 11.5, color: t.ink3),
                     ),
                     const SizedBox(height: 16),
@@ -110,6 +170,8 @@ class ThemeSettingsPage extends ConsumerWidget {
                       onChanged: (color) {
                         HapticFeedback.selectionClick();
                         s.setThemeColor(color);
+                        NativeWidgetPreviewCache.clearPoopPreviews();
+                        WidgetSyncManager.sync(ref.read(databaseProvider));
                       },
                     ),
                   ],
@@ -263,15 +325,38 @@ class _ThemeColorSelector extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    // 4×2 网格排布 8 个色块，在任意屏宽下保持舒适命中热区与视觉呼吸感
+    final values = AppThemeColor.values;
+    final row1 = values.take(4).toList();
+    final row2 = values.skip(4).toList();
+    return Column(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        for (final item in AppThemeColor.values)
-          _ThemeColorItem(
-            colorItem: item,
-            isSelected: item == selected,
-            onTap: () => onChanged(item),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceAround,
+          children: [
+            for (final item in row1)
+              _ThemeColorItem(
+                colorItem: item,
+                isSelected: item == selected,
+                onTap: () => onChanged(item),
+              ),
+          ],
+        ),
+        if (row2.isNotEmpty) ...[
+          const SizedBox(height: PoopSpacing.s12),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: [
+              for (final item in row2)
+                _ThemeColorItem(
+                  colorItem: item,
+                  isSelected: item == selected,
+                  onTap: () => onChanged(item),
+                ),
+            ],
           ),
+        ],
       ],
     );
   }
@@ -353,7 +438,7 @@ class _ThemeColorItemState extends State<_ThemeColorItem> {
               style: TextStyle(
                 fontSize: 11,
                 fontWeight: isSel ? FontWeight.w800 : FontWeight.w500,
-                color: isSel ? primary : t.ink3,
+                color: isSel ? t.brandInk : t.ink3,
               ),
             ),
           ],

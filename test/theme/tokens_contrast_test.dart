@@ -248,6 +248,78 @@ void main() {
       expect(t.lerp(null, 0.5).ink, t.ink);
     });
   });
+
+  group('M2 全量矩阵：8 主题色 × 4 纸张材质 × 2 明暗', () {
+    test('所有有效组合均满足文本 AA 4.5:1 与装饰 3.0:1', () {
+      var checked = 0;
+      for (final color in AppThemeColor.values) {
+        for (final material in AppPaperMaterial.values) {
+          for (final isDark in [false, true]) {
+            if (!isDark && material == AppPaperMaterial.oled) {
+              // 浅色下 oled 自动回落 warm
+              final fallback = PoopTokens.create(
+                color: color,
+                isDark: false,
+                material: AppPaperMaterial.oled,
+              );
+              final warm = PoopTokens.create(
+                color: color,
+                isDark: false,
+                material: AppPaperMaterial.warm,
+              );
+              expect(fallback.paper, warm.paper);
+              continue;
+            }
+            final tok = PoopTokens.create(
+              color: color,
+              isDark: isDark,
+              material: material,
+            );
+            final tag = '${color.name}/${material.name}/${isDark ? "dark" : "light"}';
+            expectAA(tok.ink, tok.paper, what: '$tag ink/paper');
+            expectAA(tok.ink, tok.surface, what: '$tag ink/surface');
+            expectAA(tok.ink, tok.paperDeep, what: '$tag ink/paperDeep');
+            expectAA(tok.ink2, tok.paper, what: '$tag ink2/paper');
+            expectAA(tok.ink3, tok.paper, what: '$tag ink3/paper');
+            expectAA(tok.ink3, tok.paperDeep, what: '$tag ink3/paperDeep');
+            expectAA(tok.brandInk, tok.paper, what: '$tag brandInk/paper');
+            expectAA(tok.brandInk, tok.surface, what: '$tag brandInk/surface');
+            expectAA(tok.brandInk, tok.brandSoft, what: '$tag brandInk/brandSoft');
+            expectAA(Colors.white, tok.brandFill, what: '$tag white/brandFill');
+            expectAA(tok.brand, tok.paper, what: '$tag brand/paper', min: Wcag.aaLarge);
+            checked++;
+          }
+        }
+      }
+      expect(checked, 56);
+    });
+
+    test('深色头像色板每一对前景/底色均达到非文本 3:1 且与浅色一一对应', () {
+      expect(kAvatarPaletteDark.length, kAvatarPalette.length);
+      for (var i = 0; i < kAvatarPaletteDark.length; i++) {
+        final c = kAvatarPaletteDark[i];
+        expectAA(c.fg, c.bg, what: '深色头像色板第 $i 对', min: Wcag.aaLarge);
+      }
+      expect(avatarColorFor('p1', isDark: true), isNot(avatarColorFor('p1', isDark: false)));
+    });
+
+    test('warm 材质与既有 static light/dark 逐位一致', () {
+      final wLight = PoopTokens.create(
+        color: AppThemeColor.caramel,
+        isDark: false,
+        material: AppPaperMaterial.warm,
+      );
+      final wDark = PoopTokens.create(
+        color: AppThemeColor.caramel,
+        isDark: true,
+        material: AppPaperMaterial.warm,
+      );
+      expect(wLight.paper, PoopTokens.light.paper);
+      expect(wLight.surface, PoopTokens.light.surface);
+      expect(wDark.paper, PoopTokens.dark.paper);
+      expect(wDark.surface, PoopTokens.dark.surface);
+    });
+  });
 }
 
 String _hex(Color c) =>

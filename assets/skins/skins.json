@@ -1,0 +1,819 @@
+{
+  "version": 1,
+  "skins": [
+    {
+      "id": "follow_app",
+      "label": "跟随主题",
+      "shortLabel": "跟随主题",
+      "desc": "随应用主题色与深浅变化",
+      "scope": "general",
+      "templates": ["love", "journal", "milestone", "ticket"],
+      "art": false,
+      "dynamic": true,
+      "minSdk": 21,
+      "bgDrawable": "bg_time_skin_paper",
+      "preview": ["#FAF5EC", "#A85F29"],
+      "palette": null
+    },
+    {
+      "id": "paper",
+      "label": "经典暖纸",
+      "shortLabel": "暖纸",
+      "desc": "暖米纸质手帐风",
+      "scope": "general",
+      "templates": ["love", "journal", "milestone", "ticket"],
+      "art": false,
+      "minSdk": 21,
+      "bgDrawable": "bg_time_skin_paper",
+      "preview": ["#FFFDF8", "#F3E8D8"],
+      "palette": {
+        "light": {
+          "bgStart": "#FFFDF8",
+          "bgEnd": "#F3E8D8",
+          "border": "#E6D8C3",
+          "ink": "#2E2622",
+          "ink2": "#635447",
+          "accent": "#9A5219",
+          "accentSoft": "#F7E5D2",
+          "badgeBg": "#9A5219",
+          "badgeText": "#FFFFFF",
+          "track": "#EADCC8",
+          "tape": "#D9E7C8A0"
+        },
+        "dark": {
+          "bgStart": "#241F1A",
+          "bgEnd": "#1A1613",
+          "border": "#3E342C",
+          "ink": "#F2EAE0",
+          "ink2": "#C4B6A6",
+          "accent": "#EEAA6E",
+          "accentSoft": "#38291D",
+          "badgeBg": "#A85F29",
+          "badgeText": "#FFFFFF",
+          "track": "#4052453A",
+          "tape": "#99C49E76"
+        }
+      }
+    },
+    {
+      "id": "rose",
+      "label": "玫瑰晚霞",
+      "shortLabel": "晚霞",
+      "desc": "柔粉暮色暖调",
+      "scope": "general",
+      "templates": ["love", "journal", "milestone", "ticket"],
+      "art": false,
+      "minSdk": 21,
+      "bgDrawable": "bg_time_skin_rose",
+      "preview": ["#FFF4F2", "#F8C9C9"],
+      "palette": {
+        "light": {
+          "bgStart": "#FFF4F2",
+          "bgEnd": "#F8C9C9",
+          "border": "#F1B8B8",
+          "ink": "#451C24",
+          "ink2": "#733A46",
+          "accent": "#942537",
+          "accentSoft": "#26942537",
+          "badgeBg": "#942537",
+          "badgeText": "#FFFFFF",
+          "track": "#2E942537",
+          "tape": "#CCF29DA9"
+        },
+        "dark": {
+          "bgStart": "#341C21",
+          "bgEnd": "#231216",
+          "border": "#58323B",
+          "ink": "#FCEFF1",
+          "ink2": "#DFB8C1",
+          "accent": "#F49BAD",
+          "accentSoft": "#38F49BAD",
+          "badgeBg": "#9E3548",
+          "badgeText": "#FFFFFF",
+          "track": "#30FFFFFF",
+          "tape": "#99D8889A"
+        }
+      }
+    },
+    {
+      "id": "matcha",
+      "label": "抹茶微风",
+      "shortLabel": "抹茶",
+      "desc": "清新薄荷茶绿",
+      "scope": "general",
+      "templates": ["love", "journal", "milestone", "ticket"],
+      "art": false,
+      "minSdk": 21,
+      "bgDrawable": "bg_time_skin_matcha",
+      "preview": ["#F4FAF4", "#D4E7DA"],
+      "palette": {
+        "light": {
+          "bgStart": "#F4FAF4",
+          "bgEnd": "#D4E7DA",
+          "border": "#C0DBC8",
+          "ink": "#1E3527",
+          "ink2": "#3E5E49",
+          "accent": "#2E6645",
+          "accentSoft": "#242E6645",
+          "badgeBg": "#2E6645",
+          "badgeText": "#FFFFFF",
+          "track": "#2E2E6645",
+          "tape": "#CC9BC4A8"
+        },
+        "dark": {
+          "bgStart": "#1B2920",
+          "bgEnd": "#131D16",
+          "border": "#304938",
+          "ink": "#ECF5EE",
+          "ink2": "#B7CFBC",
+          "accent": "#87CA9C",
+          "accentSoft": "#3387CA9C",
+          "badgeBg": "#356E4B",
+          "badgeText": "#FFFFFF",
+          "track": "#30FFFFFF",
+          "tape": "#9976A885"
+        }
+      }
+    },
+    {
+      "id": "starry",
+      "label": "星夜深蓝",
+      "shortLabel": "星夜",
+      "desc": "静谧午夜星辉",
+      "scope": "general",
+      "templates": ["love", "journal", "milestone", "ticket"],
+      "art": false,
+      "minSdk": 21,
+      "bgDrawable": "bg_time_skin_starry",
+      "preview": ["#162033", "#2B3B5E"],
+      "palette": {
+        "light": {
+          "bgStart": "#162033",
+          "bgEnd": "#2B3B5E",
+          "border": "#384D75",
+          "ink": "#F5F7FC",
+          "ink2": "#C4D1EA",
+          "accent": "#F4BE78",
+          "accentSoft": "#33F4BE78",
+          "badgeBg": "#F4BE78",
+          "badgeText": "#1A2438",
+          "track": "#2EFFFFFF",
+          "tape": "#BB5A73A6"
+        }
+      }
+    },
+    {
+      "id": "glass",
+      "label": "通透磨砂",
+      "shortLabel": "磨砂",
+      "desc": "半透明雾面玻璃",
+      "scope": "general",
+      "templates": ["love", "journal", "milestone", "ticket"],
+      "art": false,
+      "minSdk": 21,
+      "bgDrawable": "bg_time_skin_glass",
+      "preview": ["#D9E8F5", "#FFFFFF"],
+      "translucent": true,
+      "palette": {
+        "light": {
+          "bgStart": "#EAF0F7FC",
+          "bgEnd": "#DDE0EBF5",
+          "border": "#F2FFFFFF",
+          "ink": "#1E242D",
+          "ink2": "#414B5B",
+          "accent": "#265572",
+          "accentSoft": "#24265572",
+          "badgeBg": "#265572",
+          "badgeText": "#FFFFFF",
+          "track": "#2E265572",
+          "tape": "#BB82A4BE"
+        },
+        "dark": {
+          "bgStart": "#E61B232E",
+          "bgEnd": "#DB131A23",
+          "border": "#40FFFFFF",
+          "ink": "#F2F6FA",
+          "ink2": "#C0CCD8",
+          "accent": "#8CC4EC",
+          "accentSoft": "#308CC4EC",
+          "badgeBg": "#366D92",
+          "badgeText": "#FFFFFF",
+          "track": "#33FFFFFF",
+          "tape": "#996C8CA8"
+        }
+      }
+    },
+    {
+      "id": "material_you",
+      "label": "动态取色",
+      "shortLabel": "动态取色",
+      "desc": "跟随系统壁纸莫奈配色 (Android 12+)",
+      "scope": "dynamic",
+      "templates": ["love", "journal", "milestone", "ticket"],
+      "art": false,
+      "dynamic": true,
+      "minSdk": 31,
+      "bgDrawable": "bg_time_skin_paper",
+      "preview": ["#E4ECFA", "#4A6FA5"],
+      "palette": null
+    },
+    {
+      "id": "photo",
+      "label": "原图背景",
+      "shortLabel": "原图",
+      "desc": "自定义照片与遮罩",
+      "scope": "general",
+      "templates": ["love", "journal", "milestone", "ticket"],
+      "art": false,
+      "minSdk": 21,
+      "bgDrawable": "bg_time_skin_photo",
+      "preview": ["#8E5163", "#2D3250"],
+      "photo": true,
+      "palette": {
+        "light": {
+          "bgStart": "#8E5163",
+          "bgEnd": "#2D3250",
+          "border": "#40FFFFFF",
+          "ink": "#FFFFFF",
+          "ink2": "#F0FFF8F0",
+          "accent": "#FFD093",
+          "accentSoft": "#44FFFFFF",
+          "badgeBg": "#66FFFFFF",
+          "badgeText": "#FFFFFF",
+          "track": "#44FFFFFF",
+          "tape": "#99FFEBD0"
+        }
+      }
+    },
+    {
+      "id": "love_letter",
+      "label": "情书邮戳",
+      "shortLabel": "情书邮戳",
+      "desc": "航空信笺火漆",
+      "scope": "exclusive",
+      "templates": ["love"],
+      "art": true,
+      "minSdk": 21,
+      "bgDrawable": "bg_time_skin_paper",
+      "preview": ["#FDF8EF", "#B8463E"],
+      "palette": {
+        "light": {
+          "bgStart": "#FDF8EF",
+          "bgEnd": "#F5E8D4",
+          "border": "#C4564E",
+          "ink": "#34221D",
+          "ink2": "#7E6256",
+          "accent": "#A83832",
+          "accentSoft": "#24A83832",
+          "badgeBg": "#A83832",
+          "badgeText": "#FFFFFF",
+          "track": "#E0C6BE",
+          "tape": "#CCC4564E"
+        }
+      }
+    },
+    {
+      "id": "love_vinyl",
+      "label": "黑胶情歌",
+      "shortLabel": "黑胶情歌",
+      "desc": "唱片与播放条",
+      "scope": "exclusive",
+      "templates": ["love"],
+      "art": true,
+      "minSdk": 21,
+      "bgDrawable": "bg_time_skin_dark",
+      "preview": ["#4A2226", "#E8BA9E"],
+      "palette": {
+        "light": {
+          "bgStart": "#4A2226",
+          "bgEnd": "#241418",
+          "border": "#6A3A3E",
+          "ink": "#FFF6F2",
+          "ink2": "#D6B8B4",
+          "accent": "#E8B2A4",
+          "accentSoft": "#33E8B2A4",
+          "badgeBg": "#A63634",
+          "badgeText": "#FFFFFF",
+          "track": "#40FFFFFF",
+          "tape": "#99E8B2A4"
+        }
+      }
+    },
+    {
+      "id": "journal_calendar",
+      "label": "撕页日历",
+      "shortLabel": "撕页日历",
+      "desc": "金属双环 · 4×4 内嵌月历",
+      "scope": "exclusive",
+      "templates": ["journal"],
+      "art": true,
+      "minSdk": 21,
+      "bgDrawable": "bg_time_skin_paper",
+      "preview": ["#B83B32", "#FFFDF7"],
+      "palette": {
+        "light": {
+          "bgStart": "#FFFDF8",
+          "bgEnd": "#F6EFE2",
+          "border": "#DACEBE",
+          "ink": "#2A201D",
+          "ink2": "#72645A",
+          "accent": "#B83B32",
+          "accentSoft": "#24B83B32",
+          "badgeBg": "#B83B32",
+          "badgeText": "#FFFFFF",
+          "track": "#30B83B32",
+          "tape": "#CCB83B32"
+        }
+      }
+    },
+    {
+      "id": "milestone_odometer",
+      "label": "机械里程",
+      "shortLabel": "机械里程表",
+      "desc": "翻页滚轮 · 4×4 百格灯阵",
+      "scope": "exclusive",
+      "templates": ["milestone"],
+      "art": true,
+      "minSdk": 21,
+      "bgDrawable": "bg_time_skin_dark",
+      "preview": ["#24201C", "#E59A4B"],
+      "palette": {
+        "light": {
+          "bgStart": "#2C2621",
+          "bgEnd": "#181513",
+          "border": "#5C5248",
+          "ink": "#F5EFE6",
+          "ink2": "#9E9286",
+          "accent": "#E59A4B",
+          "accentSoft": "#33E59A4B",
+          "badgeBg": "#E59A4B",
+          "badgeText": "#1C1814",
+          "track": "#4460564C",
+          "tape": "#99E59A4B"
+        }
+      }
+    },
+    {
+      "id": "ticket_vintage",
+      "label": "老式红票",
+      "shortLabel": "老式红票",
+      "desc": "K520 复古红",
+      "scope": "exclusive",
+      "templates": ["ticket"],
+      "art": false,
+      "trainTicket": true,
+      "minSdk": 21,
+      "bgDrawable": "bg_time_skin_vintage",
+      "preview": ["#FDEFF0", "#F5D5D6"],
+      "palette": {
+        "light": {
+          "bgStart": "#FDEFF0",
+          "bgEnd": "#F5D5D6",
+          "border": "#E2B5B6",
+          "ink": "#3B1815",
+          "ink2": "#6E332C",
+          "accent": "#A82820",
+          "accentSoft": "#26A82820",
+          "badgeBg": "#A82820",
+          "badgeText": "#FFFFFF",
+          "track": "#30A82820",
+          "tape": "#CCD98A82"
+        }
+      }
+    },
+    {
+      "id": "ticket_modern",
+      "label": "新式蓝票",
+      "shortLabel": "新式蓝票",
+      "desc": "G520 高铁蓝",
+      "scope": "exclusive",
+      "templates": ["ticket"],
+      "art": false,
+      "trainTicket": true,
+      "minSdk": 21,
+      "bgDrawable": "bg_time_skin_modern",
+      "preview": ["#EBF7FE", "#CBE9F8"],
+      "palette": {
+        "light": {
+          "bgStart": "#EBF7FE",
+          "bgEnd": "#CBE9F8",
+          "border": "#9ACCE6",
+          "ink": "#10283B",
+          "ink2": "#2B4F6B",
+          "accent": "#125C94",
+          "accentSoft": "#24125C94",
+          "badgeBg": "#125C94",
+          "badgeText": "#FFFFFF",
+          "track": "#30125C94",
+          "tape": "#CC72B4DB"
+        }
+      }
+    },
+    {
+      "id": "ticket_boarding",
+      "label": "登机牌",
+      "shortLabel": "登机牌",
+      "desc": "CA520 航线码",
+      "scope": "exclusive",
+      "templates": ["ticket"],
+      "art": false,
+      "trainTicket": true,
+      "minSdk": 21,
+      "bgDrawable": "bg_time_skin_boarding",
+      "preview": ["#12457A", "#F2F7FC"],
+      "palette": {
+        "light": {
+          "bgStart": "#FFFFFF",
+          "bgEnd": "#F2F7FC",
+          "border": "#C8D9EB",
+          "ink": "#0D2238",
+          "ink2": "#3D5A78",
+          "accent": "#134B84",
+          "accentSoft": "#1F134B84",
+          "badgeBg": "#134B84",
+          "badgeText": "#FFFFFF",
+          "track": "#2E134B84",
+          "tape": "#CCD4A44A"
+        }
+      }
+    },
+    {
+      "id": "journal_polaroid",
+      "label": "拍立得",
+      "shortLabel": "拍立得",
+      "desc": "白框手写留白",
+      "scope": "exclusive",
+      "templates": ["journal"],
+      "art": true,
+      "minSdk": 21,
+      "bgDrawable": "bg_time_skin_paper",
+      "preview": ["#FFFFFF", "#EDE5D8"],
+      "palette": {
+        "light": {
+          "bgStart": "#FFFFFF",
+          "bgEnd": "#F4EFE8",
+          "border": "#DED4C6",
+          "ink": "#24201C",
+          "ink2": "#645B52",
+          "accent": "#9A5219",
+          "accentSoft": "#249A5219",
+          "badgeBg": "#9A5219",
+          "badgeText": "#FFFFFF",
+          "track": "#309A5219",
+          "tape": "#CCF0D8B8"
+        }
+      }
+    },
+    {
+      "id": "journal_chalk",
+      "label": "黑板粉笔",
+      "shortLabel": "黑板粉笔",
+      "desc": "墨绿木框手写风",
+      "scope": "exclusive",
+      "templates": ["journal"],
+      "art": true,
+      "minSdk": 21,
+      "bgDrawable": "bg_time_skin_dark",
+      "preview": ["#1F3229", "#16251E"],
+      "palette": {
+        "light": {
+          "bgStart": "#1F3229",
+          "bgEnd": "#16251E",
+          "border": "#8B6441",
+          "ink": "#F5F2E8",
+          "ink2": "#C9CFC4",
+          "accent": "#F4CA7B",
+          "accentSoft": "#33F4CA7B",
+          "badgeBg": "#F4CA7B",
+          "badgeText": "#1B2821",
+          "track": "#38FFFFFF",
+          "tape": "#BB8B6441"
+        }
+      }
+    },
+    {
+      "id": "milestone_sprout",
+      "label": "植物生长",
+      "shortLabel": "植物生长",
+      "desc": "随进度五阶段萌芽",
+      "scope": "exclusive",
+      "templates": ["milestone"],
+      "art": true,
+      "minSdk": 21,
+      "bgDrawable": "bg_time_skin_matcha",
+      "preview": ["#F4FAF2", "#D5EBCF"],
+      "palette": {
+        "light": {
+          "bgStart": "#F4FAF2",
+          "bgEnd": "#E2F0DF",
+          "border": "#BDD4B8",
+          "ink": "#1B3322",
+          "ink2": "#3F5D47",
+          "accent": "#2C6A42",
+          "accentSoft": "#242C6A42",
+          "badgeBg": "#2C6A42",
+          "badgeText": "#FFFFFF",
+          "track": "#2E2C6A42",
+          "tape": "#CC8BC094"
+        }
+      }
+    },
+    {
+      "id": "milestone_summit",
+      "label": "登山海拔",
+      "shortLabel": "登山海拔",
+      "desc": "群山轨迹与登顶旗",
+      "scope": "exclusive",
+      "templates": ["milestone"],
+      "art": true,
+      "minSdk": 21,
+      "bgDrawable": "bg_time_skin_paper",
+      "preview": ["#ECF3FA", "#C4D9EC"],
+      "palette": {
+        "light": {
+          "bgStart": "#ECF3FA",
+          "bgEnd": "#D4E4F2",
+          "border": "#AFC8DE",
+          "ink": "#14283C",
+          "ink2": "#3C566E",
+          "accent": "#9E361B",
+          "accentSoft": "#249E361B",
+          "badgeBg": "#9E361B",
+          "badgeText": "#FFFFFF",
+          "track": "#2E14283C",
+          "tape": "#CC7FA4C4"
+        }
+      }
+    },
+    {
+      "id": "milestone_stamps",
+      "label": "集章册",
+      "shortLabel": "集章册",
+      "desc": "格位打卡朱红印章",
+      "scope": "exclusive",
+      "templates": ["milestone"],
+      "art": true,
+      "minSdk": 21,
+      "bgDrawable": "bg_time_skin_paper",
+      "preview": ["#FAF5EB", "#EFE5D3"],
+      "palette": {
+        "light": {
+          "bgStart": "#FAF5EB",
+          "bgEnd": "#EFE5D3",
+          "border": "#D9C9B0",
+          "ink": "#2D241C",
+          "ink2": "#635343",
+          "accent": "#A2352C",
+          "accentSoft": "#24A2352C",
+          "badgeBg": "#A2352C",
+          "badgeText": "#FFFFFF",
+          "track": "#2E635343",
+          "tape": "#CCD0B896"
+        }
+      }
+    },
+    {
+      "id": "love_constellation",
+      "label": "双星星图",
+      "shortLabel": "星图",
+      "desc": "午夜星座与金轨环",
+      "scope": "exclusive",
+      "templates": ["love"],
+      "art": true,
+      "minSdk": 21,
+      "bgDrawable": "bg_time_skin_starry",
+      "preview": ["#111A2E", "#24365B"],
+      "palette": {
+        "light": {
+          "bgStart": "#111A2E",
+          "bgEnd": "#1D2B4A",
+          "border": "#3B4F78",
+          "ink": "#F4F6FC",
+          "ink2": "#C2CEE6",
+          "accent": "#F5C37B",
+          "accentSoft": "#33F5C37B",
+          "badgeBg": "#F5C37B",
+          "badgeText": "#152038",
+          "track": "#33FFFFFF",
+          "tape": "#BB5B72A3"
+        }
+      }
+    },
+    {
+      "id": "love_film",
+      "label": "胶片三帧",
+      "shortLabel": "胶片三帧",
+      "desc": "电影齿孔与暖金格",
+      "scope": "exclusive",
+      "templates": ["love"],
+      "art": true,
+      "minSdk": 21,
+      "bgDrawable": "bg_time_skin_dark",
+      "preview": ["#1E1A18", "#E8A254"],
+      "palette": {
+        "light": {
+          "bgStart": "#1E1A18",
+          "bgEnd": "#141110",
+          "border": "#4A3E36",
+          "ink": "#F6EFE6",
+          "ink2": "#C8B8A8",
+          "accent": "#E8A254",
+          "accentSoft": "#33E8A254",
+          "badgeBg": "#E8A254",
+          "badgeText": "#1A1512",
+          "track": "#38FFFFFF",
+          "tape": "#BB7D5F42"
+        }
+      }
+    },
+    {
+      "id": "ticket_cinema",
+      "label": "电影票",
+      "shortLabel": "电影票",
+      "desc": "影院红金内凹票根",
+      "scope": "exclusive",
+      "templates": ["ticket"],
+      "art": true,
+      "minSdk": 21,
+      "bgDrawable": "bg_time_skin_paper",
+      "preview": ["#FDF4E7", "#9E2428"],
+      "palette": {
+        "light": {
+          "bgStart": "#FDF4E7",
+          "bgEnd": "#F2E0C4",
+          "border": "#C49A62",
+          "ink": "#2C1A16",
+          "ink2": "#634038",
+          "accent": "#9E2428",
+          "accentSoft": "#249E2428",
+          "badgeBg": "#9E2428",
+          "badgeText": "#FFFFFF",
+          "track": "#309E2428",
+          "tape": "#CCC49A62"
+        }
+      }
+    },
+    {
+      "id": "ticket_concert",
+      "label": "演唱会门票",
+      "shortLabel": "演唱会",
+      "desc": "暗紫荧光与镭射带",
+      "scope": "exclusive",
+      "templates": ["ticket"],
+      "art": true,
+      "minSdk": 21,
+      "bgDrawable": "bg_time_skin_dark",
+      "preview": ["#1D1530", "#6D4DA8"],
+      "palette": {
+        "light": {
+          "bgStart": "#1D1530",
+          "bgEnd": "#2F1E4D",
+          "border": "#6D4DA8",
+          "ink": "#F8F3FF",
+          "ink2": "#D4C2F0",
+          "accent": "#F7B764",
+          "accentSoft": "#33F7B764",
+          "badgeBg": "#F7B764",
+          "badgeText": "#1C142E",
+          "track": "#38FFFFFF",
+          "tape": "#BB8B68CC"
+        }
+      }
+    },
+    {
+      "id": "ticket_metro",
+      "label": "地铁卡",
+      "shortLabel": "地铁卡",
+      "desc": "城轨青白线路站点",
+      "scope": "exclusive",
+      "templates": ["ticket"],
+      "art": true,
+      "minSdk": 21,
+      "bgDrawable": "bg_time_skin_modern",
+      "preview": ["#EFF8F8", "#0E6B74"],
+      "palette": {
+        "light": {
+          "bgStart": "#EFF8F8",
+          "bgEnd": "#D8ECEC",
+          "border": "#A4CDCD",
+          "ink": "#133033",
+          "ink2": "#385E62",
+          "accent": "#0E6B74",
+          "accentSoft": "#240E6B74",
+          "badgeBg": "#0E6B74",
+          "badgeText": "#FFFFFF",
+          "track": "#2E0E6B74",
+          "tape": "#CC5EA5AD"
+        }
+      }
+    },
+    {
+      "id": "season_spring_festival",
+      "label": "春节红金",
+      "shortLabel": "春节",
+      "desc": "腊月末至元宵限定",
+      "scope": "seasonal",
+      "templates": ["love", "journal", "milestone", "ticket"],
+      "art": false,
+      "minSdk": 21,
+      "bgDrawable": "bg_time_skin_dark",
+      "preview": ["#8F1F1D", "#F8D88A"],
+      "palette": {
+        "light": {
+          "bgStart": "#8F1F1D",
+          "bgEnd": "#631110",
+          "border": "#C99B4E",
+          "ink": "#FFF7E6",
+          "ink2": "#F2DFB8",
+          "accent": "#F8D88A",
+          "accentSoft": "#33F8D88A",
+          "badgeBg": "#F8D88A",
+          "badgeText": "#5E1210",
+          "track": "#40F8D88A",
+          "tape": "#CCC99B4E"
+        }
+      }
+    },
+    {
+      "id": "season_mid_autumn",
+      "label": "中秋月夜",
+      "shortLabel": "中秋",
+      "desc": "八月十三至十七限定",
+      "scope": "seasonal",
+      "templates": ["love", "journal", "milestone", "ticket"],
+      "art": false,
+      "minSdk": 21,
+      "bgDrawable": "bg_time_skin_starry",
+      "preview": ["#17233D", "#F5CB78"],
+      "palette": {
+        "light": {
+          "bgStart": "#17233D",
+          "bgEnd": "#243558",
+          "border": "#48608F",
+          "ink": "#F6F1DF",
+          "ink2": "#CFD6E6",
+          "accent": "#F5CB78",
+          "accentSoft": "#33F5CB78",
+          "badgeBg": "#F5CB78",
+          "badgeText": "#18243D",
+          "track": "#38FFFFFF",
+          "tape": "#BBF5CB78"
+        }
+      }
+    },
+    {
+      "id": "season_christmas",
+      "label": "圣诞松红",
+      "shortLabel": "圣诞",
+      "desc": "平安夜与圣诞周限定",
+      "scope": "seasonal",
+      "templates": ["love", "journal", "milestone", "ticket"],
+      "art": false,
+      "minSdk": 21,
+      "bgDrawable": "bg_time_skin_dark",
+      "preview": ["#1A3528", "#C84B45"],
+      "palette": {
+        "light": {
+          "bgStart": "#1A3528",
+          "bgEnd": "#12261C",
+          "border": "#4B705C",
+          "ink": "#F6F8F5",
+          "ink2": "#CCD6CE",
+          "accent": "#F0C674",
+          "accentSoft": "#33F0C674",
+          "badgeBg": "#B83B35",
+          "badgeText": "#FFFFFF",
+          "track": "#38FFFFFF",
+          "tape": "#CCB83B35"
+        }
+      }
+    },
+    {
+      "id": "season_sakura",
+      "label": "樱花季",
+      "shortLabel": "樱花季",
+      "desc": "三月下旬至四月中限定",
+      "scope": "seasonal",
+      "templates": ["love", "journal", "milestone", "ticket"],
+      "art": false,
+      "minSdk": 21,
+      "bgDrawable": "bg_time_skin_rose",
+      "preview": ["#FFF5F8", "#F4B8CD"],
+      "palette": {
+        "light": {
+          "bgStart": "#FFF5F8",
+          "bgEnd": "#FADEE8",
+          "border": "#E8B6C8",
+          "ink": "#421E2B",
+          "ink2": "#6F3A4D",
+          "accent": "#9E2F57",
+          "accentSoft": "#249E2F57",
+          "badgeBg": "#9E2F57",
+          "badgeText": "#FFFFFF",
+          "track": "#2E9E2F57",
+          "tape": "#CCF09CB8"
+        }
+      }
+    }
+  ]
+}
