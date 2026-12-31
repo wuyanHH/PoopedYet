@@ -201,6 +201,7 @@ internal object WidgetPreviewRenderer {
 
         val type = call.argument<String>("type") ?: "small"
         val pooperId = call.argument<String>("pooperId")?.takeIf { it.isNotBlank() }
+        val skinId = call.argument<String>("skinId")?.takeIf { it.isNotBlank() }
         val requestedScale = (call.argument<Number>("scale")?.toFloat() ?: 2.0f).coerceIn(1.25f, 3.0f)
 
         workerPool.execute {
@@ -220,6 +221,7 @@ internal object WidgetPreviewRenderer {
                             widgetId = 0,
                             previewMode = true,
                             overridePooperId = pooperId,
+                            overrideSkinId = skinId,
                         ),
                         316,
                         152,
@@ -231,9 +233,34 @@ internal object WidgetPreviewRenderer {
                             widgetId = 0,
                             previewMode = true,
                             overridePooperId = pooperId,
+                            overrideSkinId = skinId,
                         ),
                         316,
                         316,
+                    )
+                    "quick" -> Triple(
+                        QuickStartWidgetProvider.buildRemoteViews(
+                            context = appCtx,
+                            snapshot = snapshot,
+                            widgetId = 0,
+                            previewMode = true,
+                            overridePooperId = pooperId,
+                            overrideSkinId = skinId,
+                        ),
+                        168,
+                        72,
+                    )
+                    "week_heat" -> Triple(
+                        WeekHeatWidgetProvider.buildRemoteViews(
+                            context = appCtx,
+                            snapshot = snapshot,
+                            widgetId = 0,
+                            previewMode = true,
+                            overridePooperId = pooperId,
+                            overrideSkinId = skinId,
+                        ),
+                        316,
+                        72,
                     )
                     else -> Triple(
                         SmallWidgetProvider.buildRemoteViews(
@@ -242,6 +269,7 @@ internal object WidgetPreviewRenderer {
                             widgetId = 0,
                             previewMode = true,
                             overridePooperId = pooperId,
+                            overrideSkinId = skinId,
                         ),
                         168,
                         168,

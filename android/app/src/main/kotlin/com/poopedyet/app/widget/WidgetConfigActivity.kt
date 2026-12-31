@@ -91,6 +91,7 @@ open class WidgetConfigActivity : Activity() {
         }
 
         renderMemberList()
+        renderSkinRow()
         prepareAndPlayEnterAnimation()
     }
 
@@ -117,6 +118,7 @@ open class WidgetConfigActivity : Activity() {
 
         appWidgetId = id
         renderMemberList()
+        renderSkinRow()
     }
 
     /** 禁用系统默认的半透明 Activity 开屏过渡（防止缩放与闪灰）。 */
@@ -445,6 +447,52 @@ open class WidgetConfigActivity : Activity() {
                 "打开一次屙了么之后，这里就会列出全部成员。"
         } else {
             hint.visibility = View.GONE
+        }
+    }
+
+    /** 渲染打卡小组件「外观皮肤」快速切换胶囊行（API 31+ 额外展示动态取色）。 */
+    private fun renderSkinRow() {
+        val row = findViewById<LinearLayout>(R.id.config_skin_row) ?: return
+        row.removeAllViews()
+        val currentSkin = PoopWidgetStyler.normalizeSkinId(
+            WidgetDataProvider.getWidgetSkin(this, appWidgetId),
+        )
+        val skins = PoopWidgetStyler.availableSkinsForDevice()
+        val density = resources.displayMetrics.density
+        skins.forEachIndexed { index, skinId ->
+            val selected = skinId == currentSkin
+            val btn = TextView(this).apply {
+                text = PoopWidgetStyler.skinLabel(skinId)
+                textSize = 12f
+                gravity = android.view.Gravity.CENTER
+                isSingleLine = true
+                setTypeface(null, if (selected) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+                setTextColor(
+                    androidx.core.content.ContextCompat.getColor(
+                        context,
+                        if (selected) R.color.widget_brand_ink else R.color.widget_ink_2,
+                    ),
+                )
+                setBackgroundResource(
+                    if (selected) R.drawable.bg_member_row_selected else R.drawable.bg_member_row,
+                )
+                val padH = (10f * density).toInt()
+                val padV = (9f * density).toInt()
+                setPadding(padH, padV, padH, padV)
+                setOnClickListener {
+                    WidgetDataProvider.setWidgetSkin(this@WidgetConfigActivity, appWidgetId, skinId)
+                    renderSkinRow()
+                    WidgetDataProvider.triggerUpdateWidget(this@WidgetConfigActivity, appWidgetId)
+                }
+            }
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                if (index > 0) marginStart = (8f * density).toInt()
+            }
+            btn.minWidth = (64f * density).toInt()
+            row.addView(btn, lp)
         }
     }
 

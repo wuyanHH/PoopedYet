@@ -86,6 +86,12 @@ flutter {
     source = "../.."
 }
 
+dependencies {
+    // 仅 JVM 单元测试使用，不进入 APK 产物
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
+}
+
 // 构建瘦身：lucide_icons_flutter 内置了 6 套未使用的可变字重字体（合计约 1.34 MB），
 // 全项目仅使用经 tree-shake 的 lucide.ttf，因此在资产拷贝/合并阶段精准清理，零功能影响。
 tasks.configureEach {

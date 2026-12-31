@@ -69,6 +69,8 @@ object WidgetPinHelper {
     private fun providerOf(context: Context, type: String): ComponentName = when (type) {
         "medium" -> ComponentName(context, MediumWidgetProvider::class.java)
         "large" -> ComponentName(context, LargeWidgetProvider::class.java)
+        "quick" -> ComponentName(context, QuickStartWidgetProvider::class.java)
+        "week_heat" -> ComponentName(context, WeekHeatWidgetProvider::class.java)
         "time_love" -> ComponentName(context, TimeLoveWidgetProvider::class.java)
         "time_love_sq" -> ComponentName(context, TimeLoveSquareWidgetProvider::class.java)
         "time_journal" -> ComponentName(context, TimeJournalWidgetProvider::class.java)
@@ -85,6 +87,8 @@ object WidgetPinHelper {
         "small" -> 2001
         "medium" -> 2002
         "large" -> 2003
+        "quick" -> 2004
+        "week_heat" -> 2005
         "time_love" -> 2011
         "time_journal" -> 2012
         "time_milestone" -> 2013

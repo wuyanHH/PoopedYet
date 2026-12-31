@@ -2,9 +2,11 @@ package com.poopedyet.app.widget
 
 import android.appwidget.AppWidgetManager
 import android.content.Context
+import android.graphics.Color
 import android.os.SystemClock
 import android.view.View
 import android.widget.RemoteViews
+import androidx.core.content.ContextCompat
 import com.poopedyet.app.R
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -49,8 +51,18 @@ class SmallWidgetProvider : BasePoopWidgetProvider() {
             widgetId: Int,
             previewMode: Boolean = false,
             overridePooperId: String? = null,
+            overrideSkinId: String? = null,
         ): RemoteViews {
             val views = RemoteViews(context.packageName, R.layout.widget_small)
+
+            val rawSkinId = if (previewMode && overrideSkinId != null) {
+                overrideSkinId
+            } else {
+                WidgetDataProvider.getWidgetSkin(context, widgetId)
+            }
+            val skinId = PoopWidgetStyler.normalizeSkinId(rawSkinId)
+            val useClassic = skinId == "classic"
+            val palette = PoopWidgetStyler.resolve(context, snapshot, skinId)
 
             val isIncognito = snapshot?.optBoolean("isIncognito", false) ?: false
             val todaySummary = snapshot?.optJSONObject("todaySummary")
@@ -100,9 +112,33 @@ class SmallWidgetProvider : BasePoopWidgetProvider() {
                 )
             }
 
+            val memberData = WidgetRenderHelper.findMember(familyMembers, targetId)
+            val memberBristol = memberData?.takeIf { !it.isNull("lastBristolType") }?.optInt("lastBristolType")
+            val memberStreak = memberData?.optInt("streakDays", 0) ?: 0
             if (isLive) {
                 // ── 进行中态 ──
-                views.setInt(R.id.widget_root, "setBackgroundResource", R.drawable.bg_widget_live)
+                if (useClassic) {
+                    views.setViewVisibility(R.id.iv_small_skin_bg, View.GONE)
+                    views.setViewVisibility(R.id.iv_small_skin_stroke, View.GONE)
+                    views.setViewVisibility(R.id.iv_btn_action_bg, View.GONE)
+                    views.setInt(R.id.widget_root, "setBackgroundResource", R.drawable.bg_widget_live)
+                    views.setInt(R.id.btn_action, "setBackgroundResource", R.drawable.bg_btn_live)
+                } else {
+                    views.setInt(R.id.widget_root, "setBackgroundColor", Color.TRANSPARENT)
+                    views.setInt(R.id.btn_action, "setBackgroundColor", Color.TRANSPARENT)
+                    PoopWidgetStyler.applyCardBackground(
+                        views,
+                        R.id.iv_small_skin_bg,
+                        R.id.iv_small_skin_stroke,
+                        palette,
+                        isLive = true,
+                        lastBristolType = memberBristol,
+                        streakDays = memberStreak,
+                        aspectW = 180,
+                        aspectH = 180,
+                    )
+                    PoopWidgetStyler.applyActionPill(views, R.id.iv_btn_action_bg, palette, isLive = true)
+                }
                 views.setViewVisibility(R.id.layout_normal, View.GONE)
                 views.setViewVisibility(R.id.layout_live, View.VISIBLE)
 
@@ -139,7 +175,6 @@ class SmallWidgetProvider : BasePoopWidgetProvider() {
                     },
                 )
                 views.setImageViewResource(R.id.iv_btn_action_icon, R.drawable.ic_widget_action_finish)
-                views.setInt(R.id.btn_action, "setBackgroundResource", R.drawable.bg_btn_live)
 
                 if (!previewMode) {
                     if (isStarting) {
@@ -158,7 +193,28 @@ class SmallWidgetProvider : BasePoopWidgetProvider() {
             } else {
                 // ── 常态 ──
                 views.setChronometer(R.id.chrono_timer, SystemClock.elapsedRealtime(), "%s", false)
-                views.setInt(R.id.widget_root, "setBackgroundResource", R.drawable.bg_widget_paper)
+                if (useClassic) {
+                    views.setViewVisibility(R.id.iv_small_skin_bg, View.GONE)
+                    views.setViewVisibility(R.id.iv_small_skin_stroke, View.GONE)
+                    views.setViewVisibility(R.id.iv_btn_action_bg, View.GONE)
+                    views.setInt(R.id.widget_root, "setBackgroundResource", R.drawable.bg_widget_paper)
+                    views.setInt(R.id.btn_action, "setBackgroundResource", R.drawable.bg_btn_brand)
+                } else {
+                    views.setInt(R.id.widget_root, "setBackgroundColor", Color.TRANSPARENT)
+                    views.setInt(R.id.btn_action, "setBackgroundColor", Color.TRANSPARENT)
+                    PoopWidgetStyler.applyCardBackground(
+                        views,
+                        R.id.iv_small_skin_bg,
+                        R.id.iv_small_skin_stroke,
+                        palette,
+                        isLive = false,
+                        lastBristolType = memberBristol,
+                        streakDays = memberStreak,
+                        aspectW = 180,
+                        aspectH = 180,
+                    )
+                    PoopWidgetStyler.applyActionPill(views, R.id.iv_btn_action_bg, palette, isLive = false)
+                }
                 views.setViewVisibility(R.id.layout_normal, View.VISIBLE)
                 views.setViewVisibility(R.id.layout_live, View.GONE)
 
@@ -205,7 +261,6 @@ class SmallWidgetProvider : BasePoopWidgetProvider() {
                     if (isIncognito) "减负放空" else "现在开屙",
                 )
                 views.setImageViewResource(R.id.iv_btn_action_icon, R.drawable.ic_widget_action_start)
-                views.setInt(R.id.btn_action, "setBackgroundResource", R.drawable.bg_btn_brand)
 
                 if (!previewMode) {
                     views.setOnClickPendingIntent(
@@ -213,6 +268,33 @@ class SmallWidgetProvider : BasePoopWidgetProvider() {
                         WidgetRenderHelper.buildStartPendingIntent(context, targetId, widgetId, 3),
                     )
                 }
+            }
+
+            // 统一着色文本与箭头，确保非 classic 皮肤在任意明暗模式下高对比可读
+            if (!useClassic) {
+                views.setTextColor(R.id.tv_pooper_name, palette.ink)
+                views.setTextColor(R.id.tv_last_time, palette.ink3)
+                views.setTextColor(R.id.tv_day_num, palette.ink)
+                views.setTextColor(R.id.tv_weekday, palette.ink2)
+                views.setTextColor(R.id.tv_live_title, palette.live)
+                views.setTextColor(R.id.chrono_timer, palette.ink)
+                views.setTextColor(R.id.tv_elapsed, palette.ink3)
+                views.setTextColor(R.id.tv_btn_action_text, palette.onBrand)
+                views.setInt(R.id.iv_small_chevron, "setColorFilter", palette.ink3)
+                views.setInt(R.id.iv_small_live_dot, "setColorFilter", palette.live)
+                views.setInt(R.id.iv_btn_action_icon, "setColorFilter", palette.onBrand)
+            } else {
+                views.setTextColor(R.id.tv_pooper_name, ContextCompat.getColor(context, R.color.widget_ink))
+                views.setTextColor(R.id.tv_last_time, ContextCompat.getColor(context, R.color.widget_ink_3))
+                views.setTextColor(R.id.tv_day_num, ContextCompat.getColor(context, R.color.widget_ink))
+                views.setTextColor(R.id.tv_weekday, ContextCompat.getColor(context, R.color.widget_ink_2))
+                views.setTextColor(R.id.tv_live_title, ContextCompat.getColor(context, R.color.widget_live))
+                views.setTextColor(R.id.chrono_timer, ContextCompat.getColor(context, R.color.widget_ink))
+                views.setTextColor(R.id.tv_elapsed, ContextCompat.getColor(context, R.color.widget_ink_3))
+                views.setTextColor(R.id.tv_btn_action_text, ContextCompat.getColor(context, R.color.widget_on_brand))
+                views.setInt(R.id.iv_small_chevron, "setColorFilter", Color.TRANSPARENT)
+                views.setInt(R.id.iv_small_live_dot, "setColorFilter", Color.TRANSPARENT)
+                views.setInt(R.id.iv_btn_action_icon, "setColorFilter", Color.TRANSPARENT)
             }
 
             return views

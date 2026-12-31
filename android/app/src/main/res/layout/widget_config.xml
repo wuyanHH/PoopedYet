@@ -86,6 +86,30 @@
                 android:orientation="vertical" />
         </com.poopedyet.app.widget.MaxHeightScrollView>
 
+        <!-- 外观皮肤快速切换（点击后即刻保存并在关闭时应用到当前实例） -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:layout_marginBottom="6dp"
+            android:text="外观皮肤"
+            android:textColor="@color/widget_ink_3"
+            android:textSize="11.5sp"
+            android:textStyle="bold" />
+
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:overScrollMode="never"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/config_skin_row"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
+
         <TextView
             android:id="@+id/config_hint"
             android:layout_width="match_parent"

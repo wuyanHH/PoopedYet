@@ -150,6 +150,32 @@
                 android:resource="@xml/large_widget_info" />
         </receiver>
 
+        <!-- 快捷胶囊桌面小组件 (2×1) 一键开屙与实时计时 -->
+        <receiver
+            android:name=".widget.QuickStartWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_quick_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/quick_widget_info" />
+        </receiver>
+
+        <!-- 本周热力条桌面小组件 (4×1) 7 天热力强度直达历史页 -->
+        <receiver
+            android:name=".widget.WeekHeatWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_week_heat_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/week_heat_widget_info" />
+        </receiver>
+
         <!-- 小组件「现在开屙 / 完成打卡」的后台执行接收端。
              这两个动作不该把用户拽进 App：广播进来之后由 WidgetActionRunner
              临时拉一个无界面 FlutterEngine 直接写库，写完刷新桌面。

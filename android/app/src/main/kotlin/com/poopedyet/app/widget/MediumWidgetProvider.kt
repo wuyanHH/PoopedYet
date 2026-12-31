@@ -2,6 +2,7 @@ package com.poopedyet.app.widget
 
 import android.appwidget.AppWidgetManager
 import android.content.Context
+import android.graphics.Color
 import android.os.SystemClock
 import android.view.View
 import android.widget.RemoteViews
@@ -43,8 +44,18 @@ class MediumWidgetProvider : BasePoopWidgetProvider() {
             widgetId: Int,
             previewMode: Boolean = false,
             overridePooperId: String? = null,
+            overrideSkinId: String? = null,
         ): RemoteViews {
             val views = RemoteViews(context.packageName, R.layout.widget_medium)
+
+            val rawSkinId = if (previewMode && overrideSkinId != null) {
+                overrideSkinId
+            } else {
+                WidgetDataProvider.getWidgetSkin(context, widgetId)
+            }
+            val skinId = PoopWidgetStyler.normalizeSkinId(rawSkinId)
+            val useClassic = skinId == "classic"
+            val palette = PoopWidgetStyler.resolve(context, snapshot, skinId)
 
             val isIncognito = snapshot?.optBoolean("isIncognito", false) ?: false
             val todaySummary = snapshot?.optJSONObject("todaySummary")
@@ -129,6 +140,64 @@ class MediumWidgetProvider : BasePoopWidgetProvider() {
             }
 
             // ④ 左侧行动舱：距上次多久 / 实时计时
+            if (useClassic) {
+                views.setViewVisibility(R.id.iv_m_skin_bg, View.GONE)
+                views.setViewVisibility(R.id.iv_m_skin_stroke, View.GONE)
+                views.setViewVisibility(R.id.iv_btn_m_action_bg, View.GONE)
+                views.setViewVisibility(R.id.iv_m_streak_bg, View.GONE)
+                views.setInt(R.id.widget_medium_root, "setBackgroundResource", R.drawable.bg_widget_paper)
+                views.setInt(R.id.tv_medium_streak, "setBackgroundResource", R.drawable.bg_badge_soft)
+                views.setInt(R.id.div_m_h, "setBackgroundColor", ContextCompat.getColor(context, R.color.widget_line))
+                views.setInt(R.id.div_m_v, "setBackgroundColor", ContextCompat.getColor(context, R.color.widget_line))
+                views.setTextColor(R.id.tv_m_name, ContextCompat.getColor(context, R.color.widget_ink))
+                views.setTextColor(R.id.tv_m_status, ContextCompat.getColor(context, R.color.widget_ink_3))
+                views.setTextColor(R.id.tv_medium_streak, ContextCompat.getColor(context, R.color.widget_brand_ink))
+                views.setTextColor(R.id.tv_m_big_num, ContextCompat.getColor(context, R.color.widget_ink))
+                views.setTextColor(R.id.tv_m_big_label, ContextCompat.getColor(context, R.color.widget_ink_3))
+                views.setTextColor(R.id.chrono_m_timer, ContextCompat.getColor(context, R.color.widget_live))
+                views.setTextColor(R.id.tv_m_elapsed, ContextCompat.getColor(context, R.color.widget_live))
+                views.setTextColor(R.id.tv_btn_m_action_text, ContextCompat.getColor(context, R.color.widget_on_brand))
+                views.setInt(R.id.iv_m_chevron, "setColorFilter", Color.TRANSPARENT)
+                views.setInt(R.id.iv_m_live_dot, "setColorFilter", Color.TRANSPARENT)
+                views.setInt(R.id.iv_btn_m_action_icon, "setColorFilter", Color.TRANSPARENT)
+            } else {
+                views.setInt(R.id.widget_medium_root, "setBackgroundColor", Color.TRANSPARENT)
+                views.setInt(R.id.btn_m_action, "setBackgroundColor", Color.TRANSPARENT)
+                views.setInt(R.id.tv_medium_streak, "setBackgroundColor", Color.TRANSPARENT)
+                val mBristol = memberData?.takeIf { !it.isNull("lastBristolType") }?.optInt("lastBristolType")
+                PoopWidgetStyler.applyCardBackground(
+                    views,
+                    R.id.iv_m_skin_bg,
+                    R.id.iv_m_skin_stroke,
+                    palette,
+                    isLive = isLive,
+                    lastBristolType = mBristol,
+                    streakDays = streak,
+                    aspectW = 320,
+                    aspectH = 160,
+                )
+                PoopWidgetStyler.applyActionPill(views, R.id.iv_btn_m_action_bg, palette, isLive = isLive)
+                PoopWidgetStyler.applyTintedDrawable(
+                    views,
+                    R.id.iv_m_streak_bg,
+                    R.drawable.bg_widget_pill_tintable,
+                    palette.brandSoft,
+                )
+                views.setInt(R.id.div_m_h, "setBackgroundColor", palette.line)
+                views.setInt(R.id.div_m_v, "setBackgroundColor", palette.line)
+                views.setTextColor(R.id.tv_m_name, palette.ink)
+                views.setTextColor(R.id.tv_m_status, palette.ink3)
+                views.setTextColor(R.id.tv_medium_streak, palette.brandInk)
+                views.setTextColor(R.id.tv_m_big_num, palette.ink)
+                views.setTextColor(R.id.tv_m_big_label, palette.ink3)
+                views.setTextColor(R.id.chrono_m_timer, palette.live)
+                views.setTextColor(R.id.tv_m_elapsed, palette.live)
+                views.setTextColor(R.id.tv_btn_m_action_text, palette.onBrand)
+                views.setInt(R.id.iv_m_chevron, "setColorFilter", palette.ink3)
+                views.setInt(R.id.iv_m_live_dot, "setColorFilter", palette.live)
+                views.setInt(R.id.iv_btn_m_action_icon, "setColorFilter", palette.onBrand)
+            }
+
             if (isLive) {
                 views.setViewVisibility(R.id.layout_m_normal, View.GONE)
                 views.setViewVisibility(R.id.layout_m_live, View.VISIBLE)
@@ -161,7 +230,9 @@ class MediumWidgetProvider : BasePoopWidgetProvider() {
                     },
                 )
                 views.setImageViewResource(R.id.iv_btn_m_action_icon, R.drawable.ic_widget_action_finish)
-                views.setInt(R.id.btn_m_action, "setBackgroundResource", R.drawable.bg_btn_live)
+                if (useClassic) {
+                    views.setInt(R.id.btn_m_action, "setBackgroundResource", R.drawable.bg_btn_live)
+                }
 
                 if (!previewMode) {
                     if (isStarting) {
@@ -206,7 +277,9 @@ class MediumWidgetProvider : BasePoopWidgetProvider() {
                     if (isIncognito) "减负放空" else "现在开屙",
                 )
                 views.setImageViewResource(R.id.iv_btn_m_action_icon, R.drawable.ic_widget_action_start)
-                views.setInt(R.id.btn_m_action, "setBackgroundResource", R.drawable.bg_btn_brand)
+                if (useClassic) {
+                    views.setInt(R.id.btn_m_action, "setBackgroundResource", R.drawable.bg_btn_brand)
+                }
 
                 if (!previewMode) {
                     views.setOnClickPendingIntent(
@@ -217,7 +290,7 @@ class MediumWidgetProvider : BasePoopWidgetProvider() {
             }
 
             // ⑤ 右侧 7 天周历（只点亮当前成员自己的打卡）
-            renderWeekStrip(views, context, snapshot, widgetId, targetId, isIncognito, targetName, previewMode)
+            renderWeekStrip(views, context, snapshot, widgetId, targetId, isIncognito, targetName, previewMode, useClassic, palette)
 
             return views
         }
@@ -231,6 +304,8 @@ class MediumWidgetProvider : BasePoopWidgetProvider() {
             isIncognito: Boolean,
             targetName: String,
             previewMode: Boolean = false,
+            useClassic: Boolean = true,
+            palette: PoopWidgetPalette? = null,
         ) {
             val weekDays = snapshot?.optJSONArray("weekDays") ?: return
 
@@ -254,9 +329,31 @@ class MediumWidgetProvider : BasePoopWidgetProvider() {
                 R.id.cell_3, R.id.cell_4, R.id.cell_5,
                 R.id.cell_6,
             )
-            val todayInkColor = ContextCompat.getColor(context, R.color.widget_brand_ink)
-            val normalInkColor = ContextCompat.getColor(context, R.color.widget_ink)
-            val normalWkColor = ContextCompat.getColor(context, R.color.widget_ink_3)
+            val cellBgViewIds = intArrayOf(
+                R.id.iv_cell_bg_0, R.id.iv_cell_bg_1, R.id.iv_cell_bg_2,
+                R.id.iv_cell_bg_3, R.id.iv_cell_bg_4, R.id.iv_cell_bg_5,
+                R.id.iv_cell_bg_6,
+            )
+            val cellStrokeViewIds = intArrayOf(
+                R.id.iv_cell_stroke_0, R.id.iv_cell_stroke_1, R.id.iv_cell_stroke_2,
+                R.id.iv_cell_stroke_3, R.id.iv_cell_stroke_4, R.id.iv_cell_stroke_5,
+                R.id.iv_cell_stroke_6,
+            )
+            val todayInkColor = if (!useClassic && palette != null) {
+                palette.brandInk
+            } else {
+                ContextCompat.getColor(context, R.color.widget_brand_ink)
+            }
+            val normalInkColor = if (!useClassic && palette != null) {
+                palette.ink
+            } else {
+                ContextCompat.getColor(context, R.color.widget_ink)
+            }
+            val normalWkColor = if (!useClassic && palette != null) {
+                palette.ink3
+            } else {
+                ContextCompat.getColor(context, R.color.widget_ink_3)
+            }
             val todayDateKey = WidgetRenderHelper.todayDateKey()
 
             // 检查快照的 7 天是否包含今天；若已跨入新一周且用户尚未打开 App，
@@ -336,11 +433,35 @@ class MediumWidgetProvider : BasePoopWidgetProvider() {
                 views.setTextColor(wkViewIds[i], if (isToday) todayInkColor else normalWkColor)
                 views.setTextColor(numViewIds[i], if (isToday) todayInkColor else normalInkColor)
                 views.setViewVisibility(dotViewIds[i], if (ownCount > 0) View.VISIBLE else View.INVISIBLE)
-                views.setInt(
-                    cellViewIds[i],
-                    "setBackgroundResource",
-                    if (isToday) R.drawable.bg_cell_today else R.drawable.bg_cell_normal,
-                )
+                if (useClassic || palette == null) {
+                    views.setViewVisibility(cellBgViewIds[i], View.GONE)
+                    views.setViewVisibility(cellStrokeViewIds[i], View.GONE)
+                    views.setInt(dotViewIds[i], "setColorFilter", Color.TRANSPARENT)
+                    views.setInt(
+                        cellViewIds[i],
+                        "setBackgroundResource",
+                        if (isToday) R.drawable.bg_cell_today else R.drawable.bg_cell_normal,
+                    )
+                } else {
+                    views.setInt(cellViewIds[i], "setBackgroundColor", Color.TRANSPARENT)
+                    PoopWidgetStyler.applyTintedDrawable(
+                        views,
+                        cellBgViewIds[i],
+                        R.drawable.bg_widget_cell_tintable,
+                        if (isToday) palette.brandSoft else palette.surface2,
+                    )
+                    if (isToday) {
+                        PoopWidgetStyler.applyTintedDrawable(
+                            views,
+                            cellStrokeViewIds[i],
+                            R.drawable.bg_widget_cell_stroke_tintable,
+                            palette.brandFill,
+                        )
+                    } else {
+                        views.setViewVisibility(cellStrokeViewIds[i], View.GONE)
+                    }
+                    views.setInt(dotViewIds[i], "setColorFilter", palette.brandFill)
+                }
 
                 val label = if (isIncognito) {
                     "$targetName $dateStr 放空 $ownCount 次，点击查看当天详情"

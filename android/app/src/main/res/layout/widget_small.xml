@@ -2,208 +2,235 @@
 <!-- ═══════════════════════════════════════════════════════════════════
      屙了么 · 小号小组件 (2×2) —— 现代卡片风「成员打卡卡」
      ───────────────────────────────────────────────────────────────────
-     信息优先级（自上而下）：
-       ① 这是谁的组件 —— 44dp 头像 + 15sp 姓名（原设计仅 14dp / 10sp）
-       ② 今天记了几次 —— 焦糖胶囊
-       ③ 上一次什么时候 —— 次级文字
-       ④ 现在开屙 / 实时计时 —— 底部主按钮
+     外层 FrameLayout 承载默认隐藏的可着色底色/描边层，供 follow_app 与
+     material_you 皮肤矢量着色；classic 皮肤下保持原 bg_widget_paper 不变。
      ═══════════════════════════════════════════════════════════════════ -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/widget_root"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:background="@drawable/bg_widget_paper"
-    android:paddingStart="14dp"
-    android:paddingEnd="14dp"
-    android:paddingTop="14dp"
-    android:paddingBottom="14dp">
+    android:layout_height="match_parent">
 
-    <!-- ① 成员区：整块可点，进入成员选择 -->
+    <!-- 可着色卡片底与描边（仅非 classic 皮肤显示） -->
+    <ImageView
+        android:id="@+id/iv_small_skin_bg"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="fitXY"
+        android:visibility="gone" />
+
+    <ImageView
+        android:id="@+id/iv_small_skin_stroke"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="fitXY"
+        android:visibility="gone" />
+
     <LinearLayout
-        android:id="@+id/btn_switch_pooper"
+        android:id="@+id/widget_root"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:gravity="center_vertical">
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:background="@drawable/bg_widget_paper"
+        android:paddingStart="14dp"
+        android:paddingEnd="14dp"
+        android:paddingTop="14dp"
+        android:paddingBottom="14dp">
 
-        <ImageView
-            android:id="@+id/iv_small_avatar"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:scaleType="centerCrop"
-            android:src="@drawable/ic_widget_avatar_placeholder" />
-
+        <!-- ① 成员区：整块可点，进入成员选择 -->
         <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:layout_marginStart="10dp"
-            android:orientation="vertical">
-
-            <!-- 姓名紧跟一条下拉线。三款组件统一成这一套暗示（大号在胶囊里、
-                 4×2 在这里、2×2 也在这里），不再出现「有的能点、有的没提示」。
-                 maxWidth 兜底：2×2 的成员区只有 77dp，长名字不能把下拉线顶掉。 -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:gravity="center_vertical">
-
-                <TextView
-                    android:id="@+id/tv_pooper_name"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:maxWidth="62dp"
-                    android:fontFamily="sans-serif-medium"
-                    android:maxLines="1"
-                    android:ellipsize="end"
-                    android:text="我"
-                    android:textColor="@color/widget_ink"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
-
-                <ImageView
-                    android:id="@+id/iv_small_chevron"
-                    android:layout_width="13dp"
-                    android:layout_height="13dp"
-                    android:layout_marginStart="3dp"
-                    android:src="@drawable/ic_widget_chevron_down" />
-            </LinearLayout>
-
-            <TextView
-                android:id="@+id/tv_last_time"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:maxLines="1"
-                android:ellipsize="end"
-                android:text="今日 2 次 · 4h前"
-                android:textColor="@color/widget_ink_3"
-                android:textSize="11sp" />
-        </LinearLayout>
-    </LinearLayout>
-
-    <!-- ② 日期区（常态）/ 实时计时（进行中） -->
-    <FrameLayout
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:layout_marginTop="4dp">
-
-        <LinearLayout
-            android:id="@+id/layout_normal"
+            android:id="@+id/btn_switch_pooper"
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
+            android:layout_height="wrap_content"
             android:orientation="horizontal"
-            android:gravity="center_vertical"
-            android:visibility="visible">
+            android:gravity="center_vertical">
 
-            <TextView
-                android:id="@+id/tv_day_num"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:fontFamily="sans-serif-black"
-                android:includeFontPadding="false"
-                android:text="27"
-                android:textColor="@color/widget_ink"
-                android:textSize="32sp" />
+            <ImageView
+                android:id="@+id/iv_small_avatar"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:scaleType="centerCrop"
+                android:src="@drawable/ic_widget_avatar_placeholder" />
 
             <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:layout_marginStart="9dp"
+                android:layout_marginStart="10dp"
                 android:orientation="vertical">
 
-                <TextView
-                    android:id="@+id/tv_weekday"
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif-medium"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical">
+
+                    <TextView
+                        android:id="@+id/tv_pooper_name"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:maxWidth="62dp"
+                        android:fontFamily="sans-serif-medium"
+                        android:maxLines="1"
+                        android:ellipsize="end"
+                        android:text="我"
+                        android:textColor="@color/widget_ink"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <ImageView
+                        android:id="@+id/iv_small_chevron"
+                        android:layout_width="13dp"
+                        android:layout_height="13dp"
+                        android:layout_marginStart="3dp"
+                        android:src="@drawable/ic_widget_chevron_down" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/tv_last_time"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
                     android:maxLines="1"
-                    android:text="10月 · 周六"
-                    android:textColor="@color/widget_ink_2"
-                    android:textSize="12.5sp"
-                    android:textStyle="bold" />
+                    android:ellipsize="end"
+                    android:text="今日 2 次 · 4h前"
+                    android:textColor="@color/widget_ink_3"
+                    android:textSize="11sp" />
             </LinearLayout>
         </LinearLayout>
 
-        <LinearLayout
-            android:id="@+id/layout_live"
+        <!-- ② 日期区（常态）/ 实时计时（进行中） -->
+        <FrameLayout
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:orientation="vertical"
-            android:gravity="center_vertical"
-            android:visibility="gone">
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:layout_marginTop="4dp">
 
             <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+                android:id="@+id/layout_normal"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
                 android:orientation="horizontal"
-                android:gravity="center_vertical">
-
-                <ImageView
-                    android:layout_width="8dp"
-                    android:layout_height="8dp"
-                    android:layout_marginEnd="5dp"
-                    android:src="@drawable/bg_dot_live" />
+                android:gravity="center_vertical"
+                android:visibility="visible">
 
                 <TextView
-                    android:id="@+id/tv_live_title"
+                    android:id="@+id/tv_day_num"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif-black"
+                    android:includeFontPadding="false"
+                    android:text="27"
+                    android:textColor="@color/widget_ink"
+                    android:textSize="32sp" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="9dp"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/tv_weekday"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="sans-serif-medium"
+                        android:maxLines="1"
+                        android:text="10月 · 周六"
+                        android:textColor="@color/widget_ink_2"
+                        android:textSize="12.5sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/layout_live"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:orientation="vertical"
+                android:gravity="center_vertical"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical">
+
+                    <ImageView
+                        android:id="@+id/iv_small_live_dot"
+                        android:layout_width="8dp"
+                        android:layout_height="8dp"
+                        android:layout_marginEnd="5dp"
+                        android:src="@drawable/bg_dot_live" />
+
+                    <TextView
+                        android:id="@+id/tv_live_title"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="sans-serif-medium"
+                        android:text="正在屙…"
+                        android:textColor="@color/widget_live"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <Chronometer
+                    android:id="@+id/chrono_timer"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif-black"
+                    android:includeFontPadding="false"
+                    android:textColor="@color/widget_ink"
+                    android:textSize="30sp" />
+
+                <TextView
+                    android:id="@+id/tv_elapsed"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="如厕实时计时中"
+                    android:textColor="@color/widget_ink_3"
+                    android:textSize="10.5sp" />
+            </LinearLayout>
+        </FrameLayout>
+
+        <!-- ③ 主操作按钮：外层 FrameLayout 承载可选着色胶囊底图 -->
+        <FrameLayout
+            android:id="@+id/btn_action"
+            android:layout_width="match_parent"
+            android:layout_height="42dp"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/bg_btn_brand">
+
+            <ImageView
+                android:id="@+id/iv_btn_action_bg"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:scaleType="fitXY"
+                android:visibility="gone" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:orientation="horizontal"
+                android:gravity="center">
+
+                <ImageView
+                    android:id="@+id/iv_btn_action_icon"
+                    android:layout_width="17dp"
+                    android:layout_height="17dp"
+                    android:layout_marginEnd="6dp"
+                    android:src="@drawable/ic_widget_action_start" />
+
+                <TextView
+                    android:id="@+id/tv_btn_action_text"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:fontFamily="sans-serif-medium"
-                    android:text="正在屙…"
-                    android:textColor="@color/widget_live"
-                    android:textSize="11.5sp"
+                    android:text="现在开屙"
+                    android:textColor="@color/widget_on_brand"
+                    android:textSize="13.5sp"
                     android:textStyle="bold" />
             </LinearLayout>
-
-            <Chronometer
-                android:id="@+id/chrono_timer"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:fontFamily="sans-serif-black"
-                android:includeFontPadding="false"
-                android:textColor="@color/widget_ink"
-                android:textSize="30sp" />
-
-            <TextView
-                android:id="@+id/tv_elapsed"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="如厕实时计时中"
-                android:textColor="@color/widget_ink_3"
-                android:textSize="10.5sp" />
-        </LinearLayout>
-    </FrameLayout>
-
-    <!-- ③ 主操作按钮 -->
-    <LinearLayout
-        android:id="@+id/btn_action"
-        android:layout_width="match_parent"
-        android:layout_height="42dp"
-        android:background="@drawable/bg_btn_brand"
-        android:orientation="horizontal"
-        android:gravity="center"
-        android:layout_marginTop="6dp">
-
-        <ImageView
-            android:id="@+id/iv_btn_action_icon"
-            android:layout_width="17dp"
-            android:layout_height="17dp"
-            android:layout_marginEnd="6dp"
-            android:src="@drawable/ic_widget_action_start" />
-
-        <TextView
-            android:id="@+id/tv_btn_action_text"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:fontFamily="sans-serif-medium"
-            android:text="现在开屙"
-            android:textColor="@color/widget_on_brand"
-            android:textSize="13.5sp"
-            android:textStyle="bold" />
+        </FrameLayout>
     </LinearLayout>
-</LinearLayout>
+</FrameLayout>

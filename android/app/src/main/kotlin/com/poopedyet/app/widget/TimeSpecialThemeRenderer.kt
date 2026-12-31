@@ -85,7 +85,8 @@ internal object TimeSpecialThemeRenderer {
         grantUri: (Context, Uri) -> Unit,
         cleanupStale: (Context, File, String, String) -> Unit,
     ): Uri? = runCatching {
-        val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+        // 固定 Locale.US 避免泰语佛历或阿拉伯数字区域导致指纹错乱（B8）
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         val sigRaw = listOf(
             "art_v3",
             today,
@@ -172,6 +173,7 @@ internal object TimeSpecialThemeRenderer {
             "love_vinyl" -> drawLoveVinyl(canvas, w.toFloat(), h.toFloat(), payload)
             "journal_calendar" -> drawJournalCalendar(canvas, w.toFloat(), h.toFloat(), payload)
             "milestone_odometer" -> drawMilestoneOdometer(canvas, w.toFloat(), h.toFloat(), payload)
+            else -> TimeSpecialThemeExtrasRenderer.drawIfSupported(canvas, w.toFloat(), h.toFloat(), cornerR, payload)
         }
 
         canvas.restore()
@@ -213,7 +215,8 @@ internal object TimeSpecialThemeRenderer {
             if (drawable != null) {
                 val isLightIcon = payload.skinId == "love_vinyl" ||
                     payload.skinId == "milestone_odometer" ||
-                    (payload.skinId == "journal_calendar" && payload.sizeMode != SIZE_WIDE)
+                    (payload.skinId == "journal_calendar" && payload.sizeMode != SIZE_WIDE) ||
+                    TimeSpecialThemeExtrasRenderer.usesLightConfigIcon(payload.skinId)
                 val tint = if (isLightIcon) Color.argb(225, 255, 252, 248) else Color.argb(140, 52, 34, 29)
                 drawable.setTint(tint)
                 drawable.setBounds(
@@ -248,17 +251,18 @@ internal object TimeSpecialThemeRenderer {
     // 1. 相恋时光 · 情书邮戳（love_letter）
     // ═══════════════════════════════════════════════════════════════════════════
     private fun drawLoveLetter(c: Canvas, w: Float, h: Float, cornerR: Float, p: Payload) {
-        val ink = Color.parseColor("#34221D")
-        val ink2 = Color.parseColor("#7E6256")
-        val accent = Color.parseColor("#A83832")
-        val track = Color.parseColor("#E0C6BE")
+        val sp = TimeSkins.paletteOrNull("love_letter")!!
+        val ink = sp.ink
+        val ink2 = sp.ink2
+        val accent = sp.accent
+        val track = sp.track
 
         // 暖米棉纸底渐变
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
                 0f, 0f, w, h,
-                Color.parseColor("#FDF8EF"),
-                Color.parseColor("#F5E8D4"),
+                sp.bgStart,
+                sp.bgEnd,
                 Shader.TileMode.CLAMP,
             )
         }
@@ -541,11 +545,12 @@ internal object TimeSpecialThemeRenderer {
     // 2. 相恋时光 · 黑胶情歌（love_vinyl）
     // ═══════════════════════════════════════════════════════════════════════════
     private fun drawLoveVinyl(c: Canvas, w: Float, h: Float, p: Payload) {
-        val cream = Color.parseColor("#FFF6F2")
-        val roseSoft = Color.parseColor("#E8B2A4")
-        val muted = Color.parseColor("#D6B8B4")
+        val sp = TimeSkins.paletteOrNull("love_vinyl")!!
+        val cream = sp.ink
+        val roseSoft = sp.accent
+        val muted = sp.ink2
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(0f, 0f, w, h, Color.parseColor("#4A2226"), Color.parseColor("#241418"), Shader.TileMode.CLAMP)
+            shader = LinearGradient(0f, 0f, w, h, sp.bgStart, sp.bgEnd, Shader.TileMode.CLAMP)
         }
         c.drawRect(0f, 0f, w, h, bgPaint)
         drawSubtlePaperTexture(c, w, h, Color.argb(10, 255, 224, 210))
@@ -647,13 +652,14 @@ internal object TimeSpecialThemeRenderer {
     // 3. 手帐倒数 · 复古撕页日历（journal_calendar）
     // ═══════════════════════════════════════════════════════════════════════════
     private fun drawJournalCalendar(c: Canvas, w: Float, h: Float, p: Payload) {
-        val red = Color.parseColor("#B83B32")
+        val sp = TimeSkins.paletteOrNull("journal_calendar")!!
+        val red = sp.accent
         val redDark = Color.parseColor("#922822")
-        val ink = Color.parseColor("#2A201D")
-        val ink2 = Color.parseColor("#7A6C62")
+        val ink = sp.ink
+        val ink2 = sp.ink2
 
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(0f, 0f, 0f, h, Color.parseColor("#FFFDF8"), Color.parseColor("#F6EFE2"), Shader.TileMode.CLAMP)
+            shader = LinearGradient(0f, 0f, 0f, h, sp.bgStart, sp.bgEnd, Shader.TileMode.CLAMP)
         }
         c.drawRect(0f, 0f, w, h, bgPaint)
         drawSubtlePaperTexture(c, w, h, Color.argb(10, 120, 96, 72))
@@ -816,12 +822,13 @@ internal object TimeSpecialThemeRenderer {
     // 4. 里程碑进度 · 机械里程表（milestone_odometer）
     // ═══════════════════════════════════════════════════════════════════════════
     private fun drawMilestoneOdometer(c: Canvas, w: Float, h: Float, p: Payload) {
-        val amber = Color.parseColor("#E59A4B")
-        val cream = Color.parseColor("#F5EFE6")
-        val muted = Color.parseColor("#9E9286")
+        val sp = TimeSkins.paletteOrNull("milestone_odometer")!!
+        val amber = sp.accent
+        val cream = sp.ink
+        val muted = sp.ink2
 
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(0f, 0f, w, h, Color.parseColor("#2C2621"), Color.parseColor("#181513"), Shader.TileMode.CLAMP)
+            shader = LinearGradient(0f, 0f, w, h, sp.bgStart, sp.bgEnd, Shader.TileMode.CLAMP)
         }
         c.drawRect(0f, 0f, w, h, bgPaint)
         drawSubtlePaperTexture(c, w, h, Color.argb(9, 255, 240, 220))

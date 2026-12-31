@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ═══════════════════════════════════════════════════════════════════
+     屙了么 · 本周热力条小组件 (4×1) —— 成员头像 + 7 格热力条
+     ═══════════════════════════════════════════════════════════════════ -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <ImageView
+        android:id="@+id/iv_h_skin_bg"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="fitXY"
+        android:visibility="gone" />
+
+    <ImageView
+        android:id="@+id/iv_h_skin_stroke"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="fitXY"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/widget_heat_root"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/bg_widget_paper"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="8dp">
+
+        <!-- 成员区（可点切换成员与皮肤） -->
+        <LinearLayout
+            android:id="@+id/btn_h_switch_pooper"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingEnd="10dp">
+
+            <ImageView
+                android:id="@+id/iv_h_avatar"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:contentDescription="@string/cd_widget_member_avatar"
+                android:scaleType="centerCrop"
+                android:src="@drawable/ic_widget_avatar_placeholder" />
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="7dp"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tv_h_name"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:maxWidth="62dp"
+                    android:maxLines="1"
+                    android:ellipsize="end"
+                    android:fontFamily="sans-serif-medium"
+                    android:text="我"
+                    android:textColor="@color/widget_ink"
+                    android:textSize="12.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tv_h_total"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="本周 0 次"
+                    android:textColor="@color/widget_ink_3"
+                    android:textSize="10sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- 7 天热力条（点击任意格跳历史页对应日期） -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <FrameLayout android:id="@+id/hcell_0" android:layout_width="0dp" android:layout_height="34dp" android:layout_weight="1" android:layout_marginStart="2dp" android:layout_marginEnd="2dp">
+                <ImageView android:id="@+id/iv_hbg_0" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:src="@drawable/bg_widget_cell_tintable" />
+                <TextView android:id="@+id/tv_hlbl_0" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:text="一" android:textColor="@color/widget_ink" android:textSize="10.5sp" android:textStyle="bold" />
+            </FrameLayout>
+
+            <FrameLayout android:id="@+id/hcell_1" android:layout_width="0dp" android:layout_height="34dp" android:layout_weight="1" android:layout_marginStart="2dp" android:layout_marginEnd="2dp">
+                <ImageView android:id="@+id/iv_hbg_1" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:src="@drawable/bg_widget_cell_tintable" />
+                <TextView android:id="@+id/tv_hlbl_1" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:text="二" android:textColor="@color/widget_ink" android:textSize="10.5sp" android:textStyle="bold" />
+            </FrameLayout>
+
+            <FrameLayout android:id="@+id/hcell_2" android:layout_width="0dp" android:layout_height="34dp" android:layout_weight="1" android:layout_marginStart="2dp" android:layout_marginEnd="2dp">
+                <ImageView android:id="@+id/iv_hbg_2" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:src="@drawable/bg_widget_cell_tintable" />
+                <TextView android:id="@+id/tv_hlbl_2" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:text="三" android:textColor="@color/widget_ink" android:textSize="10.5sp" android:textStyle="bold" />
+            </FrameLayout>
+
+            <FrameLayout android:id="@+id/hcell_3" android:layout_width="0dp" android:layout_height="34dp" android:layout_weight="1" android:layout_marginStart="2dp" android:layout_marginEnd="2dp">
+                <ImageView android:id="@+id/iv_hbg_3" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:src="@drawable/bg_widget_cell_tintable" />
+                <TextView android:id="@+id/tv_hlbl_3" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:text="四" android:textColor="@color/widget_ink" android:textSize="10.5sp" android:textStyle="bold" />
+            </FrameLayout>
+
+            <FrameLayout android:id="@+id/hcell_4" android:layout_width="0dp" android:layout_height="34dp" android:layout_weight="1" android:layout_marginStart="2dp" android:layout_marginEnd="2dp">
+                <ImageView android:id="@+id/iv_hbg_4" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:src="@drawable/bg_widget_cell_tintable" />
+                <TextView android:id="@+id/tv_hlbl_4" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:text="五" android:textColor="@color/widget_ink" android:textSize="10.5sp" android:textStyle="bold" />
+            </FrameLayout>
+
+            <FrameLayout android:id="@+id/hcell_5" android:layout_width="0dp" android:layout_height="34dp" android:layout_weight="1" android:layout_marginStart="2dp" android:layout_marginEnd="2dp">
+                <ImageView android:id="@+id/iv_hbg_5" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:src="@drawable/bg_widget_cell_tintable" />
+                <TextView android:id="@+id/tv_hlbl_5" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:text="六" android:textColor="@color/widget_ink" android:textSize="10.5sp" android:textStyle="bold" />
+            </FrameLayout>
+
+            <FrameLayout android:id="@+id/hcell_6" android:layout_width="0dp" android:layout_height="34dp" android:layout_weight="1" android:layout_marginStart="2dp" android:layout_marginEnd="2dp">
+                <ImageView android:id="@+id/iv_hbg_6" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:src="@drawable/bg_widget_cell_tintable" />
+                <TextView android:id="@+id/tv_hlbl_6" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:includeFontPadding="false" android:maxLines="1" android:text="日" android:textColor="@color/widget_ink" android:textSize="10.5sp" android:textStyle="bold" />
+            </FrameLayout>
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

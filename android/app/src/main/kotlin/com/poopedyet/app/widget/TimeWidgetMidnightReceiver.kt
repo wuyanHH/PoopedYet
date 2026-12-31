@@ -49,7 +49,8 @@ class TimeWidgetMidnightReceiver : BroadcastReceiver() {
             }
             val pi = PendingIntent.getBroadcast(
                 context,
-                91001,
+                // 使用与打卡组件（widgetId*100+slot）完全隔离的高位段，杜绝极大量增删后的碰撞（B16）
+                191_000_001,
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )

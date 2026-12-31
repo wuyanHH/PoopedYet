@@ -29,6 +29,9 @@ object WidgetDataProvider {
     /** 单个小组件实例的成员绑定键前缀，后接 appWidgetId。 */
     private const val KEY_PREFIX_WIDGET_POOPER = "widget_pooper_"
 
+    /** 单个打卡小组件实例的皮肤键前缀，后接 appWidgetId。 */
+    private const val KEY_PREFIX_WIDGET_SKIN = "widget_skin_"
+
     /** 单个时光小组件实例的 JSON 配置键前缀，后接 appWidgetId。 */
     private const val KEY_PREFIX_TIME_CFG = "widget_time_cfg_"
 
@@ -232,6 +235,16 @@ object WidgetDataProvider {
             LargeWidgetProvider.updateWidgets(context, appWidgetManager, largeIds)
         }
 
+        val quickIds = appWidgetManager.getAppWidgetIds(ComponentName(context, QuickStartWidgetProvider::class.java))
+        if (quickIds.isNotEmpty()) {
+            QuickStartWidgetProvider.updateWidgets(context, appWidgetManager, quickIds)
+        }
+
+        val heatIds = appWidgetManager.getAppWidgetIds(ComponentName(context, WeekHeatWidgetProvider::class.java))
+        if (heatIds.isNotEmpty()) {
+            WeekHeatWidgetProvider.updateWidgets(context, appWidgetManager, heatIds)
+        }
+
         // 同步刷新 8 款时光手帐主题桌面小组件（全部响应式，拖大拖小自动切换宽卡/方卡）
         val timeProviders = listOf(
             TimeLoveWidgetProvider::class.java to "love",
@@ -264,6 +277,10 @@ object WidgetDataProvider {
                 MediumWidgetProvider.updateWidgets(context, appWidgetManager, intArrayOf(appWidgetId))
             LargeWidgetProvider::class.java.name ->
                 LargeWidgetProvider.updateWidgets(context, appWidgetManager, intArrayOf(appWidgetId))
+            QuickStartWidgetProvider::class.java.name ->
+                QuickStartWidgetProvider.updateWidgets(context, appWidgetManager, intArrayOf(appWidgetId))
+            WeekHeatWidgetProvider::class.java.name ->
+                WeekHeatWidgetProvider.updateWidgets(context, appWidgetManager, intArrayOf(appWidgetId))
             TimeLoveWidgetProvider::class.java.name,
             TimeLoveSquareWidgetProvider::class.java.name ->
                 BaseTimeWidgetProvider.updateOne(context, appWidgetManager, appWidgetId, "love", getSnapshot(context), null)
@@ -314,10 +331,34 @@ object WidgetDataProvider {
         sp.edit().remove(KEY_PREFIX_WIDGET_POOPER + appWidgetId).apply()
     }
 
+    /**
+     * 获取指定打卡小组件实例的皮肤 ID。
+     * 未显式配置时默认返回 `classic`（老用户升级后外观零变化）。
+     */
+    fun getWidgetSkin(context: Context, appWidgetId: Int): String {
+        val sp = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return sp.getString(KEY_PREFIX_WIDGET_SKIN + appWidgetId, "classic")
+            ?.takeIf { it.isNotBlank() } ?: "classic"
+    }
+
+    /** 设置指定打卡小组件实例的皮肤 ID。 */
+    fun setWidgetSkin(context: Context, appWidgetId: Int, skinId: String) {
+        val sp = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        sp.edit().putString(KEY_PREFIX_WIDGET_SKIN + appWidgetId, skinId).apply()
+    }
+
+    /** 清理指定打卡小组件实例的皮肤配置（删除组件或迁移后调用，防止 SP 键泄漏，B4）。 */
+    fun clearWidgetSkin(context: Context, appWidgetId: Int) {
+        val sp = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        sp.edit().remove(KEY_PREFIX_WIDGET_SKIN + appWidgetId).apply()
+    }
+
     /** 小组件尺寸类型标识，与 Flutter 侧管理页展示一一对应。 */
     private fun typeOf(provider: ComponentName): Pair<String, String> = when (provider.className) {
         SmallWidgetProvider::class.java.name -> "small" to "撕历打卡 (2×2)"
         MediumWidgetProvider::class.java.name -> "medium" to "手帐周历 (4×2)"
+        QuickStartWidgetProvider::class.java.name -> "quick" to "快捷胶囊 (2×1)"
+        WeekHeatWidgetProvider::class.java.name -> "week_heat" to "本周热力条 (4×1)"
         else -> "large" to "家庭看板 (4×4)"
     }
 
@@ -336,6 +377,8 @@ object WidgetDataProvider {
             ComponentName(context, SmallWidgetProvider::class.java),
             ComponentName(context, MediumWidgetProvider::class.java),
             ComponentName(context, LargeWidgetProvider::class.java),
+            ComponentName(context, QuickStartWidgetProvider::class.java),
+            ComponentName(context, WeekHeatWidgetProvider::class.java),
         )
 
         val result = JSONArray()
@@ -355,6 +398,7 @@ object WidgetDataProvider {
                         put("pooperId", boundId ?: JSONObject.NULL)
                         put("pooperName", effective?.optString("name", "我") ?: "我")
                         put("isFollowingDefault", boundId == null)
+                        put("skinId", getWidgetSkin(context, id))
                     },
                 )
             }

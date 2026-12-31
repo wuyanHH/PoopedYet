@@ -78,6 +78,29 @@ object WidgetChannelHandler {
                 return true
             }
 
+            "setWidgetSkin" -> {
+                val widgetId = call.argument<Int>("widgetId")
+                val skinId = call.argument<String>("skinId")?.takeIf { it.isNotBlank() } ?: "classic"
+                if (widgetId == null) {
+                    result.error("INVALID_ARG", "widgetId is null", null)
+                    return true
+                }
+                WidgetDataProvider.setWidgetSkin(context, widgetId, skinId)
+                WidgetDataProvider.triggerUpdateWidget(context, widgetId)
+                result.success(true)
+                return true
+            }
+
+            "getDeviceCaps" -> {
+                result.success(
+                    mapOf(
+                        "sdkInt" to android.os.Build.VERSION.SDK_INT,
+                        "supportsMaterialYou" to (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S),
+                    ),
+                )
+                return true
+            }
+
             "listTimeWidgetBindings" -> {
                 result.success(WidgetDataProvider.buildTimeBindingsJson(context).toString())
                 return true

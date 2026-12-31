@@ -35,7 +35,7 @@ abstract class BasePoopWidgetProvider : AppWidgetProvider() {
         newWidgetIds: IntArray,
     ) {
         super.onRestored(context, oldWidgetIds, newWidgetIds)
-        // 换机/桌面备份恢复时迁移各实例的成员绑定，避免重启后丢失专属绑定
+        // 换机/桌面备份恢复时迁移各实例的成员绑定与外观皮肤，避免重启后丢失配置（B4）
         for (i in oldWidgetIds.indices) {
             val oldId = oldWidgetIds[i]
             val newId = newWidgetIds.getOrNull(i) ?: continue
@@ -45,6 +45,11 @@ abstract class BasePoopWidgetProvider : AppWidgetProvider() {
                 WidgetDataProvider.setWidgetPooperId(context, newId, boundPooper)
                 WidgetDataProvider.clearWidgetPooperId(context, oldId)
             }
+            val savedSkin = WidgetDataProvider.getWidgetSkin(context, oldId)
+            if (savedSkin != "classic") {
+                WidgetDataProvider.setWidgetSkin(context, newId, savedSkin)
+            }
+            WidgetDataProvider.clearWidgetSkin(context, oldId)
         }
     }
 
@@ -52,6 +57,7 @@ abstract class BasePoopWidgetProvider : AppWidgetProvider() {
         super.onDeleted(context, appWidgetIds)
         for (id in appWidgetIds) {
             WidgetDataProvider.clearWidgetPooperId(context, id)
+            WidgetDataProvider.clearWidgetSkin(context, id)
         }
     }
 }

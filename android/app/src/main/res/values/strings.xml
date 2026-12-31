@@ -7,6 +7,12 @@
     <string name="widget_medium_desc">距上次多久 + 7 天打卡周历，一屏看清本周规律</string>
     <string name="widget_large_name">屙了么 · 家庭看板 (4×4)</string>
     <string name="widget_large_desc">全员今日状态、最新便签与快捷工作台</string>
+    <string name="widget_quick_name">屙了么 · 快捷胶囊 (2×1)</string>
+    <string name="widget_quick_desc">一键开屙与实时计时，桌面极简省空间</string>
+    <string name="widget_week_heat_name">屙了么 · 本周热力条 (4×1)</string>
+    <string name="widget_week_heat_desc">7 天打卡强度热力条，点击直达当天历史记录</string>
+    <string name="cd_widget_member_avatar">成员头像，点击切换成员与皮肤</string>
+    <string name="cd_widget_quick_action">快速开始或完成打卡</string>
     <!-- 下拉控制中心快捷磁贴名称 -->
     <string name="qs_tile_label">屙了么</string>
     <!-- 时光手帐 8 款桌面小组件（支持 4×2 / 2×2 双默认规格、自由调整大小与随时切换展示风格） -->
