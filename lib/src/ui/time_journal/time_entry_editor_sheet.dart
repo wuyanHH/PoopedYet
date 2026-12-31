@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../calendar/lunar_calendar.dart';
+import '../../core/format.dart';
 import '../../data/database.dart';
 import '../../domain/time_entry_calculator.dart';
 import '../../providers.dart';
@@ -14,6 +15,7 @@ import '../../state/calendar_data.dart';
 import '../../theme/tokens.dart';
 import '../records/pick_datetime.dart';
 import '../widgets/app_notice.dart';
+import '../widgets/poop_date_bounds.dart';
 import '../widgets/poop_date_picker_sheet.dart';
 import '../widgets/pooper_avatar.dart';
 import '../widgets/settings_widgets.dart';
@@ -158,8 +160,7 @@ class _TimeEntryEditorSheetState extends ConsumerState<_TimeEntryEditorSheet> {
     );
     if (picked == null || !mounted) return;
     setState(() {
-      _reminderTime =
-          '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}';
+      _reminderTime = formatHmFromParts(picked.hour, picked.minute);
     });
   }
 
@@ -173,7 +174,8 @@ class _TimeEntryEditorSheetState extends ConsumerState<_TimeEntryEditorSheet> {
       await ch.invokeMethod('requestNotificationPermission');
       if (!mounted) return;
       final after = await ch.invokeMethod<bool>('isNotificationEnabled') ?? false;
-      if (!after && mounted) {
+      // 异步返回后若用户已快速切回关闭，不再误弹权限提示
+      if (!after && mounted && _reminderEnabled) {
         showAppNotice(
           context,
           tone: AppNoticeTone.warning,
@@ -191,8 +193,7 @@ class _TimeEntryEditorSheetState extends ConsumerState<_TimeEntryEditorSheet> {
       final result = await showPoopDatePickerWithCalendar(
         context,
         initialDate: _anchorDate,
-        firstDate: DateTime(1900, 1, 1),
-        lastDate: DateTime(2100, 12, 31),
+        bounds: PoopDateBounds.history,
         initialIsLunar: _calendarType == 'lunar',
         initialLunar: _calendarType == 'lunar'
             ? LunarDate(
@@ -223,8 +224,7 @@ class _TimeEntryEditorSheetState extends ConsumerState<_TimeEntryEditorSheet> {
     final picked = await showPoopDatePickerSheet(
       context,
       initialDate: _anchorDate,
-      firstDate: DateTime(1900, 1, 1),
-      lastDate: DateTime(2100, 12, 31),
+      bounds: PoopDateBounds.history,
       title: '选择基准日期',
     );
     if (picked == null || !mounted) return;
@@ -247,12 +247,11 @@ class _TimeEntryEditorSheetState extends ConsumerState<_TimeEntryEditorSheet> {
       tod?.$1 ?? DateTime.now().hour,
       tod?.$2 ?? DateTime.now().minute,
     );
-    // 显式透传 1900~2100 边界，避免在时间弹窗内点击「换日期」时回落至默认近 5 年
+    // 显式透传 PoopDateBounds.history 边界，避免在时间弹窗内点击「换日期」时回落至默认近 5 年
     final picked = await pickDateTime(
       context,
       initial: base,
-      firstDate: DateTime(1900, 1, 1),
-      lastDate: DateTime(2100, 12, 31),
+      bounds: PoopDateBounds.history,
     );
     if (picked == null || !mounted) return;
     setState(() {
@@ -265,8 +264,7 @@ class _TimeEntryEditorSheetState extends ConsumerState<_TimeEntryEditorSheet> {
         _lunarDay = l.day;
         _lunarIsLeap = l.isLeap;
       }
-      _anchorTime =
-          '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}';
+      _anchorTime = formatHm(picked);
     });
   }
 
@@ -275,9 +273,10 @@ class _TimeEntryEditorSheetState extends ConsumerState<_TimeEntryEditorSheet> {
     final picked = await showPoopDatePickerSheet(
       context,
       initialDate: base,
-      firstDate: DateTime(1900, 1, 1),
-      // 「上次见面」不允许选成未来日期，避免倒数未来重逢时出现语义矛盾
-      lastDate: isNext ? DateTime(2100, 12, 31) : DateTime.now(),
+      bounds: isNext
+          ? PoopDateBounds.history
+          // 「上次见面」不允许选成未来日期，避免倒数未来重逢时出现语义矛盾
+          : PoopDateBounds(first: DateTime(1900, 1, 1), last: DateTime.now()),
       title: isNext ? '约定下次见面日期' : '选择上次见面日期',
     );
     if (picked == null || !mounted) return;
@@ -305,6 +304,8 @@ class _TimeEntryEditorSheetState extends ConsumerState<_TimeEntryEditorSheet> {
   }
 
   Future<void> _save({bool openStudioAfter = false}) async {
+    // 防止同帧双击重复创建记录
+    if (_saving) return;
     final title = _titleCtrl.text.trim();
     if (title.isEmpty) {
       showAppNotice(context, tone: AppNoticeTone.warning, title: '先起个名字吧');
@@ -315,8 +316,12 @@ class _TimeEntryEditorSheetState extends ConsumerState<_TimeEntryEditorSheet> {
         _kind == 'milestone' || (_kind == 'event' && _enableEventMilestone);
     if (needTargetDays) {
       targetDays = int.tryParse(_targetDaysCtrl.text.trim());
-      if (targetDays == null || targetDays <= 0) {
-        showAppNotice(context, tone: AppNoticeTone.warning, title: '请输入有效的目标天数');
+      if (targetDays == null || targetDays <= 0 || targetDays > 99999) {
+        showAppNotice(
+          context,
+          tone: AppNoticeTone.warning,
+          title: '请输入 1 ~ 99999 之间的目标天数',
+        );
         return;
       }
     }
@@ -331,8 +336,12 @@ class _TimeEntryEditorSheetState extends ConsumerState<_TimeEntryEditorSheet> {
         _kind,
         memberCount: _memberIds.length,
       );
+      // 编辑已有条目时重新从库里读取最新行，避免停留在弹层期间伴侣同步来的票根/备注被旧快照覆盖
+      final latestRow = widget.existing != null
+          ? (await db.getTimeEntryById(widget.existing!.id) ?? widget.existing)
+          : null;
       final rawStyle = TimeWidgetStyle.parse(
-        widget.existing?.widgetStyleJson,
+        latestRow?.widgetStyleJson,
         defaultTemplate: defaultTemplate,
       );
       final normalizedBase = normalizeTimeWidgetStyle(
@@ -414,8 +423,12 @@ class _TimeEntryEditorSheetState extends ConsumerState<_TimeEntryEditorSheet> {
     if (existing == null) return;
     final ok = await showPoopConfirmDialog(
       context,
-      title: '删除「${existing.title}」？',
-      content: '删除后会同步移除伴侣端记录，桌面小组件将提示重新选择。',
+      title: existing.isPinned
+          ? '删除置顶主卡「${existing.title}」？'
+          : '删除「${existing.title}」？',
+      content: existing.isPinned
+          ? '该记录当前固定在「时光手帐」顶部作为置顶主卡。删除后会一并移除顶部主卡并同步删除伴侣端记录，桌面小组件也将提示重新选择。'
+          : '删除后会同步移除伴侣端记录，桌面小组件将提示重新选择。',
       confirmLabel: '确认删除',
       destructive: true,
     );
@@ -466,6 +479,7 @@ class _TimeEntryEditorSheetState extends ConsumerState<_TimeEntryEditorSheet> {
           ],
           OutlinedButton.icon(
             style: OutlinedButton.styleFrom(
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               side: BorderSide(color: t.brand),
               foregroundColor: t.brandInk,
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -484,6 +498,7 @@ class _TimeEntryEditorSheetState extends ConsumerState<_TimeEntryEditorSheet> {
           Expanded(
             child: FilledButton(
               style: FilledButton.styleFrom(
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 backgroundColor: t.brandFill,
                 foregroundColor: Colors.white,
                 padding: const EdgeInsets.symmetric(vertical: 12),
@@ -727,6 +742,7 @@ class _TimeEntryEditorSheetState extends ConsumerState<_TimeEntryEditorSheet> {
                             keyboardType: TextInputType.number,
                             inputFormatters: [
                               FilteringTextInputFormatter.digitsOnly,
+                              LengthLimitingTextInputFormatter(5),
                             ],
                             style: TextStyle(
                               fontSize: 14,
@@ -825,6 +841,7 @@ class _TimeEntryEditorSheetState extends ConsumerState<_TimeEntryEditorSheet> {
                       keyboardType: TextInputType.number,
                       inputFormatters: [
                         FilteringTextInputFormatter.digitsOnly,
+                        LengthLimitingTextInputFormatter(5),
                       ],
                       style: TextStyle(
                         fontSize: 14,
@@ -889,13 +906,6 @@ class _TimeEntryEditorSheetState extends ConsumerState<_TimeEntryEditorSheet> {
             // ── 分组 3：展示与关联成员 ──
             _EditorGroupCard(
               children: [
-                _SwitchTile(
-                  title: '置顶为「时光手帐」英雄卡',
-                  subtitle: '固定在页面最上方突出展示',
-                  value: _isPinned,
-                  onChanged: (v) => setState(() => _isPinned = v),
-                ),
-                Divider(height: 16, color: t.lineSoft),
                 const _FieldLabel('默认展示格式（独立生效）'),
                 Wrap(
                   spacing: 8,
@@ -1360,12 +1370,14 @@ class _PoopTimePickerSheetState extends State<_PoopTimePickerSheet> {
     final t = context.tokens;
     return SheetShell(
       title: '选择提醒时间',
-      subtitle:
-          '${_hour.toString().padLeft(2, '0')}:${_minute.toString().padLeft(2, '0')}',
+      subtitle: formatHmFromParts(_hour, _minute),
       bottomBar: Row(
         children: [
           Expanded(
             child: OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
               onPressed: () => Navigator.of(context).pop(),
               child: const Text('取消'),
             ),
@@ -1374,6 +1386,7 @@ class _PoopTimePickerSheetState extends State<_PoopTimePickerSheet> {
           Expanded(
             child: FilledButton(
               style: FilledButton.styleFrom(
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 backgroundColor: t.brandFill,
                 foregroundColor: Colors.white,
               ),
@@ -1402,7 +1415,7 @@ class _PoopTimePickerSheetState extends State<_PoopTimePickerSheet> {
                     childCount: 24,
                     builder: (_, i) => Center(
                       child: Text(
-                        '${i.toString().padLeft(2, '0')} 时',
+                        '${pad2(i)} 时',
                         style: TextStyle(
                           fontSize: 16,
                           fontWeight: i == _hour ? FontWeight.w800 : FontWeight.w500,
@@ -1432,7 +1445,7 @@ class _PoopTimePickerSheetState extends State<_PoopTimePickerSheet> {
                     childCount: 60,
                     builder: (_, i) => Center(
                       child: Text(
-                        '${i.toString().padLeft(2, '0')} 分',
+                        '${pad2(i)} 分',
                         style: TextStyle(
                           fontSize: 16,
                           fontWeight: i == _minute ? FontWeight.w800 : FontWeight.w500,

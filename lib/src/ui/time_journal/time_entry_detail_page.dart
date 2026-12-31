@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../core/format.dart';
 import '../../data/database.dart';
 import '../../data/media/media_store.dart';
 import '../../domain/time_entry_calculator.dart';
@@ -22,6 +25,31 @@ import 'meeting_checkin_sheet.dart';
 import 'time_entry_editor_sheet.dart';
 import 'time_poster_share_sheet.dart';
 import 'widget_studio_page.dart';
+
+/// 时光手帐移除置顶主卡统一确认弹窗（详情页与手帐主页共用单一来源）。
+Future<bool> confirmAndUnpinTimeEntry(
+  BuildContext context,
+  WidgetRef ref,
+  TimeEntry entry, {
+  String noticeTitle = '已取消置顶主卡',
+}) async {
+  final ok = await showPoopConfirmDialog(
+    context,
+    title: '移除置顶主卡？',
+    content: '将「${entry.title}」从「时光手帐」顶部主卡移出（不会删除记录本身，随时可在详情页右上角再次固定）。',
+    confirmLabel: '确认移除',
+  );
+  if (ok != true || !context.mounted) return false;
+  await ref.read(databaseProvider).setTimeEntryPinned(entry.id, false);
+  if (context.mounted) {
+    showAppNotice(
+      context,
+      tone: AppNoticeTone.info,
+      title: noticeTitle,
+    );
+  }
+  return true;
+}
 
 /// 时光手帐详情页（实时响应数据库变更）：
 /// 展示高清预览大卡、备注心愿、独立提醒计划、见面票根墙与快捷操作（海报分享 / 装扮 / 编辑 / 打卡）。
@@ -48,19 +76,26 @@ class _TimeEntryDetailPageState extends ConsumerState<TimeEntryDetailPage> {
   final _mediaStore = MediaStore();
   String? _loadedHash;
   File? _bgFile;
+  bool _bgResolved = true;
   bool _handledAutoCheckIn = false;
   bool _hadEntry = false;
   bool _autoPopped = false;
   Map<String, dynamic>? _widgetOverride;
+  bool _overrideResolved = true;
 
   @override
   void initState() {
     super.initState();
     final srcId = widget.sourceWidgetId;
     if (srcId != null && srcId > 0) {
+      _overrideResolved = false;
       const WidgetBindingService().getTimeWidgetConfig(srcId).then((cfg) {
         if (mounted && cfg != null) {
           setState(() => _widgetOverride = cfg);
+        }
+      }).whenComplete(() {
+        if (mounted && !_overrideResolved) {
+          setState(() => _overrideResolved = true);
         }
       });
     }
@@ -69,13 +104,23 @@ class _TimeEntryDetailPageState extends ConsumerState<TimeEntryDetailPage> {
   void _ensureBgLoaded(String? hash) {
     if (hash == _loadedHash) return;
     _loadedHash = hash;
+    // 切换新 hash 时立刻清空旧图引用，防止新图读盘完成前兜底卡闪出上一张原图
+    _bgFile = null;
     if (hash == null || hash.isEmpty) {
-      _bgFile = null;
+      _bgResolved = true;
       return;
     }
+    _bgResolved = false;
     _mediaStore.findFileByHash(hash).then((f) {
       if (mounted && _loadedHash == hash) {
-        setState(() => _bgFile = f);
+        setState(() {
+          _bgFile = f;
+          _bgResolved = true;
+        });
+      }
+    }).catchError((Object _) {
+      if (mounted && _loadedHash == hash) {
+        setState(() => _bgResolved = true);
       }
     });
   }
@@ -197,6 +242,40 @@ class _TimeEntryDetailPageState extends ConsumerState<TimeEntryDetailPage> {
     return SettingsScaffold(
       title: entry.title,
       actions: [
+        // 右上角固定图钉按钮：统一标准 IconButton 触控热区，与右侧编辑按钮严格对齐
+        if (entry.isPinned)
+          IconButton(
+            tooltip: '取消置顶主卡',
+            style: IconButton.styleFrom(
+              backgroundColor: t.brandSoft,
+              side: BorderSide(color: t.brand.withValues(alpha: 0.35)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+              minimumSize: const Size(36, 36),
+              padding: const EdgeInsets.all(6),
+            ),
+            icon: Icon(LucideIcons.pin, size: 17, color: t.brandInk),
+            onPressed: () => confirmAndUnpinTimeEntry(context, ref, entry),
+          )
+        else
+          IconButton(
+            tooltip: '置顶为主卡',
+            icon: Icon(LucideIcons.pin, size: 18, color: t.ink2),
+            onPressed: () async {
+              unawaited(HapticFeedback.selectionClick());
+              await ref
+                  .read(databaseProvider)
+                  .setTimeEntryPinned(entry.id, true);
+              if (context.mounted) {
+                showAppNotice(
+                  context,
+                  tone: AppNoticeTone.success,
+                  title: '已固定为「时光手帐」主卡',
+                );
+              }
+            },
+          ),
         IconButton(
           tooltip: '编辑',
           icon: Icon(LucideIcons.pencil, size: 18, color: t.ink2),
@@ -217,6 +296,7 @@ class _TimeEntryDetailPageState extends ConsumerState<TimeEntryDetailPage> {
                   : LucideIcons.ticketCheck;
               return FilledButton.icon(
                 style: FilledButton.styleFrom(
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   backgroundColor: t.brandFill,
                   foregroundColor: Colors.white,
                   minimumSize: const Size.fromHeight(46),
@@ -289,6 +369,11 @@ class _TimeEntryDetailPageState extends ConsumerState<TimeEntryDetailPage> {
                     height: previewIsLarge ? 260 : (previewIsWide ? 152 : 168),
                     targetDaysOverride: ovTargetDays > 0 ? ovTargetDays : null,
                     showConfigButton: previewShowConfigBtn,
+                    readyToRender: _overrideResolved &&
+                        (effectiveStyle.skinId != 'photo' ||
+                            (effectiveStyle.bgMediaHash == null ||
+                                effectiveStyle.bgMediaHash!.isEmpty) ||
+                            _bgResolved),
                   ),
                 ),
               ],
@@ -474,9 +559,7 @@ class _TimeEntryDetailPageState extends ConsumerState<TimeEntryDetailPage> {
                     final nextFireText = upcoming.isNotEmpty
                         ? () {
                             final dt = DateTime.fromMillisecondsSinceEpoch(upcoming.first.triggerAtMs);
-                            final hh = dt.hour.toString().padLeft(2, '0');
-                            final mm = dt.minute.toString().padLeft(2, '0');
-                            return '${formatIsoDate(dt)} $hh:$mm';
+                            return '${formatIsoDate(dt)} ${formatHm(dt)}';
                           }()
                         : null;
                     return Column(
@@ -546,12 +629,21 @@ class _TimeEntryDetailPageState extends ConsumerState<TimeEntryDetailPage> {
               children: [
                 Icon(LucideIcons.ticket, size: 16, color: t.brandInk),
                 const SizedBox(width: 6),
-                Text(
-                  '两人的票根墙（累计 ${extras.totalMeetingCount} 次重逢）',
-                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: t.ink),
+                Expanded(
+                  child: Text(
+                    '两人的票根墙（累计 ${extras.totalMeetingCount} 次重逢）',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: t.ink),
+                  ),
                 ),
-                const Spacer(),
+                const SizedBox(width: 6),
                 TextButton.icon(
+                  style: TextButton.styleFrom(
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    minimumSize: Size.zero,
+                  ),
                   onPressed: () => showMeetingCheckInSheet(context, entry, backfillMode: true),
                   icon: const Icon(LucideIcons.plus, size: 14),
                   label: const Text('补录过往', style: TextStyle(fontSize: 12)),

@@ -1,3 +1,5 @@
+import 'dart:collection';
+
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -479,9 +481,65 @@ class SettingsSegmented<T> extends StatelessWidget {
   final Key? Function(T value)? itemKeyBuilder;
 
   static const double _padding = 2.5;
+  static const int _maxMeasureCacheEntries = 64;
+
+  /// 有界 LRU 测量缓存：避免 Tab 左右滑动期间每帧重复创建并 layout 多个 TextPainter。
+  static final LinkedHashMap<String, double> _measureCache =
+      LinkedHashMap<String, double>();
+
+  double _measureMaxLabelWidth(
+    TextScaler textScaler,
+    TextDirection textDirection, {
+    required bool boldText,
+    String? fontFamily,
+  }) {
+    final keyBuf = StringBuffer()
+      ..write(textDirection.name)
+      ..write('\u0000')
+      ..write(boldText ? 'b' : 'n')
+      ..write('\u0000')
+      ..write(fontFamily ?? '')
+      ..write('\u0000')
+      ..write(textScaler.scale(12.0).toStringAsFixed(2));
+    for (final option in options) {
+      keyBuf
+        ..write('\u0000')
+        ..write(option.$1);
+    }
+    final key = keyBuf.toString();
+    final cached = _measureCache.remove(key);
+    if (cached != null) {
+      _measureCache[key] = cached;
+      return cached;
+    }
+
+    final measureStyle = TextStyle(
+      fontSize: 12,
+      fontWeight: boldText ? FontWeight.w800 : FontWeight.w700,
+      letterSpacing: 0.3,
+      fontFamily: fontFamily,
+    );
+    var maxLabelWidth = 0.0;
+    for (final option in options) {
+      final tp = TextPainter(
+        text: TextSpan(text: option.$1, style: measureStyle),
+        maxLines: 1,
+        textDirection: textDirection,
+        textScaler: textScaler,
+      )..layout();
+      if (tp.width > maxLabelWidth) maxLabelWidth = tp.width;
+      tp.dispose();
+    }
+    _measureCache[key] = maxLabelWidth;
+    while (_measureCache.length > _maxMeasureCacheEntries) {
+      _measureCache.remove(_measureCache.keys.first);
+    }
+    return maxLabelWidth;
+  }
 
   @override
   Widget build(BuildContext context) {
+    if (options.isEmpty) return const SizedBox.shrink();
     final t = context.tokens;
     final n = options.length;
     final selectedIndex = options.indexWhere((e) => e.$2 == value);
@@ -497,26 +555,18 @@ class SettingsSegmented<T> extends StatelessWidget {
       alignmentX = -1.0 + (2.0 * validIndex / (n - 1));
     }
 
-    // 通过 TextPainter 按当前真实字号缩放系数与文本方向逐项测量文案物理宽度，
+    // 通过 TextPainter 按当前真实字号缩放系数与文本方向逐项测量文案物理宽度（带 LRU 缓存），
     // 彻底杜绝按字符数硬算在「4×2 宽幅」或系统大字号下超出滑块/容器边界。
     final textScaler = MediaQuery.textScalerOf(context);
     final textDirection = Directionality.of(context);
-    const measureStyle = TextStyle(
-      fontSize: 12,
-      fontWeight: FontWeight.w700,
-      letterSpacing: 0.3,
+    final boldText = MediaQuery.boldTextOf(context);
+    final fontFamily = DefaultTextStyle.of(context).style.fontFamily;
+    final maxLabelWidth = _measureMaxLabelWidth(
+      textScaler,
+      textDirection,
+      boldText: boldText,
+      fontFamily: fontFamily,
     );
-    var maxLabelWidth = 0.0;
-    for (final option in options) {
-      final tp = TextPainter(
-        text: TextSpan(text: option.$1, style: measureStyle),
-        maxLines: 1,
-        textDirection: textDirection,
-        textScaler: textScaler,
-      )..layout();
-      if (tp.width > maxLabelWidth) maxLabelWidth = tp.width;
-      tp.dispose();
-    }
     final fixedItemWidth = (maxLabelWidth + 24.0).clamp(40.0, double.infinity);
 
     final isSurfaceTone = tone == SettingsSegmentedTone.surface;
@@ -833,84 +883,111 @@ Future<String?> showPoopInputDialog(
   try {
     return await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => Dialog(
         backgroundColor: t.paper,
-        surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20),
           side: BorderSide(color: t.lineSoft),
         ),
-        title: Text(
-          title,
-          style: displayStyle(size: 17.5, letterSpacing: 0.5, color: t.ink),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 320),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(22, 20, 22, 16),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    title,
+                    style: displayStyle(
+                      size: 17.5,
+                      letterSpacing: 0.5,
+                      color: t.ink,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: controller,
+                    autofocus: true,
+                    maxLength: maxLength,
+                    style: TextStyle(fontSize: 14.5, color: t.ink),
+                    decoration: InputDecoration(
+                      hintText: hintText,
+                      hintStyle: TextStyle(fontSize: 13, color: t.ink3),
+                      filled: true,
+                      fillColor: t.surface,
+                      counterText: '',
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: t.lineSoft),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: t.lineSoft),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: t.brandInk, width: 1.5),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  Wrap(
+                    alignment: WrapAlignment.end,
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      TextButton(
+                        onPressed: () => Navigator.of(ctx).pop(),
+                        child: Text(
+                          cancelLabel,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            color: t.ink3,
+                          ),
+                        ),
+                      ),
+                      FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: t.brandFill,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 8,
+                          ),
+                        ),
+                        onPressed: () {
+                          final val = controller.text.trim();
+                          if (!allowEmpty && val.isEmpty) {
+                            Navigator.of(ctx).pop();
+                            return;
+                          }
+                          Navigator.of(ctx).pop(val);
+                        },
+                        child: Text(
+                          confirmLabel,
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLength: maxLength,
-          style: TextStyle(fontSize: 14.5, color: t.ink),
-          decoration: InputDecoration(
-            hintText: hintText,
-            hintStyle: TextStyle(fontSize: 13, color: t.ink3),
-            filled: true,
-            fillColor: t.surface,
-            counterText: '',
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 14,
-              vertical: 12,
-            ),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide(color: t.lineSoft),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide(color: t.lineSoft),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide(color: t.brandInk, width: 1.5),
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(
-              cancelLabel,
-              style: TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w600,
-                color: t.ink3,
-              ),
-            ),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: t.brandFill,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            ),
-            onPressed: () {
-              final val = controller.text.trim();
-              if (!allowEmpty && val.isEmpty) {
-                Navigator.of(ctx).pop();
-                return;
-              }
-              Navigator.of(ctx).pop(val);
-            },
-            child: Text(
-              confirmLabel,
-              style: const TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w700,
-                color: Colors.white,
-              ),
-            ),
-          ),
-        ],
       ),
     );
   } finally {

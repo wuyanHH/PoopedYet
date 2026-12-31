@@ -17,6 +17,7 @@ import '../../widget/widget_snapshot_service.dart';
 import '../widgets/app_notice.dart';
 import '../widgets/brand_widgets.dart';
 import '../widgets/settings_widgets.dart';
+import '../widgets/sheet_shell.dart';
 import '../widgets/smooth_page_route.dart';
 import '../widgets/update_install_action.dart';
 import '../widgets/update_sheet.dart';
@@ -338,51 +339,42 @@ class _AboutAppPageState extends ConsumerState<AboutAppPage> {
     );
   }
 
-  static void _showDevDemoDialog(BuildContext context, WidgetRef ref) {
-    final t = context.tokens;
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: t.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(PoopRadii.card),
-        ),
-        title: Text(
-          '生成演示数据',
-          style: TextStyle(
-            fontSize: 17,
-            fontWeight: FontWeight.w800,
-            color: t.ink,
-          ),
-        ),
-        content: Text(
-          '警告：演示数据会清空现有所有记录与人员，并生成虚构打卡样本。确定要继续吗？',
-          style: TextStyle(fontSize: 13, color: t.ink2, height: 1.5),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text('取消', style: TextStyle(color: t.ink3)),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: t.brandFill),
-            onPressed: () async {
-              Navigator.of(ctx).pop();
-              final db = ref.read(databaseProvider);
-              await DemoSeeder(db).run();
-              unawaited(WidgetSyncManager.sync(db));
-              if (!context.mounted) return;
-              invalidateAllRecordProviders(ref);
-              showAppNotice(
-                context,
-                tone: AppNoticeTone.success,
-                title: '演示数据已生成',
-              );
-            },
-            child: const Text('确认生成'),
-          ),
-        ],
-      ),
+  static bool _devDemoRunning = false;
+
+  static Future<void> _showDevDemoDialog(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
+    if (_devDemoRunning) return;
+    final confirmed = await showPoopConfirmDialog(
+      context,
+      title: '生成演示数据',
+      content: '警告：演示数据会清空现有所有记录与人员，并生成虚构打卡样本。确定要继续吗？',
+      confirmLabel: '确认生成',
+      destructive: true,
     );
+    if (confirmed != true || !context.mounted) return;
+    _devDemoRunning = true;
+    try {
+      final db = ref.read(databaseProvider);
+      await DemoSeeder(db).run();
+      unawaited(WidgetSyncManager.sync(db));
+      if (!context.mounted) return;
+      invalidateAllRecordProviders(ref);
+      showAppNotice(
+        context,
+        tone: AppNoticeTone.success,
+        title: '演示数据已生成',
+      );
+    } catch (e) {
+      if (!context.mounted) return;
+      showAppNotice(
+        context,
+        tone: AppNoticeTone.error,
+        title: '生成演示数据失败：$e',
+      );
+    } finally {
+      _devDemoRunning = false;
+    }
   }
 }

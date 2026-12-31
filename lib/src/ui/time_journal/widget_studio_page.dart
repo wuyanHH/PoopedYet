@@ -19,6 +19,7 @@ import '../../widget/widget_binding.dart';
 import '../widgets/app_notice.dart';
 import '../widgets/native_widget_preview.dart';
 import '../widgets/settings_widgets.dart';
+import '../widgets/smooth_page_route.dart';
 import '../widgets/widget_bg_cropper_page.dart';
 import 'time_poster_share_sheet.dart';
 
@@ -63,7 +64,10 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
   /// 连续拖动文字遮罩滑块时开启 80ms 防抖，松手立即发精确帧。
   bool _draggingScrim = false;
   bool _saving = false;
+  bool _bgResolved = false;
   File? _bgFile;
+  /// 设备 Android API 级别（用于按 `minSdk` 隐藏低版本不支持的动态取色皮肤）。
+  int _deviceSdkInt = 0;
 
   bool get _previewWide => _previewSize != 'square';
 
@@ -74,78 +78,20 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
     ('ticket', '见面票根', LucideIcons.trainFront),
   ];
 
-  static const _loveThemes = <(String id, String name, String desc, List<Color> preview)>[
-    (
-      'love_letter',
-      '情书邮戳',
-      '航空信笺火漆',
-      [Color(0xFFFDF8EF), Color(0xFFB8463E)],
-    ),
-    (
-      'love_vinyl',
-      '黑胶情歌',
-      '唱片与播放条',
-      [Color(0xFF4A2226), Color(0xFFE8BA9E)],
-    ),
-  ];
+  List<(String id, String name, String desc, List<Color> preview)>
+      _specialThemesFor(String template) => [
+            for (final s in kAllTimeSkins)
+              if (s.scope == 'exclusive' &&
+                  s.templates.contains(template) &&
+                  (s.minSdk <= 21 || s.minSdk <= _deviceSdkInt))
+                (s.id, s.shortLabel, s.desc, [s.previewStart, s.previewEnd]),
+          ];
 
-  static const _journalThemes = <(String id, String name, String desc, List<Color> preview)>[
-    (
-      'journal_calendar',
-      '复古撕页日历',
-      '金属双环 · 4×4 内嵌月历',
-      [Color(0xFFB83B32), Color(0xFFFFFDF7)],
-    ),
-  ];
-
-  static const _milestoneThemes = <(String id, String name, String desc, List<Color> preview)>[
-    (
-      'milestone_odometer',
-      '机械里程表',
-      '翻页滚轮 · 4×4 百格灯阵',
-      [Color(0xFF24201C), Color(0xFFE59A4B)],
-    ),
-  ];
-
-  static const _ticketThemes = <(String id, String name, String desc, List<Color> preview)>[
-    (
-      'ticket_vintage',
-      '老式红票',
-      'K520 复古红',
-      [Color(0xFFFDEFF0), Color(0xFFF5D5D6)],
-    ),
-    (
-      'ticket_modern',
-      '新式蓝票',
-      'G520 高铁蓝',
-      [Color(0xFFEBF7FE), Color(0xFFCBE9F8)],
-    ),
-    (
-      'ticket_boarding',
-      '登机牌',
-      'CA520 航线码',
-      [Color(0xFF0F3B6C), Color(0xFFF2F7FC)],
-    ),
-  ];
-
-  List<(String id, String name, String desc, List<Color> preview)> _specialThemesFor(String template) =>
-      switch (template) {
-        'love' => _loveThemes,
-        'journal' => _journalThemes,
-        'milestone' => _milestoneThemes,
-        'ticket' => _ticketThemes,
-        _ => const [],
-      };
-
-  static const _skins = <(String id, String name, List<Color> preview)>[
-    ('follow_app', '跟随主题', [Color(0xFFFAF5EC), Color(0xFFA85F29)]),
-    ('paper', '经典暖纸', [Color(0xFFFFFDF8), Color(0xFFF3E8D8)]),
-    ('rose', '玫瑰晚霞', [Color(0xFFFFF4F2), Color(0xFFF8C9C9)]),
-    ('matcha', '抹茶微风', [Color(0xFFF4FAF4), Color(0xFFD4E7DA)]),
-    ('starry', '星夜深蓝', [Color(0xFF162033), Color(0xFF2B3B5E)]),
-    ('glass', '通透磨砂', [Color(0xFFD9E8F5), Color(0xFFFFFFFF)]),
-    ('photo', '原图背景', [Color(0xFF8E5163), Color(0xFF2D3250)]),
-  ];
+  List<(String id, String name, List<Color> preview)> _skinsByScope(String scope) => [
+        for (final s in kAllTimeSkins)
+          if (s.scope == scope && (s.minSdk <= 21 || s.minSdk <= _deviceSdkInt))
+            (s.id, s.label, [s.previewStart, s.previewEnd]),
+      ];
 
   @override
   void initState() {
@@ -167,6 +113,7 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
     _previewSize = widget.initialSizeMode ??
         (_style.template == 'journal' ? 'square' : 'wide');
     _loadBgFile();
+    _loadDeviceCaps();
     if (widget.autoPickPhoto) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _pickOriginalPhoto();
@@ -174,19 +121,51 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
     }
   }
 
+  Future<void> _loadDeviceCaps() async {
+    final caps = await const WidgetBindingService().getDeviceCaps();
+    if (!mounted) return;
+    setState(() => _deviceSdkInt = caps.sdkInt);
+  }
+
   Future<void> _loadBgFile() async {
     final hash = _style.bgMediaHash;
     if (hash == null || hash.isEmpty) {
-      if (mounted) setState(() => _bgFile = null);
+      if (mounted) {
+        setState(() {
+          _bgFile = null;
+          _bgResolved = true;
+        });
+      }
       return;
     }
-    final f = await _mediaStore.findFileByHash(hash);
-    if (mounted) setState(() => _bgFile = f);
+    try {
+      final f = await _mediaStore.findFileByHash(hash);
+      if (mounted) {
+        setState(() {
+          _bgFile = f;
+          _bgResolved = true;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _bgResolved = true);
+    }
   }
 
   Future<void> _pickOriginalPhoto() async {
     final picker = ImagePicker();
-    final xfile = await picker.pickImage(source: ImageSource.gallery);
+    XFile? xfile;
+    try {
+      xfile = await picker.pickImage(source: ImageSource.gallery);
+    } catch (e) {
+      if (!mounted) return;
+      showAppNotice(
+        context,
+        tone: AppNoticeTone.warning,
+        title: '无法打开相册，请检查相册权限',
+        subtitle: '$e',
+      );
+      return;
+    }
     if (xfile == null || !mounted) return;
     try {
       final rawBytes = await xfile.readAsBytes();
@@ -195,11 +174,12 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
       if (!mounted) return;
 
       final cropResult = await Navigator.of(context).push<WidgetBgCropResult>(
-        MaterialPageRoute(
-          builder: (_) => WidgetBgCropperPage(
+        smoothPageRoute(
+          WidgetBgCropperPage(
             initialImageBytes: rawBytes,
             initialWide: _previewWide,
           ),
+          allowSwipeBack: false,
         ),
       );
       if (cropResult == null || !mounted) return;
@@ -219,6 +199,7 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
           bgCropRectSquare: cropResult.squareCropRect,
         );
         _bgFile = saved.file;
+        _bgResolved = true;
       });
       showAppNotice(
         context,
@@ -242,13 +223,14 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
       final rawBytes = await file.readAsBytes();
       if (!mounted) return;
       final cropResult = await Navigator.of(context).push<WidgetBgCropResult>(
-        MaterialPageRoute(
-          builder: (_) => WidgetBgCropperPage(
+        smoothPageRoute(
+          WidgetBgCropperPage(
             initialImageBytes: rawBytes,
             initialWideCrop: _style.bgCropRect,
             initialSquareCrop: _style.bgCropRectSquare,
             initialWide: _previewWide,
           ),
+          allowSwipeBack: false,
         ),
       );
       if (cropResult == null || !mounted) return;
@@ -267,6 +249,7 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
             bgCropRectSquare: cropResult.squareCropRect,
           );
           _bgFile = saved.file;
+          _bgResolved = true;
         });
       } else {
         setState(() {
@@ -283,19 +266,22 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
     }
   }
 
-  /// 将来源小组件实例的皮肤覆写清零（跟随条目默认装扮），确保保存原图后桌面立竿见影。
-  Future<void> _syncSourceWidgetToFollowPhoto(int widgetId) async {
+  /// 将来源小组件实例的皮肤覆写清零（跟随条目默认装扮），并同步写入最新模板（A11）。
+  ///
+  /// 返回 `true` 表示同步成功或无需同步，`false` 表示 IPC 失败需提示用户。
+  Future<bool> _syncSourceWidgetToFollowPhoto(int widgetId) async {
     try {
       final raw = await _widgetChannel.invokeMethod<String>('listTimeWidgetBindings');
-      if (raw == null || raw.isEmpty) return;
+      if (raw == null || raw.isEmpty) return true;
       final decoded = jsonDecode(raw);
-      if (decoded is! List) return;
+      if (decoded is! List) return true;
       for (final item in decoded.whereType<Map>()) {
         if ((item['widgetId'] as num?)?.toInt() != widgetId) continue;
-        final slotTemplate = (item['template'] as String?) ?? _style.template;
+        // 必须回写装扮台当前选中的模板，否则用户换了模板后原生 sanitizeSkin 会判定不兼容并回落
+        final slotTemplate = _style.template;
         final displayFormat = (item['displayFormat'] as String?) ?? '';
         final targetDays = (item['targetDays'] as num?)?.toInt() ?? 0;
-        await _widgetChannel.invokeMethod<bool>('setTimeWidgetConfig', {
+        final ok = await _widgetChannel.invokeMethod<bool>('setTimeWidgetConfig', {
           'widgetId': widgetId,
           'template': slotTemplate,
           'entryId': widget.entry.id,
@@ -304,10 +290,12 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
           'targetDays': targetDays,
           'configBtnMode': (item['configBtnMode'] as String?) ?? 'follow',
         });
-        break;
+        return ok ?? true;
       }
-    } catch (_) {
-      // 忽略异常：条目默认装扮已落库，不影响主流程保存成功提示
+      return true;
+    } catch (e) {
+      debugPrint('[WIDGET-STUDIO] 同步来源小组件实例失败: $e');
+      return false;
     }
   }
 
@@ -321,15 +309,18 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
       };
 
   Future<void> _saveStyle({bool pinAfter = false}) async {
+    // 防止同帧双击重复写入
+    if (_saving) return;
     setState(() => _saving = true);
     try {
       final db = ref.read(databaseProvider);
-      // 仅更新外观字段，事务内保留最新 extras（防止覆盖停留在装扮台期间同步进来的新票根/备注）
+      // 仅更新外观字段，事务内保留最新 extras（同时持久化 skinAutoDark/scrimAuto/seasonalAuto 三开关）
       await db.updateTimeEntryAppearance(widget.entry.id, _style);
       // 若用户是从桌面某小组件进入装扮台，保存后同步更新该实例的模板/皮肤覆盖，确保桌面立刻生效
       final srcWidgetId = widget.sourceWidgetId;
+      var slotSynced = true;
       if (srcWidgetId != null) {
-        await _syncSourceWidgetToFollowPhoto(srcWidgetId);
+        slotSynced = await _syncSourceWidgetToFollowPhoto(srcWidgetId);
       }
       if (!mounted) return;
       if (pinAfter) {
@@ -355,9 +346,11 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
       } else {
         showAppNotice(
           context,
-          tone: AppNoticeTone.success,
-          title: '装扮已保存',
-          subtitle: '已刷新桌面组件，同步后伴侣可见同样效果',
+          tone: slotSynced ? AppNoticeTone.success : AppNoticeTone.warning,
+          title: slotSynced ? '装扮已保存' : '装扮已保存，桌面暂未同步',
+          subtitle: slotSynced
+              ? '已刷新桌面组件，同步后伴侣可见同样效果'
+              : '可稍后在桌面小组件管理页手动刷新',
         );
       }
     } catch (e) {
@@ -390,6 +383,7 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
           Expanded(
             child: OutlinedButton(
               style: OutlinedButton.styleFrom(
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 side: BorderSide(color: t.brand),
                 foregroundColor: t.brandInk,
                 padding: const EdgeInsets.symmetric(vertical: 13),
@@ -426,6 +420,7 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
           Expanded(
             child: FilledButton(
               style: FilledButton.styleFrom(
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 backgroundColor: t.brandFill,
                 foregroundColor: Colors.white,
                 padding: const EdgeInsets.symmetric(vertical: 13),
@@ -536,6 +531,10 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
                               ? 300
                               : (_previewSize == 'square' ? 168 : 152),
                           showConfigButton: _showDesktopConfigIcon,
+                          readyToRender: _style.skinId != 'photo' ||
+                              (_style.bgMediaHash == null ||
+                                  _style.bgMediaHash!.isEmpty) ||
+                              _bgResolved,
                           debounce: _draggingScrim
                               ? const Duration(milliseconds: 80)
                               : Duration.zero,
@@ -696,70 +695,96 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
             Builder(
               builder: (_) {
                 final specials = _specialThemesFor(_style.template);
-                return Row(
-                  children: [
-                    for (var i = 0; i < specials.length; i++) ...[
-                      if (i > 0) const SizedBox(width: 6),
-                      Expanded(
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(14),
-                          onTap: () {
-                            HapticFeedback.selectionClick();
-                            setState(() => _style = _style.copyWith(skinId: specials[i].$1));
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                            decoration: BoxDecoration(
-                              color: _style.skinId == specials[i].$1 ? t.brandSoft : t.surface,
+                return LayoutBuilder(
+                  builder: (_, constraints) {
+                    const spacing = 8.0;
+                    final cols = constraints.maxWidth >= 460 ? 3 : 2;
+                    final itemWidth =
+                        (constraints.maxWidth - spacing * (cols - 1)) / cols;
+                    return Wrap(
+                      spacing: spacing,
+                      runSpacing: spacing,
+                      children: [
+                        for (final sp in specials)
+                          SizedBox(
+                            width: itemWidth,
+                            child: InkWell(
                               borderRadius: BorderRadius.circular(14),
-                              border: Border.all(
-                                color: _style.skinId == specials[i].$1 ? t.brand : t.line,
-                                width: _style.skinId == specials[i].$1 ? 1.5 : 1,
-                              ),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                setState(
+                                  () => _style = _style.copyWith(skinId: sp.$1),
+                                );
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 10,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: _style.skinId == sp.$1
+                                      ? t.brandSoft
+                                      : t.surface,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: _style.skinId == sp.$1
+                                        ? t.brand
+                                        : t.line,
+                                    width: _style.skinId == sp.$1 ? 1.5 : 1,
+                                  ),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Container(
-                                      width: 14,
-                                      height: 14,
-                                      decoration: BoxDecoration(
-                                        shape: BoxShape.circle,
-                                        gradient: LinearGradient(colors: specials[i].$4),
-                                        border: Border.all(color: Colors.black12),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Expanded(
-                                      child: Text(
-                                        specials[i].$2,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w800,
-                                          color: _style.skinId == specials[i].$1 ? t.brandInk : t.ink,
+                                    Row(
+                                      children: [
+                                        Container(
+                                          width: 14,
+                                          height: 14,
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            gradient:
+                                                LinearGradient(colors: sp.$4),
+                                            border: Border.all(
+                                              color: Colors.black12,
+                                            ),
+                                          ),
                                         ),
+                                        const SizedBox(width: 6),
+                                        Expanded(
+                                          child: Text(
+                                            sp.$2,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w800,
+                                              color: _style.skinId == sp.$1
+                                                  ? t.brandInk
+                                                  : t.ink,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      sp.$3,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        color: t.ink3,
                                       ),
                                     ),
                                   ],
                                 ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  specials[i].$3,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 10.5, color: t.ink3),
-                                ),
-                              ],
+                              ),
                             ),
                           ),
-                        ),
-                      ),
-                    ],
-                  ],
+                      ],
+                    );
+                  },
                 );
               },
             ),
@@ -777,9 +802,98 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
             spacing: 8,
             runSpacing: 8,
             children: [
-              for (final skin in _skins)
+              for (final skin in _skinsByScope('general'))
                 _skinChip(t, skin.$1, skin.$2, skin.$3),
             ],
+          ),
+          if (_skinsByScope('dynamic').isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text(
+              '系统动态取色（Android 12+）',
+              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: t.ink3),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final skin in _skinsByScope('dynamic'))
+                  _skinChip(t, skin.$1, skin.$2, skin.$3),
+              ],
+            ),
+          ],
+          if (_skinsByScope('seasonal').isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text(
+              '节日与季节限定',
+              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: t.ink3),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final skin in _skinsByScope('seasonal'))
+                  _skinChip(t, skin.$1, skin.$2, skin.$3),
+              ],
+            ),
+          ],
+          const SizedBox(height: 16),
+          Container(
+            decoration: BoxDecoration(
+              color: t.surface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: t.line),
+            ),
+            child: Column(
+              children: [
+                SwitchListTile.adaptive(
+                  dense: true,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                  title: Text(
+                    '随深浅模式自动切暗',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: t.ink),
+                  ),
+                  subtitle: Text(
+                    '暗夜下自动切换暖纸 / 玫瑰 / 抹茶 / 磨砂的深色护眼色阶',
+                    style: TextStyle(fontSize: 11, color: t.ink3),
+                  ),
+                  value: _style.extras.skinAutoDark,
+                  activeTrackColor: t.brandFill,
+                  onChanged: (v) {
+                    HapticFeedback.selectionClick();
+                    setState(() {
+                      _style = _style.copyWith(
+                        extras: _style.extras.copyWith(skinAutoDark: v),
+                      );
+                    });
+                  },
+                ),
+                Divider(height: 1, indent: 14, endIndent: 14, color: t.lineSoft),
+                SwitchListTile.adaptive(
+                  dense: true,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                  title: Text(
+                    '节日限定自动换肤',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: t.ink),
+                  ),
+                  subtitle: Text(
+                    '春节、中秋、圣诞与樱花季自动叠加限定装扮，过节后恢复原皮肤',
+                    style: TextStyle(fontSize: 11, color: t.ink3),
+                  ),
+                  value: _style.extras.seasonalAuto,
+                  activeTrackColor: t.brandFill,
+                  onChanged: (v) {
+                    HapticFeedback.selectionClick();
+                    setState(() {
+                      _style = _style.copyWith(
+                        extras: _style.extras.copyWith(seasonalAuto: v),
+                      );
+                    });
+                  },
+                ),
+              ],
+            ),
           ),
 
           if (_style.skinId == 'photo') ...[
@@ -799,7 +913,9 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
                     children: [
                       Text('文字可读性暗角', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: t.ink)),
                       Text(
-                        '${(_style.scrimOpacity * 100).round()}%',
+                        _style.extras.scrimAuto
+                            ? '自动适配'
+                            : '${(_style.scrimOpacity * 100).round()}%',
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
@@ -809,13 +925,38 @@ class _WidgetStudioPageState extends ConsumerState<WidgetStudioPage> {
                       ),
                     ],
                   ),
+                  SwitchListTile.adaptive(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      '按图片亮度自动调节',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: t.ink2),
+                    ),
+                    value: _style.extras.scrimAuto,
+                    activeTrackColor: t.brandFill,
+                    onChanged: (v) {
+                      HapticFeedback.selectionClick();
+                      setState(() {
+                        _style = _style.copyWith(
+                          extras: _style.extras.copyWith(scrimAuto: v),
+                        );
+                      });
+                    },
+                  ),
                   Slider(
                     value: _style.scrimOpacity,
                     min: 0.15,
                     max: 0.80,
                     activeColor: t.brandFill,
                     onChangeStart: (_) => setState(() => _draggingScrim = true),
-                    onChanged: (v) => setState(() => _style = _style.copyWith(scrimOpacity: v)),
+                    onChanged: (v) => setState(() {
+                      _style = _style.copyWith(
+                        scrimOpacity: v,
+                        extras: _style.extras.scrimAuto
+                            ? _style.extras.copyWith(scrimAuto: false)
+                            : _style.extras,
+                      );
+                    }),
                     onChangeEnd: (_) => setState(() => _draggingScrim = false),
                   ),
                   const SizedBox(height: 6),

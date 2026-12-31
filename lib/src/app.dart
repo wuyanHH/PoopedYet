@@ -18,10 +18,14 @@ class PoopedYetApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // 仅订阅主题色与深浅模式，避免修改每周起始日/排序/通知等设置时整树重建 MaterialApp
-    final (:themeColor, :themeMode) = ref.watch(
+    // 仅订阅主题色、深浅模式与纸张材质，避免修改无关设置时整树重建 MaterialApp
+    final (:themeColor, :themeMode, :paperMaterial) = ref.watch(
       settingsProvider.select(
-        (s) => (themeColor: s.themeColor, themeMode: s.themeMode),
+        (s) => (
+          themeColor: s.themeColor,
+          themeMode: s.themeMode,
+          paperMaterial: s.paperMaterial,
+        ),
       ),
     );
 
@@ -33,10 +37,12 @@ class PoopedYetApp extends ConsumerWidget {
     final lightTokens = PoopTokens.create(
       color: themeColor,
       isDark: false,
+      material: paperMaterial,
     );
     final darkTokens = PoopTokens.create(
       color: themeColor,
       isDark: true,
+      material: paperMaterial,
     );
 
     // 确定当前的实际亮暗主题，设置沉浸式系统栏与底部导航条

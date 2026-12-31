@@ -1,6 +1,6 @@
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:ui' as ui show Image, ImageFilter;
+import 'dart:ui' as ui show Image;
 
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -129,14 +129,25 @@ class TimeCardPreview extends StatelessWidget {
         : computeTimeEntry(entry);
     final w = width ?? (isLarge ? 300.0 : (isWide ? 316.0 : 168.0));
     final h = isLarge ? (width ?? 300.0) : height;
-    // 四大全新专属艺术主题直接委派给高保真 TimeSpecialThemeCard（与 Android Canvas 1:1 同构）
-    const specialArtSkins = {
-      'love_letter',
-      'love_vinyl',
-      'journal_calendar',
-      'milestone_odometer',
-    };
-    if (specialArtSkins.contains(effectiveStyle.skinId)) {
+    // 桌面小组件预览卡片与固定像素的原生 Canvas/RemoteViews 1:1 对齐，
+    // 在预览卡内部锁定 textScaler，防止系统 1.5x/2.0x 大字号把固定高度宽卡撑爆。
+    final mq = MediaQuery.of(context);
+    return MediaQuery(
+      data: mq.copyWith(textScaler: TextScaler.noScaling),
+      child: _buildPreviewCard(context, t, effectiveStyle, comp, w, h),
+    );
+  }
+
+  Widget _buildPreviewCard(
+    BuildContext context,
+    PoopTokens t,
+    TimeWidgetStyle effectiveStyle,
+    TimeEntryComputation comp,
+    double w,
+    double h,
+  ) {
+    // 专属艺术主题直接委派给高保真 TimeSpecialThemeCard（与 Android Canvas 1:1 同构）
+    if (isSpecialArtTimeSkin(effectiveStyle.skinId)) {
       final lunarText = entry.calendarType == 'lunar' ? _formatLoveTopPill(entry) : '';
       return TimeSpecialThemeCard(
         entry: entry,
@@ -151,7 +162,6 @@ class TimeCardPreview extends StatelessWidget {
       );
     }
     final isTicket = effectiveStyle.template == 'ticket';
-    final isGlass = effectiveStyle.skinId == 'glass';
     final isVintage = isTicket && effectiveStyle.skinId == 'ticket_vintage';
     final isModern = isTicket && effectiveStyle.skinId == 'ticket_modern';
     final isBoarding = isTicket && effectiveStyle.skinId == 'ticket_boarding';
@@ -164,16 +174,20 @@ class TimeCardPreview extends StatelessWidget {
         ? effectiveStyle.bgCropRect
         : (effectiveStyle.bgCropRectSquare ?? effectiveStyle.bgCropRect);
     final hasPhotoBg = effectiveStyle.skinId == 'photo' && bgFile != null;
+    final useDarkSkin = effectiveStyle.extras.skinAutoDark && t.isDark;
 
     Widget inner = Container(
       width: w,
       height: h,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(24),
-        gradient: _skinGradient(t, effectiveStyle.skinId),
+        gradient: _skinGradient(t, effectiveStyle.skinId, isDark: useDarkSkin),
         border: (isTicket && !isTrainStyle)
             ? null
-            : Border.all(color: _skinBorder(t, effectiveStyle.skinId), width: 1.2),
+            : Border.all(
+                color: _skinBorder(t, effectiveStyle.skinId, isDark: useDarkSkin),
+                width: 1.2,
+              ),
       ),
       child: Stack(
         children: [
@@ -194,7 +208,7 @@ class TimeCardPreview extends StatelessWidget {
                 painter: _TrainTicketDecorPainter(
                   isWide: isWide,
                   skinId: effectiveStyle.skinId,
-                  ink: _skinInk(t, effectiveStyle.skinId),
+                  ink: _skinInk(t, effectiveStyle.skinId, isDark: useDarkSkin),
                   bpBrandText: isBoarding && isWide
                       ? (effectiveStyle.extras.trainNo.trim().isNotEmpty
                           ? '${effectiveStyle.extras.trainNo.trim()} · BOARDING PASS'
@@ -214,8 +228,8 @@ class TimeCardPreview extends StatelessWidget {
               child: CustomPaint(
                 painter: _StubTicketDecorPainter(
                   isWide: isWide,
-                  ink: _skinInk(t, effectiveStyle.skinId),
-                  border: _skinBorder(t, effectiveStyle.skinId),
+                  ink: _skinInk(t, effectiveStyle.skinId, isDark: useDarkSkin),
+                  border: _skinBorder(t, effectiveStyle.skinId, isDark: useDarkSkin),
                 ),
               ),
             ),
@@ -227,7 +241,7 @@ class TimeCardPreview extends StatelessWidget {
                 width: isWide ? 72 : 52,
                 height: 11,
                 decoration: BoxDecoration(
-                  color: _skinTape(t, effectiveStyle.skinId),
+                  color: _skinTape(t, effectiveStyle.skinId, isDark: useDarkSkin),
                   borderRadius: const BorderRadius.vertical(bottom: Radius.circular(6)),
                 ),
               ),
@@ -252,13 +266,6 @@ class TimeCardPreview extends StatelessWidget {
         ],
       ),
     );
-
-    if (isGlass) {
-      inner = BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-        child: inner,
-      );
-    }
 
     // 仅「手帐撕口票根」切割左右半圆撕口；「登机牌」仅在 67% 处切割上下小缺口。
     if (isBoarding && isWide) {
@@ -300,88 +307,58 @@ class TimeCardPreview extends StatelessWidget {
     );
   }
 
-  LinearGradient _skinGradient(PoopTokens t, String skinId) => switch (skinId) {
-        'rose' => const LinearGradient(colors: [Color(0xFFFFF4F2), Color(0xFFF8C9C9)], begin: Alignment.topLeft, end: Alignment.bottomRight),
-        'matcha' => const LinearGradient(colors: [Color(0xFFF4FAF4), Color(0xFFD4E7DA)], begin: Alignment.topLeft, end: Alignment.bottomRight),
-        'starry' => const LinearGradient(colors: [Color(0xFF162033), Color(0xFF2B3B5E)], begin: Alignment.topLeft, end: Alignment.bottomRight),
-        'glass' => const LinearGradient(colors: [Color(0xC8EEF5FB), Color(0xA8DCE8F3)], begin: Alignment.topLeft, end: Alignment.bottomRight),
-        'paper' => const LinearGradient(colors: [Color(0xFFFFFDF8), Color(0xFFF3E8D8)], begin: Alignment.topLeft, end: Alignment.bottomRight),
-        'ticket_vintage' => const LinearGradient(colors: [Color(0xFFFDEFF0), Color(0xFFF5D5D6)], begin: Alignment.topLeft, end: Alignment.bottomRight),
-        'ticket_modern' => const LinearGradient(colors: [Color(0xFFEBF7FE), Color(0xFFCBE9F8)], begin: Alignment.topLeft, end: Alignment.bottomRight),
-        'ticket_boarding' => const LinearGradient(colors: [Color(0xFFFFFFFF), Color(0xFFF2F7FC)], begin: Alignment.topLeft, end: Alignment.bottomRight),
-        'photo' => const LinearGradient(colors: [Color(0xFF8E5163), Color(0xFF2D3250)], begin: Alignment.topLeft, end: Alignment.bottomRight),
-        _ => LinearGradient(colors: [t.surface, t.paperDeep], begin: Alignment.topLeft, end: Alignment.bottomRight),
-      };
+  /// Flutter 预览侧解析皮肤色板：`material_you` 无法在非原生画布取壁纸色，平滑回退 `follow_app`。
+  TimeSkinPalette? _resolvePalette(String skinId, {required bool isDark}) {
+    if (skinId == 'follow_app' || skinId == 'material_you') return null;
+    return timeSkinPalette(skinId, isDark: isDark);
+  }
 
-  Color _skinBorder(PoopTokens t, String skinId) => switch (skinId) {
-        'rose' => const Color(0xFFF1B8B8),
-        'matcha' => const Color(0xFFC0DBC8),
-        'starry' => const Color(0xFF384D75),
-        'glass' => const Color(0xEEFFFFFF),
-        'paper' => const Color(0xFFE6D8C3),
-        'ticket_vintage' => const Color(0xFFE2B5B6),
-        'ticket_modern' => const Color(0xFF9ACCE6),
-        'ticket_boarding' => const Color(0xFFC8D9EB),
-        'photo' => Colors.white24,
-        _ => t.line,
-      };
+  LinearGradient _skinGradient(PoopTokens t, String skinId, {bool isDark = false}) {
+    final p = _resolvePalette(skinId, isDark: isDark);
+    if (p != null) {
+      return LinearGradient(
+        colors: [p.bgStart, p.bgEnd],
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+      );
+    }
+    return LinearGradient(
+      colors: [t.surface, t.paperDeep],
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+    );
+  }
 
-  Color _skinInk(PoopTokens t, String skinId) => switch (skinId) {
-        'starry' || 'photo' => Colors.white,
-        'rose' => const Color(0xFF451C24),
-        'matcha' => const Color(0xFF1E3527),
-        'paper' => const Color(0xFF2E2622),
-        'glass' => const Color(0xFF1E242D),
-        'ticket_vintage' => const Color(0xFF3B1815),
-        'ticket_modern' => const Color(0xFF10283B),
-        'ticket_boarding' => const Color(0xFF0D2238),
-        _ => t.ink,
-      };
+  Color _skinBorder(PoopTokens t, String skinId, {bool isDark = false}) {
+    return _resolvePalette(skinId, isDark: isDark)?.border ?? t.line;
+  }
 
-  Color _skinInk2(PoopTokens t, String skinId) => switch (skinId) {
-        'starry' => const Color(0xFFC4D1EA),
-        'photo' => const Color(0xF0FFF8F0),
-        'rose' => const Color(0xFF733A46),
-        'matcha' => const Color(0xFF3E5E49),
-        'paper' => const Color(0xFF635447),
-        'glass' => const Color(0xFF475161),
-        'ticket_vintage' => const Color(0xFF6E332C),
-        'ticket_modern' => const Color(0xFF2B4F6B),
-        'ticket_boarding' => const Color(0xFF3D5A78),
-        _ => t.ink2,
-      };
+  Color _skinInk(PoopTokens t, String skinId, {bool isDark = false}) {
+    return _resolvePalette(skinId, isDark: isDark)?.ink ?? t.ink;
+  }
 
-  Color _skinAccent(PoopTokens t, String skinId) => switch (skinId) {
-        'starry' => const Color(0xFFF4BE78),
-        'photo' => const Color(0xFFFFD093),
-        'rose' => const Color(0xFF942537),
-        'matcha' => const Color(0xFF2E6645),
-        'paper' => const Color(0xFF9A5219),
-        'glass' => const Color(0xFF2B5C7B),
-        'ticket_vintage' => const Color(0xFFA82820),
-        'ticket_modern' => const Color(0xFF125C94),
-        'ticket_boarding' => const Color(0xFF134B84),
-        _ => t.brandInk,
-      };
+  Color _skinInk2(PoopTokens t, String skinId, {bool isDark = false}) {
+    return _resolvePalette(skinId, isDark: isDark)?.ink2 ?? t.ink2;
+  }
 
-  Color _skinTape(PoopTokens t, String skinId) => switch (skinId) {
-        'rose' => const Color(0xCCF29DA9),
-        'matcha' => const Color(0xCC9BC4A8),
-        'starry' => const Color(0xBB5A73A6),
-        'glass' => const Color(0xBB82A4BE),
-        'photo' => const Color(0x99FFEBD0),
-        'paper' => const Color(0xD9E7C8A0),
-        _ => t.brandInk.withValues(alpha: 0.42),
-      };
+  Color _skinAccent(PoopTokens t, String skinId, {bool isDark = false}) {
+    return _resolvePalette(skinId, isDark: isDark)?.accent ?? t.brandInk;
+  }
+
+  Color _skinTape(PoopTokens t, String skinId, {bool isDark = false}) {
+    return _resolvePalette(skinId, isDark: isDark)?.tape ??
+        t.brandInk.withValues(alpha: 0.42);
+  }
 
   Widget _buildContent(
     PoopTokens t,
     TimeWidgetStyle s,
     TimeEntryComputation comp,
   ) {
-    final ink = _skinInk(t, s.skinId);
-    final ink2 = _skinInk2(t, s.skinId);
-    final accent = _skinAccent(t, s.skinId);
+    final useDarkSkin = s.extras.skinAutoDark && t.isDark;
+    final ink = _skinInk(t, s.skinId, isDark: useDarkSkin);
+    final ink2 = _skinInk2(t, s.skinId, isDark: useDarkSkin);
+    final accent = _skinAccent(t, s.skinId, isDark: useDarkSkin);
     return switch (s.template) {
       'ticket' => s.skinId == 'ticket_boarding'
           ? (isWide
@@ -901,17 +878,21 @@ class TimeCardPreview extends StatelessWidget {
             if (isBoarding) ...[
               const SizedBox(width: 18),
             ],
-            Text(
-              (isBoarding || hasRoute) ? serialText : '$serialText · $trainNo',
-              style: TextStyle(
-                fontSize: 10,
-                color: serialColor,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 0.5,
-                fontFeatures: const [FontFeature.tabularFigures()],
+            Expanded(
+              child: Text(
+                (isBoarding || hasRoute) ? serialText : '$serialText · $trainNo',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10,
+                  color: serialColor,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.5,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
               ),
             ),
-            const Spacer(),
+            const SizedBox(width: 6),
             if (!isVintage)
               Text(
                 gateText,
@@ -1199,7 +1180,10 @@ class TimeCardPreview extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(vertical: 5),
                   decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(99)),
                   alignment: Alignment.center,
-                  child: const Text('今天见面啦', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Colors.white)),
+                  child: Text(
+                    meetingActionLabel(comp),
+                    style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Colors.white),
+                  ),
                 ),
               ],
             ),
@@ -1968,17 +1952,36 @@ class _CroppedBgPhotoLayerState extends State<_CroppedBgPhotoLayer> {
   ImageStreamListener? _listener;
   ui.Image? _image;
 
+  int? _lastModifiedMs;
+
   @override
   void initState() {
     super.initState();
+    _captureStamp();
     _resolveImage();
+  }
+
+  void _captureStamp() {
+    try {
+      _lastModifiedMs = widget.file.lastModifiedSync().millisecondsSinceEpoch;
+    } catch (_) {
+      _lastModifiedMs = null;
+    }
   }
 
   @override
   void didUpdateWidget(covariant _CroppedBgPhotoLayer oldWidget) {
     super.didUpdateWidget(oldWidget);
+    int? nextMs;
+    try {
+      nextMs = widget.file.lastModifiedSync().millisecondsSinceEpoch;
+    } catch (_) {
+      nextMs = null;
+    }
     if (oldWidget.file.path != widget.file.path ||
-        oldWidget.decodeWidth != widget.decodeWidth) {
+        oldWidget.decodeWidth != widget.decodeWidth ||
+        nextMs != _lastModifiedMs) {
+      _lastModifiedMs = nextMs;
       _detachListener();
       _resolveImage();
     }

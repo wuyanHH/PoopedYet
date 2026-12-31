@@ -10,6 +10,7 @@ import '../domain/record_state.dart';
 import '../providers.dart';
 import '../state/calendar_data.dart';
 import '../state/calendar_view.dart';
+import '../state/data_refresh.dart';
 import '../state/settings.dart';
 import '../state/sync_state.dart';
 import '../theme/tokens.dart';
@@ -57,6 +58,7 @@ class HomePage extends ConsumerWidget {
       final entryId = notifier.pendingTimeEntryId;
       final autoPickPhoto = notifier.pendingAutoPickPhoto;
       final sourceWidgetId = notifier.pendingWidgetId;
+      final focusDay = notifier.pendingFocusDay;
       notifier.clear();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!context.mounted) return;
@@ -107,6 +109,11 @@ class HomePage extends ConsumerWidget {
               );
             }
           });
+        } else if (next == WidgetUiAction.openHistory) {
+          Navigator.of(context).popUntil((route) => route.isFirst);
+          Navigator.of(context).push(
+            smoothPageRoute(HistoryPage(focusDay: focusDay), instantPush: true),
+          );
         } else if (next == WidgetUiAction.openTimeJournal ||
             next == WidgetUiAction.confirmTimeMeeting) {
           Navigator.of(context).popUntil((route) => route.isFirst);
@@ -417,11 +424,9 @@ class _AppBar extends ConsumerWidget {
   }
 
   void _devRefresh(WidgetRef ref) {
-    ref.invalidate(monthBadgesProvider);
-    ref.invalidate(weekBadgesProvider);
-    ref.invalidate(dayRecordsProvider);
-    ref.invalidate(activePoopersProvider);
-    ref.invalidate(staleRecordsProvider);
+    // 演示数据会清空并重建全部记录/成员，必须失效全部依赖数据的 provider，
+    // 否则历史/统计/备注/时光手帐会显示陈旧数据（与 about_app_page 保持一致）。
+    invalidateAllRecordProviders(ref);
   }
 }
 

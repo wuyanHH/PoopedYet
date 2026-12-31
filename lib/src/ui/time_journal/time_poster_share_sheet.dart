@@ -125,14 +125,23 @@ class _TimePosterShareSheetState extends State<_TimePosterShareSheet> {
         as RenderRepaintBoundary?;
     if (boundary == null) return null;
     final image = await boundary.toImage(pixelRatio: 3.0);
-    final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+    final ByteData? byteData;
+    try {
+      byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+    } finally {
+      // 及时释放 3x 离屏 GPU 纹理，避免连续分享或保存到相册时显存堆积
+      image.dispose();
+    }
     if (byteData == null) return null;
     final dir = await getTemporaryDirectory();
-    // 清理历史临时海报 PNG，防止缓存目录持续堆积
+    // 严格按文件名 basename 前缀清理历史临时海报 PNG，防止误删含同子串的其它目录文件
     try {
       await for (final entity in dir.list()) {
-        if (entity is File && entity.path.contains('time_poster_') && entity.path.endsWith('.png')) {
-          await entity.delete();
+        if (entity is File) {
+          final name = entity.uri.pathSegments.last;
+          if (name.startsWith('time_poster_') && name.endsWith('.png')) {
+            await entity.delete();
+          }
         }
       }
     } catch (_) {}
@@ -218,6 +227,7 @@ class _TimePosterShareSheetState extends State<_TimePosterShareSheet> {
           Expanded(
             child: OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 side: BorderSide(color: t.brand),
                 foregroundColor: t.brandInk,
                 padding: const EdgeInsets.symmetric(vertical: 12),
@@ -232,6 +242,7 @@ class _TimePosterShareSheetState extends State<_TimePosterShareSheet> {
           Expanded(
             child: FilledButton.icon(
               style: FilledButton.styleFrom(
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 backgroundColor: t.brandFill,
                 foregroundColor: Colors.white,
                 padding: const EdgeInsets.symmetric(vertical: 12),
@@ -308,6 +319,33 @@ class _TimePosterShareSheetState extends State<_TimePosterShareSheet> {
                           end: Alignment.bottomRight,
                         ),
                       ),
+                      // 海报底纸固定为浅色暖米，因此强制用浅色令牌出图，防止深色模式 + skinAutoDark 配黑底卡片
+                      child: Theme(
+                        data: ThemeData.light().copyWith(
+                          extensions: const [PoopTokens.light],
+                        ),
+                        child: NativeTimeWidgetPreview(
+                          slotKey: 'poster_stage',
+                          entry: widget.entry,
+                          style: style,
+                          linkedPoopers: widget.linkedPoopers,
+                          bgFile: _bgFile,
+                          isWide: style.template != 'journal',
+                          // 宽卡严格对齐原生 316:152 比例，消除 ~1px 阴影细缝
+                          width: style.template != 'journal' ? 286 : 176,
+                          height: style.template != 'journal' ? 138 : 176,
+                          showConfigButton: false,
+                          scale: 3.0,
+                          deferDuringRouteTransition: false,
+                          readyNotifier: _cardReady,
+                        ),
+                      ),
+                    )
+                  else
+                    Theme(
+                      data: ThemeData.light().copyWith(
+                        extensions: const [PoopTokens.light],
+                      ),
                       child: NativeTimeWidgetPreview(
                         slotKey: 'poster_stage',
                         entry: widget.entry,
@@ -315,27 +353,13 @@ class _TimePosterShareSheetState extends State<_TimePosterShareSheet> {
                         linkedPoopers: widget.linkedPoopers,
                         bgFile: _bgFile,
                         isWide: style.template != 'journal',
-                        // 宽卡严格对齐原生 316:152 比例，消除 ~1px 阴影细缝
-                        width: style.template != 'journal' ? 286 : 176,
-                        height: style.template != 'journal' ? 138 : 176,
+                        width: style.template != 'journal' ? 306 : 186,
+                        height: style.template != 'journal' ? 147 : 186,
                         showConfigButton: false,
                         scale: 3.0,
+                        deferDuringRouteTransition: false,
                         readyNotifier: _cardReady,
                       ),
-                    )
-                  else
-                    NativeTimeWidgetPreview(
-                      slotKey: 'poster_stage',
-                      entry: widget.entry,
-                      style: style,
-                      linkedPoopers: widget.linkedPoopers,
-                      bgFile: _bgFile,
-                      isWide: style.template != 'journal',
-                      width: style.template != 'journal' ? 306 : 186,
-                      height: style.template != 'journal' ? 147 : 186,
-                      showConfigButton: false,
-                      scale: 3.0,
-                      readyNotifier: _cardReady,
                     ),
                   if (extras.note.trim().isNotEmpty) ...[
                     const SizedBox(height: 16),

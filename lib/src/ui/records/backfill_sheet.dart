@@ -18,6 +18,7 @@ import '../../theme/tokens.dart';
 import '../../widget/widget_snapshot_service.dart';
 import '../widgets/app_notice.dart';
 import '../widgets/poop_button_icon.dart';
+import '../widgets/poop_date_bounds.dart';
 import '../widgets/poop_date_picker_sheet.dart';
 import '../widgets/pooper_picker.dart';
 import '../widgets/sheet_shell.dart';
@@ -352,15 +353,18 @@ class _BackfillSheetState extends ConsumerState<BackfillSheet> {
 
   bool get _canSave => _pooperId != null && !_saving;
 
-  Future<void> _pickDay() async {
+  /// 补录页统一的日期边界：近 5 年 ~ 现在（禁止补到未来）。
+  /// 一级「补到哪一天」与二级时间选择器共用同一份边界，避免二级「换日期」绕过限制。
+  PoopDateBounds _dateBounds() {
     final now = DateTime.now();
-    final first = DateTime(now.year - 5);
-    final last = now;
+    return PoopDateBounds(first: DateTime(now.year - 5), last: now);
+  }
+
+  Future<void> _pickDay() async {
     final picked = await showPoopDatePickerSheet(
       context,
       initialDate: _day,
-      firstDate: first,
-      lastDate: last,
+      bounds: _dateBounds(),
       title: '补到哪一天',
     );
     if (picked == null || !mounted) return;
@@ -380,6 +384,7 @@ class _BackfillSheetState extends ConsumerState<BackfillSheet> {
     final at = await pickDateTime(
       context,
       initial: isStart ? _start : (_end ?? _start.add(const Duration(minutes: 10))),
+      bounds: _dateBounds(),
       baseStartTime: isStart ? null : _start,
     );
     if (at == null || !mounted) return;
@@ -433,23 +438,26 @@ class _BackfillSheetState extends ConsumerState<BackfillSheet> {
       final db = ref.read(databaseProvider);
       final cleanStart = toMinutePrecision(_start);
       final cleanEnd = _end == null ? null : toMinutePrecision(_end!);
-      final rec = await db.addHistoricalRecord(
-        pooperId: id,
-        startedAt: cleanStart,
-        endedAt: cleanEnd,
-        endUnknown: cleanEnd == null,
-        bristolType: _bristolType,
-      );
-      // 先写入排便主题（批量插入过程中跳过逐条小组件推流，全部完成后统一推送一次）
-      for (final topic in _selectedTopics) {
-        await db.addNote(rec.id, topic, syncWidget: false);
-        await db.bumpNoteTemplate(topic);
-      }
-      // 再写入具体的自定义文字备注
-      for (final n in _pendingNotes) {
-        await db.addNote(rec.id, n, syncWidget: false);
-        await db.bumpNoteTemplate(n);
-      }
+      // 将记录与全部备注包入同一事务，避免中途写备注失败后重试产生重复主记录（B10）
+      await db.transaction(() async {
+        final rec = await db.addHistoricalRecord(
+          pooperId: id,
+          startedAt: cleanStart,
+          endedAt: cleanEnd,
+          endUnknown: cleanEnd == null,
+          bristolType: _bristolType,
+        );
+        // 先写入排便主题（批量插入过程中跳过逐条小组件推流，全部完成后统一推送一次）
+        for (final topic in _selectedTopics) {
+          await db.addNote(rec.id, topic, syncWidget: false);
+          await db.bumpNoteTemplate(topic);
+        }
+        // 再写入具体的自定义文字备注
+        for (final n in _pendingNotes) {
+          await db.addNote(rec.id, n, syncWidget: false);
+          await db.bumpNoteTemplate(n);
+        }
+      });
       if (!mounted) return;
       final container = ProviderScope.containerOf(context, listen: false);
       showAppNotice(

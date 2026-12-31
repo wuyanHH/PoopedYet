@@ -9,7 +9,6 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../../data/database.dart';
 import '../../data/pooper_actions.dart';
 import '../../providers.dart';
-import '../../state/calendar_data.dart';
 import '../../state/data_refresh.dart';
 import '../../state/sync_state.dart';
 import '../../theme/pooper_icons.dart';
@@ -136,7 +135,7 @@ class _PooperEditPageState extends ConsumerState<PooperEditPage> {
               icon: Icon(
                 LucideIcons.star,
                 size: 20,
-                color: _makeDefault ? const Color(0xFFF59E0B) : t.ink4,
+                color: _makeDefault ? t.pending : t.ink4,
               ),
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints.tightFor(width: 36, height: 36),
@@ -630,8 +629,6 @@ class _PooperEditPageState extends ConsumerState<PooperEditPage> {
           unawaited(() async {
             await db.unarchivePooper(p.id);
             invalidateAllRecordProviders(container);
-            container.invalidate(allPoopersProvider);
-            container.invalidate(activePoopersProvider);
             container
                 .read(autoSyncCoordinatorProvider)
                 .requestImmediatePush('撤销归档成员');
@@ -684,8 +681,6 @@ class _PooperEditPageState extends ConsumerState<PooperEditPage> {
           unawaited(() async {
             await db.restorePooper(backup);
             invalidateAllRecordProviders(container);
-            container.invalidate(allPoopersProvider);
-            container.invalidate(activePoopersProvider);
             container
                 .read(autoSyncCoordinatorProvider)
                 .requestImmediatePush('撤销删除成员');
@@ -754,11 +749,7 @@ class _PooperEditPageState extends ConsumerState<PooperEditPage> {
   }
 
   static void _refresh(WidgetRef ref) {
-    ref.invalidate(allPoopersProvider);
-    ref.invalidate(activePoopersProvider);
-    ref.invalidate(monthBadgesProvider);
-    ref.invalidate(weekBadgesProvider);
-    ref.invalidate(dayRecordsProvider);
+    invalidateScopes(ref.invalidate, kPooperChangeScopes);
   }
 }
 
@@ -813,11 +804,11 @@ class _IconTileState extends State<_IconTile> {
                 width: 1.5,
               ),
               boxShadow: selected
-                  ? const [
+                  ? [
                       BoxShadow(
-                        color: Color(0x24A85F29),
+                        color: t.brandFill.withValues(alpha: 0.16),
                         blurRadius: 6,
-                        offset: Offset(0, 2),
+                        offset: const Offset(0, 2),
                       ),
                     ]
                   : null,

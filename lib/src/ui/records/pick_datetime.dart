@@ -5,25 +5,41 @@ import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../calendar/calendar_math.dart';
+import '../../core/format.dart';
 import '../../theme/tokens.dart';
+import '../widgets/poop_date_bounds.dart';
 import '../widgets/poop_date_picker_sheet.dart';
 import '../widgets/sheet_shell.dart';
 
 /// 弹出符合暖奶油手账焦糖美学的高颜值一体化时间选择器。
+///
+/// 推荐通过 [bounds] 全链路透传日期边界（如 [PoopDateBounds.history]）；
+/// 若同时省略 [bounds] 与 [firstDate]/[lastDate]，回退至 [PoopDateBounds.recent]。
+///
+/// 若只给出 [firstDate]/[lastDate] 其中一端，缺失的一端取 [PoopDateBounds.history] 的对应端
+/// （1900-01-01 / 2100-12-31），而不是静默回落到「近 5 年 / 未来 2 年」，
+/// 防止二级弹窗悄悄收窄调用方想要的范围（AGENTS.md §2 边界透传铁律）。
 Future<DateTime?> pickDateTime(
   BuildContext context, {
   required DateTime initial,
+  PoopDateBounds? bounds,
   DateTime? firstDate,
   DateTime? lastDate,
   DateTime? baseStartTime,
   VoidCallback? onClear,
 }) {
+  final effectiveBounds = bounds?.normalize() ??
+      ((firstDate != null || lastDate != null)
+          ? PoopDateBounds(
+              first: firstDate ?? PoopDateBounds.history.first,
+              last: lastDate ?? PoopDateBounds.history.last,
+            ).normalize()
+          : null);
   return showPoopSheet<DateTime>(
     context,
     builder: (_) => _CustomDateTimePickerSheet(
       initial: initial,
-      firstDate: firstDate,
-      lastDate: lastDate,
+      bounds: effectiveBounds,
       baseStartTime: baseStartTime,
       onClear: onClear,
     ),
@@ -33,15 +49,13 @@ Future<DateTime?> pickDateTime(
 class _CustomDateTimePickerSheet extends StatefulWidget {
   const _CustomDateTimePickerSheet({
     required this.initial,
-    this.firstDate,
-    this.lastDate,
+    this.bounds,
     this.baseStartTime,
     this.onClear,
   });
 
   final DateTime initial;
-  final DateTime? firstDate;
-  final DateTime? lastDate;
+  final PoopDateBounds? bounds;
   final DateTime? baseStartTime;
   final VoidCallback? onClear;
 
@@ -107,11 +121,26 @@ class _CustomDateTimePickerSheetState
     HapticFeedback.selectionClick();
   }
 
+  /// 目标日期是否允许落入（跨零点加减分钟 / 快捷加时后的日期）。
+  ///
+  /// - 和当前已选日相同一律允许：编辑一条早于边界的旧记录时必须能只改时分；
+  /// - 否则必须落在 [PoopDateBounds] 内，避免「-5 分钟 / +1 小时」把补录悄悄推到未来。
+  bool _dayAllowed(DateTime day) {
+    if (day == _selectedDay) return true;
+    final b = widget.bounds?.normalize();
+    if (b == null) return true;
+    return !day.isBefore(b.first) && !day.isAfter(b.last);
+  }
+
   void _applyBaseOffset(int minutes) {
     final base = widget.baseStartTime;
     if (base == null) return;
     final target = base.add(Duration(minutes: minutes));
     final targetDay = DateTime(target.year, target.month, target.day);
+    if (!_dayAllowed(targetDay)) {
+      HapticFeedback.heavyImpact();
+      return;
+    }
     if (targetDay != _selectedDay) {
       setState(() => _selectedDay = targetDay);
     }
@@ -128,6 +157,10 @@ class _CustomDateTimePickerSheetState
     ).add(Duration(minutes: delta));
     // 若跨零点加减（如 00:03 点 -5 分钟），同步更新 _selectedDay，避免跳回当天 23:58 变未来时间
     final targetDay = DateTime(dt.year, dt.month, dt.day);
+    if (!_dayAllowed(targetDay)) {
+      HapticFeedback.heavyImpact();
+      return;
+    }
     if (targetDay != _selectedDay) {
       setState(() => _selectedDay = targetDay);
     }
@@ -135,14 +168,11 @@ class _CustomDateTimePickerSheetState
   }
 
   Future<void> _changeDate() async {
-    final now = DateTime.now();
-    final first = widget.firstDate ?? DateTime(now.year - 5);
-    final last = widget.lastDate ?? DateTime(now.year + 2, 12, 31);
+    final effectiveBounds = widget.bounds ?? PoopDateBounds.recent();
     final picked = await showPoopDatePickerSheet(
       context,
       initialDate: _selectedDay,
-      firstDate: first,
-      lastDate: last,
+      bounds: effectiveBounds,
       title: '选择记录所属日期',
     );
     if (picked != null && mounted) {
@@ -328,7 +358,7 @@ class _CustomDateTimePickerSheetState
                               final isSelected = i == _selectedHour;
                               return Center(
                                 child: Text(
-                                  i.toString().padLeft(2, '0'),
+                                  pad2(i),
                                   style: TextStyle(
                                     fontSize: isSelected ? 24 : 16,
                                     fontWeight: isSelected
@@ -363,7 +393,7 @@ class _CustomDateTimePickerSheetState
                               final isSelected = i == _selectedMinute;
                               return Center(
                                 child: Text(
-                                  i.toString().padLeft(2, '0'),
+                                  pad2(i),
                                   style: TextStyle(
                                     fontSize: isSelected ? 24 : 16,
                                     fontWeight: isSelected

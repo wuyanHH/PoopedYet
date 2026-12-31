@@ -5,11 +5,13 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../calendar/calendar_math.dart';
 import '../../calendar/lunar_calendar.dart';
+import '../../core/format.dart';
 import '../../state/calendar_view.dart';
 import '../../state/settings.dart';
 import '../../theme/tokens.dart';
 import '../calendar/calendar_grid.dart';
 import '../calendar/year_month_picker.dart';
+import 'poop_date_bounds.dart';
 import 'rolling_number_text.dart';
 import 'settings_widgets.dart';
 import 'sheet_shell.dart';
@@ -42,23 +44,17 @@ String formatPoopDateRangeSummary(DateTime? from, DateTime? to) {
   return '${start.year}年${start.month}月${start.day}日 – ${end.year}年${end.month}月${end.day}日 · 共 $days 天';
 }
 
-/// 将日期归一化到当天零点并钳制到 `[first, last]` 区间内。
-DateTime _clampDay(DateTime value, DateTime first, DateTime last) {
-  final day = startOfDay(value);
-  if (day.isBefore(first)) return first;
-  if (day.isAfter(last)) return last;
-  return day;
-}
-
-/// 归一化起止边界并确保 `first <= last`。
-({DateTime first, DateTime last}) _normalizeBounds(
-  DateTime firstDate,
-  DateTime lastDate,
-) {
-  final f = startOfDay(firstDate);
-  final l = startOfDay(lastDate);
-  if (f.isAfter(l)) return (first: l, last: f);
-  return (first: f, last: l);
+/// 解析有效日期边界：优先使用 [bounds]，否则回退兼容参数 [firstDate]/[lastDate]。
+PoopDateBounds _resolveBounds({
+  PoopDateBounds? bounds,
+  DateTime? firstDate,
+  DateTime? lastDate,
+}) {
+  if (bounds != null) return bounds.normalize();
+  if (firstDate == null || lastDate == null) {
+    throw ArgumentError('必须提供 bounds，或同时提供 firstDate 与 lastDate');
+  }
+  return PoopDateBounds(first: firstDate, last: lastDate).normalize();
 }
 
 /// 单日日期选择弹窗的完整返回结果（携带用户确认时的历法模式与精确农历日期）。
@@ -85,8 +81,9 @@ class PoopDatePickResult {
 Future<PoopDatePickResult?> showPoopDatePickerWithCalendar(
   BuildContext context, {
   required DateTime initialDate,
-  required DateTime firstDate,
-  required DateTime lastDate,
+  PoopDateBounds? bounds,
+  DateTime? firstDate,
+  DateTime? lastDate,
   bool initialIsLunar = false,
   LunarDate? initialLunar,
   bool allowLunar = true,
@@ -94,8 +91,12 @@ Future<PoopDatePickResult?> showPoopDatePickerWithCalendar(
   String? subtitle,
   String confirmLabel = '确定',
 }) {
-  final bounds = _normalizeBounds(firstDate, lastDate);
-  final clamped = _clampDay(initialDate, bounds.first, bounds.last);
+  final effectiveBounds = _resolveBounds(
+    bounds: bounds,
+    firstDate: firstDate,
+    lastDate: lastDate,
+  );
+  final clamped = effectiveBounds.clampDay(initialDate);
   return showPoopSheet<PoopDatePickResult>(
     context,
     builder: (_) => _PoopDatePickerSheet(
@@ -103,8 +104,8 @@ Future<PoopDatePickResult?> showPoopDatePickerWithCalendar(
       title: title,
       subtitle: subtitle,
       confirmLabel: confirmLabel,
-      firstDate: bounds.first,
-      lastDate: bounds.last,
+      firstDate: effectiveBounds.first,
+      lastDate: effectiveBounds.last,
       initialStart: clamped,
       initialEnd: clamped,
       allowLunar: allowLunar,
@@ -120,8 +121,9 @@ Future<PoopDatePickResult?> showPoopDatePickerWithCalendar(
 Future<DateTime?> showPoopDatePickerSheet(
   BuildContext context, {
   required DateTime initialDate,
-  required DateTime firstDate,
-  required DateTime lastDate,
+  PoopDateBounds? bounds,
+  DateTime? firstDate,
+  DateTime? lastDate,
   bool allowLunar = true,
   bool initialIsLunar = false,
   LunarDate? initialLunar,
@@ -132,6 +134,7 @@ Future<DateTime?> showPoopDatePickerSheet(
   final result = await showPoopDatePickerWithCalendar(
     context,
     initialDate: initialDate,
+    bounds: bounds,
     firstDate: firstDate,
     lastDate: lastDate,
     allowLunar: allowLunar,
@@ -150,18 +153,23 @@ Future<DateTime?> showPoopDatePickerSheet(
 Future<DateTimeRange?> showPoopDateRangePickerSheet(
   BuildContext context, {
   DateTimeRange? initialRange,
-  required DateTime firstDate,
-  required DateTime lastDate,
+  PoopDateBounds? bounds,
+  DateTime? firstDate,
+  DateTime? lastDate,
   String title = '选择日期区间',
   String confirmLabel = '确定',
   VoidCallback? onClear,
 }) {
-  final bounds = _normalizeBounds(firstDate, lastDate);
+  final effectiveBounds = _resolveBounds(
+    bounds: bounds,
+    firstDate: firstDate,
+    lastDate: lastDate,
+  );
   DateTime? initStart;
   DateTime? initEnd;
   if (initialRange != null) {
-    final s = _clampDay(initialRange.start, bounds.first, bounds.last);
-    final e = _clampDay(initialRange.end, bounds.first, bounds.last);
+    final s = effectiveBounds.clampDay(initialRange.start);
+    final e = effectiveBounds.clampDay(initialRange.end);
     if (s.isAfter(e)) {
       initStart = e;
       initEnd = s;
@@ -176,8 +184,8 @@ Future<DateTimeRange?> showPoopDateRangePickerSheet(
       isRange: true,
       title: title,
       confirmLabel: confirmLabel,
-      firstDate: bounds.first,
-      lastDate: bounds.last,
+      firstDate: effectiveBounds.first,
+      lastDate: effectiveBounds.last,
       initialStart: initStart,
       initialEnd: initEnd,
       allowLunar: false,
@@ -250,6 +258,13 @@ class _PoopDatePickerSheetState extends ConsumerState<_PoopDatePickerSheet> {
   late int _lunarDay;
   late bool _lunarIsLeap;
 
+  /// 用户是否真正在农历滚轮上做过改动。
+  ///
+  /// 农历编码表起点为 1900-01-31，更早的公历日（如 1900-01-15）换算农历会被钳位到
+  /// 1900 正月初一；若切回公历/确认时直接用农历反推，会把 1900-01-15 静默改成 1900-01-31。
+  /// 因此在用户未动过滚轮时，一律以内部保存的原公历值 [_start] 为准，不被农历钳位值覆盖。
+  bool _lunarDirty = false;
+
   @override
   void initState() {
     super.initState();
@@ -270,8 +285,8 @@ class _PoopDatePickerSheetState extends ConsumerState<_PoopDatePickerSheet> {
     _isLunarMode =
         !widget.isRange && widget.allowLunar && widget.initialIsLunar;
 
-    final anchor =
-        _start ?? _clampDay(DateTime.now(), widget.firstDate, widget.lastDate);
+    final bounds = PoopDateBounds(first: widget.firstDate, last: widget.lastDate);
+    final anchor = _start ?? bounds.clampDay(DateTime.now());
     if (!widget.isRange && widget.initialIsLunar && widget.initialLunar != null) {
       final candidate = widget.initialLunar!;
       final solar = lunarToSolar(
@@ -311,10 +326,15 @@ class _PoopDatePickerSheetState extends ConsumerState<_PoopDatePickerSheet> {
     _lunarMonth = l.month;
     _lunarDay = l.day;
     _lunarIsLeap = l.isLeap;
+    // 农历字段由公历派生，此刻与公历值同源，视为「未被用户改动」
+    _lunarDirty = false;
   }
 
   /// 计算当前农历字段对应的公历日（未越界时返回公历零点，越界或无效时返回 null）。
+  ///
+  /// 用户未动过农历滚轮时直接返回原公历值（保护 1900-01-01 ~ 01-30 等早于农历表起点的日期）。
   DateTime? _currentLunarSolarInBounds() {
+    if (!_lunarDirty && _start != null) return _start;
     final solar = lunarToSolar(
       _lunarYear,
       _lunarMonth,
@@ -333,9 +353,9 @@ class _PoopDatePickerSheetState extends ConsumerState<_PoopDatePickerSheet> {
     if (toLunar == _isLunarMode) return;
     HapticFeedback.selectionClick();
 
+    final bounds = PoopDateBounds(first: widget.firstDate, last: widget.lastDate);
     if (toLunar) {
-      final base = _start ??
-          _clampDay(DateTime.now(), widget.firstDate, widget.lastDate);
+      final base = _start ?? bounds.clampDay(DateTime.now());
       setState(() {
         _syncLunarFromSolar(base);
         _isLunarMode = true;
@@ -343,19 +363,18 @@ class _PoopDatePickerSheetState extends ConsumerState<_PoopDatePickerSheet> {
       return;
     }
 
-    // 切回公历：将当前农历换算为合法区间内的公历日，并重建 PageController 对齐目标月
-    final converted = lunarToSolar(
-      _lunarYear,
-      _lunarMonth,
-      lunarDay: _lunarDay,
-      isLeap: _lunarIsLeap,
-    );
-    final resolvedSolar = _clampDay(
-      converted ??
-          _start ??
-          _clampDay(DateTime.now(), widget.firstDate, widget.lastDate),
-      widget.firstDate,
-      widget.lastDate,
+    // 切回公历：将当前农历换算为合法区间内的公历日，并重建 PageController 对齐目标月；
+    // 用户未动过滚轮时保持原公历值，避免早于农历表起点的日期被改写为 1900-01-31。
+    final converted = (!_lunarDirty && _start != null)
+        ? _start
+        : lunarToSolar(
+            _lunarYear,
+            _lunarMonth,
+            lunarDay: _lunarDay,
+            isLeap: _lunarIsLeap,
+          );
+    final resolvedSolar = bounds.clampDay(
+      converted ?? _start ?? bounds.clampDay(DateTime.now()),
     );
     final targetPage =
         _pageIndexOf(DateTime(resolvedSolar.year, resolvedSolar.month))
@@ -414,8 +433,7 @@ class _PoopDatePickerSheetState extends ConsumerState<_PoopDatePickerSheet> {
     final picked = await showYearMonthPickerSheet(
       context,
       current: _visibleMonth,
-      minYear: widget.firstDate.year,
-      maxYear: widget.lastDate.year,
+      bounds: PoopDateBounds(first: widget.firstDate, last: widget.lastDate),
     );
     if (picked == null || !mounted) return;
     final targetIndex = _pageIndexOf(DateTime(picked.year, picked.month));
@@ -465,12 +483,19 @@ class _PoopDatePickerSheetState extends ConsumerState<_PoopDatePickerSheet> {
     if (!widget.isRange) {
       if (widget.subtitle != null) return widget.subtitle!;
       if (_isLunarMode) {
-        final solar = lunarToSolar(
-          _lunarYear,
-          _lunarMonth,
-          lunarDay: _lunarDay,
-          isLeap: _lunarIsLeap,
-        );
+        final solar = _currentLunarSolarInBounds() ??
+            lunarToSolar(
+              _lunarYear,
+              _lunarMonth,
+              lunarDay: _lunarDay,
+              isLeap: _lunarIsLeap,
+            );
+        // 早于农历表起点且未被改动：不展示被钳位的失真农历文案，仅显示公历
+        if (!_lunarDirty &&
+            solar != null &&
+            solar.isBefore(DateTime(1900, 1, 31))) {
+          return '${solar.year}年${solar.month}月${solar.day}日 · 早于农历表起点（1900-01-31）';
+        }
         final lunarText =
             '农历 $_lunarYear年${LunarDate.monthLabel(_lunarMonth, isLeap: _lunarIsLeap)}${LunarDate.dayLabel(_lunarDay)}';
         if (solar == null) return lunarText;
@@ -637,6 +662,7 @@ class _PoopDatePickerSheetState extends ConsumerState<_PoopDatePickerSheet> {
                         required bool isLeap,
                       }) {
                         setState(() {
+                          _lunarDirty = true;
                           _lunarYear = year;
                           _lunarMonth = month;
                           _lunarDay = day;
@@ -1321,7 +1347,7 @@ class _LunarWheelPickerState extends State<_LunarWheelPicker> {
     final solarSummary = solar == null
         ? '当前农历日期无法换算为有效公历'
         : (isOutOfBounds
-            ? '对应公历 ${solar.year}-${solar.month.toString().padLeft(2, '0')}-${solar.day.toString().padLeft(2, '0')} 超出可选范围'
+            ? '对应公历 ${formatYmd(solar)} 超出可选范围'
             : '对应公历：${solar.year}年${solar.month}月${solar.day}日 · 周${weekdayCn(solar)}');
 
     return Column(

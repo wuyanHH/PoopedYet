@@ -171,8 +171,6 @@ class PooperListPage extends ConsumerWidget {
           unawaited(() async {
             await db.restorePooper(backup);
             invalidateAllRecordProviders(container);
-            container.invalidate(allPoopersProvider);
-            container.invalidate(activePoopersProvider);
             container
                 .read(autoSyncCoordinatorProvider)
                 .requestImmediatePush('撤销删除成员');
@@ -191,11 +189,7 @@ class PooperListPage extends ConsumerWidget {
   }
 
   static void _refresh(WidgetRef ref) {
-    ref.invalidate(allPoopersProvider);
-    ref.invalidate(activePoopersProvider);
-    ref.invalidate(monthBadgesProvider);
-    ref.invalidate(weekBadgesProvider);
-    ref.invalidate(dayRecordsProvider);
+    invalidateScopes(ref.invalidate, kPooperChangeScopes);
   }
 
   static Future<void> _openEdit(

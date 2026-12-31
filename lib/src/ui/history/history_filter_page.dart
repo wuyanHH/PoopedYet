@@ -9,6 +9,7 @@ import '../../state/calendar_data.dart';
 import '../../state/history.dart';
 import '../../state/settings.dart';
 import '../../theme/tokens.dart';
+import '../widgets/poop_date_bounds.dart';
 import '../widgets/poop_date_picker_sheet.dart';
 import '../widgets/pooper_avatar.dart';
 import '../widgets/settings_widgets.dart';
@@ -668,8 +669,7 @@ class _DateRangeRow extends StatelessWidget {
         final picked = await showPoopDateRangePickerSheet(
           context,
           initialRange: initialRange,
-          firstDate: first,
-          lastDate: last,
+          bounds: PoopDateBounds(first: first, last: last),
           title: '选择日期区间',
           onClear: hasValue ? onClear : null,
         );

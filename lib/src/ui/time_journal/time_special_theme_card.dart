@@ -62,7 +62,7 @@ class TimeSpecialThemeCard extends StatelessWidget {
       'love_vinyl' => _buildLoveVinyl(),
       'journal_calendar' => _buildJournalCalendar(),
       'milestone_odometer' => _buildMilestoneOdometer(),
-      _ => const SizedBox.shrink(),
+      _ => _buildNativeOnlyFallback(),
     };
     return Container(
       width: width,
@@ -84,13 +84,97 @@ class TimeSpecialThemeCard extends StatelessWidget {
     );
   }
 
+  /// 决策 A：新增专属艺术皮肤仅在 Android 原生 Canvas 精细绘制，
+  /// 非 Android / 测试环境降级为所属色板渐变 + 主题水印标签。
+  Widget _buildNativeOnlyFallback() {
+    final p = timeSkinPalette(style.skinId) ?? kSkinJournalCalendarLightPalette;
+    final skinName = timeSkinLabel(style.skinId, short: true);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [p.bgStart, p.bgEnd],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        border: Border.all(color: p.border, width: 1.2),
+        borderRadius: BorderRadius.circular(24),
+      ),
+      child: Padding(
+        padding: EdgeInsets.all(isLarge ? 20 : 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    entry.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: isLarge ? 16 : 13,
+                      fontWeight: FontWeight.w800,
+                      color: p.ink,
+                    ),
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: p.accentSoft,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                  child: Text(
+                    skinName,
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      color: p.accent,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Text(
+                  '${comp.primaryDays}',
+                  style: _display(isLarge ? 56 : (isWide ? 42 : 38), p.ink),
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  '天',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: p.accent,
+                  ),
+                ),
+              ],
+            ),
+            Text(
+              comp.directionLabel,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11, color: p.ink2),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   // ═══════════════════════════════════════════════════════════════════════════
   // 1. 相恋时光 · 情书邮戳（love_letter）
   // ═══════════════════════════════════════════════════════════════════════════
   Widget _buildLoveLetter() {
-    const ink = Color(0xFF34221D);
-    const ink2 = Color(0xFF7E6256);
-    const accent = Color(0xFFA83832);
+    const p = kSkinLoveLetterLightPalette;
+    final ink = p.ink;
+    final ink2 = p.ink2;
+    final accent = p.accent;
     final hasMilestone = (comp.nextMilestoneTarget ?? 0) > 0;
     final prog = (comp.nextMilestoneProgress ?? 0.0).clamp(0.0, 1.0);
     final pct = '${(prog * 100).toStringAsFixed(1)}%';
@@ -98,11 +182,11 @@ class TimeSpecialThemeCard extends StatelessWidget {
 
     return Stack(
       children: [
-        const Positioned.fill(
+        Positioned.fill(
           child: DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
-                colors: [Color(0xFFFDF8EF), Color(0xFFF5E8D4)],
+                colors: [p.bgStart, p.bgEnd],
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
               ),
@@ -127,7 +211,7 @@ class TimeSpecialThemeCard extends StatelessWidget {
               children: [
                 _avatarRow(size: 32, heartSize: 13, heartColor: accent),
                 const SizedBox(height: 5),
-                Text(entry.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: ink)),
+                Text(entry.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: ink)),
                 Expanded(
                   child: Align(
                     alignment: Alignment.centerLeft,
@@ -137,16 +221,16 @@ class TimeSpecialThemeCard extends StatelessWidget {
                       children: [
                         Text('${comp.primaryDays}', style: _display(42, ink)),
                         const SizedBox(width: 3),
-                        const Text('天', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: accent)),
+                        Text('天', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: accent)),
                       ],
                     ),
                   ),
                 ),
                 Divider(height: 8, thickness: 0.8, color: accent.withValues(alpha: 0.25)),
                 if (_subLine.isNotEmpty)
-                  Text(_subLine, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 10, color: ink2)),
+                  Text(_subLine, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10, color: ink2)),
                 if (hasMilestone)
-                  Text('距 ${comp.nextMilestoneTarget} 天还剩 ${comp.nextMilestoneLeft} 天', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 9.8, fontWeight: FontWeight.w700, color: accent)),
+                  Text('距 ${comp.nextMilestoneTarget} 天还剩 ${comp.nextMilestoneLeft} 天', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 9.8, fontWeight: FontWeight.w700, color: accent)),
               ],
             ),
           )
@@ -161,7 +245,7 @@ class TimeSpecialThemeCard extends StatelessWidget {
                     _avatarRow(size: 34, heartSize: 13, heartColor: accent),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: Text(entry.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: ink)),
+                      child: Text(entry.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: ink)),
                     ),
                     Container(
                       margin: const EdgeInsets.only(right: 40),
@@ -171,7 +255,7 @@ class TimeSpecialThemeCard extends StatelessWidget {
                         borderRadius: BorderRadius.circular(99),
                         border: Border.all(color: accent.withValues(alpha: 0.45), width: 0.8),
                       ),
-                      child: Text(entry.anchorDate, style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w700, color: accent, fontFamily: 'monospace')),
+                      child: Text(entry.anchorDate, style: TextStyle(fontSize: 9, fontWeight: FontWeight.w700, color: accent, fontFamily: 'monospace')),
                     ),
                   ],
                 ),
@@ -183,19 +267,24 @@ class TimeSpecialThemeCard extends StatelessWidget {
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.baseline,
-                              textBaseline: TextBaseline.alphabetic,
-                              children: [
-                                Text(comp.directionLabel, style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: accent)),
-                                const SizedBox(width: 4),
-                                Text('${comp.primaryDays}', style: _display(40, ink)),
-                                const SizedBox(width: 3),
-                                const Text('天', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: accent)),
-                              ],
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.baseline,
+                                textBaseline: TextBaseline.alphabetic,
+                                children: [
+                                  Text(comp.directionLabel, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: accent)),
+                                  const SizedBox(width: 4),
+                                  Text('${comp.primaryDays}', style: _display(40, ink)),
+                                  const SizedBox(width: 3),
+                                  Text('天', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: accent)),
+                                ],
+                              ),
                             ),
                             if (_subLine.isNotEmpty)
-                              Text(_subLine, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 10, color: ink2)),
+                              Text(_subLine, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10, color: ink2)),
                           ],
                         ),
                       ),
@@ -210,11 +299,11 @@ class TimeSpecialThemeCard extends StatelessWidget {
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(hasMilestone ? '下个里程碑 · ${comp.nextMilestoneTarget}天' : '目标日期', style: const TextStyle(fontSize: 8.8, color: ink2)),
+                              Text(hasMilestone ? '下个里程碑 · ${comp.nextMilestoneTarget}天' : '目标日期', style: TextStyle(fontSize: 8.8, color: ink2)),
                               const SizedBox(height: 1),
                               Text(
                                 hasMilestone ? '还剩 ${comp.nextMilestoneLeft} 天' : formatIsoDate(comp.targetDate!),
-                                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: accent),
+                                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: accent),
                               ),
                             ],
                           ),
@@ -231,9 +320,9 @@ class TimeSpecialThemeCard extends StatelessWidget {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text('距 ${comp.nextMilestoneTarget} 天 · $pct', style: const TextStyle(fontSize: 9.2, fontWeight: FontWeight.w700, color: accent)),
+                      Text('距 ${comp.nextMilestoneTarget} 天 · $pct', style: TextStyle(fontSize: 9.2, fontWeight: FontWeight.w700, color: accent)),
                       if (comp.nextMilestoneDate != null)
-                        Text('${formatIsoDate(comp.nextMilestoneDate!)} 达成', style: const TextStyle(fontSize: 9.2, color: ink2)),
+                        Text('${formatIsoDate(comp.nextMilestoneDate!)} 达成', style: TextStyle(fontSize: 9.2, color: ink2)),
                     ],
                   ),
                 ],
@@ -352,9 +441,10 @@ class TimeSpecialThemeCard extends StatelessWidget {
   // 2. 相恋时光 · 黑胶情歌（love_vinyl）
   // ═══════════════════════════════════════════════════════════════════════════
   Widget _buildLoveVinyl() {
-    const cream = Color(0xFFFFF6F2);
-    const roseSoft = Color(0xFFE8B2A4);
-    const muted = Color(0xFFD6B8B4);
+    const p = kSkinLoveVinylLightPalette;
+    final cream = p.ink;
+    final roseSoft = p.accent;
+    final muted = p.ink2;
     final hasMilestone = (comp.nextMilestoneTarget ?? 0) > 0;
     final prog = hasMilestone ? (comp.nextMilestoneProgress ?? 0.0).clamp(0.0, 1.0) : 0.5;
     final mainPooper = linkedPoopers.isNotEmpty ? linkedPoopers.first : null;
@@ -384,14 +474,14 @@ class TimeSpecialThemeCard extends StatelessWidget {
             value: prog,
             minHeight: 4.5,
             backgroundColor: Colors.white.withValues(alpha: 0.24),
-            valueColor: const AlwaysStoppedAnimation(roseSoft),
+            valueColor: AlwaysStoppedAnimation(roseSoft),
           ),
         );
 
     return Container(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         gradient: LinearGradient(
-          colors: [Color(0xFF4A2226), Color(0xFF241418)],
+          colors: [p.bgStart, p.bgEnd],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
@@ -402,7 +492,7 @@ class TimeSpecialThemeCard extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 vinyl(68),
-                Text('${entry.title} · ${comp.primaryDays} 天', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: cream)),
+                Text('${entry.title} · ${comp.primaryDays} 天', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: cream)),
                 Column(
                   children: [
                     playerBar(),
@@ -410,8 +500,8 @@ class TimeSpecialThemeCard extends StatelessWidget {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text(hasMilestone ? '${(prog * 100).toStringAsFixed(1)}%' : comp.directionLabel, style: const TextStyle(fontSize: 9.5, color: roseSoft, fontFamily: 'monospace')),
-                        Text(hasMilestone ? '剩 ${comp.nextMilestoneLeft} 天' : entry.anchorDate, style: const TextStyle(fontSize: 9.5, color: muted)),
+                        Text(hasMilestone ? '${(prog * 100).toStringAsFixed(1)}%' : comp.directionLabel, style: TextStyle(fontSize: 9.5, color: roseSoft, fontFamily: 'monospace')),
+                        Text(hasMilestone ? '剩 ${comp.nextMilestoneLeft} 天' : entry.anchorDate, style: TextStyle(fontSize: 9.5, color: muted)),
                       ],
                     ),
                   ],
@@ -428,7 +518,7 @@ class TimeSpecialThemeCard extends StatelessWidget {
                         mainAxisAlignment: MainAxisAlignment.center,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('${entry.title} · 单曲循环中', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 10.5, color: roseSoft)),
+                          Text('${entry.title} · 单曲循环中', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10.5, color: roseSoft)),
                           const SizedBox(height: 2),
                           Row(
                             crossAxisAlignment: CrossAxisAlignment.baseline,
@@ -436,14 +526,14 @@ class TimeSpecialThemeCard extends StatelessWidget {
                             children: [
                               Text('${comp.primaryDays}', style: _display(46, cream)),
                               const SizedBox(width: 3),
-                              const Text('天', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: roseSoft)),
+                              Text('天', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: roseSoft)),
                             ],
                           ),
                           Text(
                             hasMilestone ? '下个里程碑 ${comp.nextMilestoneTarget} 天 · 还剩 ${comp.nextMilestoneLeft} 天' : _subLine,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 9.8, color: muted),
+                            style: TextStyle(fontSize: 9.8, color: muted),
                           ),
                           const SizedBox(height: 10),
                           playerBar(),
@@ -451,8 +541,8 @@ class TimeSpecialThemeCard extends StatelessWidget {
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text('${comp.primaryDays}d', style: const TextStyle(fontSize: 9, color: muted, fontFamily: 'monospace')),
-                              Text(hasMilestone ? '${comp.nextMilestoneTarget}d' : '∞', style: const TextStyle(fontSize: 9, color: muted, fontFamily: 'monospace')),
+                              Text('${comp.primaryDays}d', style: TextStyle(fontSize: 9, color: muted, fontFamily: 'monospace')),
+                              Text(hasMilestone ? '${comp.nextMilestoneTarget}d' : '∞', style: TextStyle(fontSize: 9, color: muted, fontFamily: 'monospace')),
                             ],
                           ),
                         ],
@@ -464,7 +554,7 @@ class TimeSpecialThemeCard extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     vinyl(136),
-                    Text(entry.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: cream)),
+                    Text(entry.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: cream)),
                     Text('${comp.primaryDays} 天', style: _display(48, cream)),
                     Column(
                       children: [
@@ -473,8 +563,8 @@ class TimeSpecialThemeCard extends StatelessWidget {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text('已爱 ${comp.primaryDays} 天', style: const TextStyle(fontSize: 10.5, color: roseSoft, fontFamily: 'monospace')),
-                            Text(hasMilestone ? '距 ${comp.nextMilestoneTarget} 天剩 ${comp.nextMilestoneLeft} 天' : comp.directionLabel, style: const TextStyle(fontSize: 10.5, color: muted)),
+                            Text('已爱 ${comp.primaryDays} 天', style: TextStyle(fontSize: 10.5, color: roseSoft, fontFamily: 'monospace')),
+                            Text(hasMilestone ? '距 ${comp.nextMilestoneTarget} 天剩 ${comp.nextMilestoneLeft} 天' : comp.directionLabel, style: TextStyle(fontSize: 10.5, color: muted)),
                           ],
                         ),
                       ],
@@ -488,17 +578,18 @@ class TimeSpecialThemeCard extends StatelessWidget {
   // 3. 手帐倒数 · 复古撕页日历（journal_calendar）
   // ═══════════════════════════════════════════════════════════════════════════
   Widget _buildJournalCalendar() {
-    const red = Color(0xFFB83B32);
-    const ink = Color(0xFF2A201D);
-    const ink2 = Color(0xFF7A6C62);
+    const p = kSkinJournalCalendarLightPalette;
+    final red = p.accent;
+    final ink = p.ink;
+    final ink2 = p.ink2;
     final dt = comp.targetDate ?? comp.anchorDateParsed ?? DateTime.now();
     final ym = '${dt.year}年${dt.month}月';
     final dateStr = formatIsoDate(dt);
 
     return DecoratedBox(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         gradient: LinearGradient(
-          colors: [Color(0xFFFFFDF8), Color(0xFFF6EFE2)],
+          colors: [p.bgStart, p.bgEnd],
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
         ),
@@ -523,7 +614,7 @@ class TimeSpecialThemeCard extends StatelessWidget {
                       children: [
                         Text('${comp.primaryDays}', style: _display(54, ink)),
                         const SizedBox(width: 2),
-                        const Text('天', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: red)),
+                        Text('天', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: red)),
                       ],
                     ),
                   ),
@@ -533,8 +624,8 @@ class TimeSpecialThemeCard extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
                   child: Column(
                     children: [
-                      Text(entry.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: ink)),
-                      Text(dateStr, style: const TextStyle(fontSize: 9.5, color: ink2)),
+                      Text(entry.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: ink)),
+                      Text(dateStr, style: TextStyle(fontSize: 9.5, color: ink2)),
                     ],
                   ),
                 ),
@@ -557,9 +648,9 @@ class TimeSpecialThemeCard extends StatelessWidget {
                           children: [
                             Container(
                               height: 26,
-                              decoration: const BoxDecoration(
+                              decoration: BoxDecoration(
                                 color: red,
-                                borderRadius: BorderRadius.vertical(top: Radius.circular(13)),
+                                borderRadius: const BorderRadius.vertical(top: Radius.circular(13)),
                               ),
                               alignment: Alignment.center,
                               child: Text('${dt.month}月 · ${comp.directionLabel}', style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: Color(0xFFFFF0EC))),
@@ -569,8 +660,8 @@ class TimeSpecialThemeCard extends StatelessWidget {
                                 child: Text('${comp.primaryDays}', style: _display(46, ink)),
                               ),
                             ),
-                            const Padding(
-                              padding: EdgeInsets.only(bottom: 6),
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 6),
                               child: Text('DAYS', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: red, fontFamily: 'monospace')),
                             ),
                           ],
@@ -584,15 +675,15 @@ class TimeSpecialThemeCard extends StatelessWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
-                                Text('$ym · 重要倒数', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: red)),
+                                Text('$ym · 重要倒数', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: red)),
                                 const SizedBox(height: 4),
-                                Text(entry.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: ink)),
+                                Text(entry.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: ink)),
                                 const SizedBox(height: 6),
                                 Divider(height: 1, color: red.withValues(alpha: 0.28)),
                                 const SizedBox(height: 6),
-                                Text('目标日期  $dateStr', style: const TextStyle(fontSize: 11, color: ink)),
+                                Text('目标日期  $dateStr', style: TextStyle(fontSize: 11, color: ink)),
                                 if (lunarLabel.isNotEmpty)
-                                  Text('农历参考  $lunarLabel', style: const TextStyle(fontSize: 10.5, color: ink2)),
+                                  Text('农历参考  $lunarLabel', style: TextStyle(fontSize: 10.5, color: ink2)),
                               ],
                             ),
                             Positioned(
@@ -606,7 +697,7 @@ class TimeSpecialThemeCard extends StatelessWidget {
                                   border: Border.all(color: red, width: 1.6),
                                 ),
                                 alignment: Alignment.center,
-                                child: const Text('岁岁\n平安', style: TextStyle(fontSize: 8.5, height: 1.1, fontWeight: FontWeight.w900, color: red)),
+                                child: Text('岁岁\n平安', style: TextStyle(fontSize: 8.5, height: 1.1, fontWeight: FontWeight.w900, color: red)),
                               ),
                             ),
                           ],
@@ -638,8 +729,8 @@ class TimeSpecialThemeCard extends StatelessWidget {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(entry.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: ink)),
-                                Text('${comp.directionLabel} · $dateStr', style: const TextStyle(fontSize: 10.5, color: ink2)),
+                                Text(entry.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: ink)),
+                                Text('${comp.directionLabel} · $dateStr', style: TextStyle(fontSize: 10.5, color: ink2)),
                               ],
                             ),
                           ),
@@ -649,7 +740,7 @@ class TimeSpecialThemeCard extends StatelessWidget {
                             children: [
                               Text('${comp.primaryDays}', style: _display(46, ink)),
                               const SizedBox(width: 2),
-                              const Text('天', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: red)),
+                              Text('天', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: red)),
                             ],
                           ),
                         ],
@@ -671,13 +762,17 @@ class TimeSpecialThemeCard extends StatelessWidget {
   // 4. 里程碑进度 · 机械里程表（milestone_odometer）
   // ═══════════════════════════════════════════════════════════════════════════
   Widget _buildMilestoneOdometer() {
-    const amber = Color(0xFFE59A4B);
-    const cream = Color(0xFFF5EFE6);
-    const muted = Color(0xFF9E9286);
+    const p = kSkinMilestoneOdometerLightPalette;
+    final amber = p.accent;
+    final cream = p.ink;
+    final muted = p.ink2;
     final ratio = (comp.progressRatio ?? 0.0).clamp(0.0, 1.0);
     final pct = '${(ratio * 100).toStringAsFixed(1)}%';
     final digits = comp.primaryDays.abs().toString().padLeft(comp.primaryDays < 100 ? 2 : (comp.primaryDays < 1000 ? 3 : 4), '0');
-    final targetDays = entry.targetDays ?? 0;
+    // 优先使用条目明确目标天数，否则回退阶梯里程碑目标（如 event 自动阶梯或覆写场景）
+    final targetDays = (entry.targetDays != null && entry.targetDays! > 0)
+        ? entry.targetDays!
+        : (comp.nextMilestoneTarget ?? 0);
     final elapsed = comp.elapsedDays ?? 0;
     final targetDateStr = comp.targetDate != null ? formatIsoDate(comp.targetDate!) : '';
 
@@ -728,11 +823,11 @@ class TimeSpecialThemeCard extends StatelessWidget {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Expanded(child: Text(entry.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: cream))),
+                    Expanded(child: Text(entry.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: cream))),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                       decoration: BoxDecoration(color: amber.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(99)),
-                      child: Text(pct, style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: amber, fontFamily: 'monospace')),
+                      child: Text(pct, style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: amber, fontFamily: 'monospace')),
                     ),
                   ],
                 ),
@@ -749,7 +844,7 @@ class TimeSpecialThemeCard extends StatelessWidget {
                           // 修复「还剩天 / 已经天 / 就是今天天」文案拼接错误，与原生保持 100% 一致
                           Text(
                             comp.directionLabel == '就是今天' ? '就是今天' : '${comp.directionLabel} · 天',
-                            style: const TextStyle(fontSize: 8.5, color: muted),
+                            style: TextStyle(fontSize: 8.5, color: muted),
                           ),
                         ],
                       ),
@@ -757,7 +852,7 @@ class TimeSpecialThemeCard extends StatelessWidget {
                   ),
                 ),
                 if (targetDateStr.isNotEmpty)
-                  Text('达成 $targetDateStr', style: const TextStyle(fontSize: 9.5, color: muted)),
+                  Text('达成 $targetDateStr', style: TextStyle(fontSize: 9.5, color: muted)),
               ],
             )
           : _sizeMode == 'wide'
@@ -768,7 +863,7 @@ class TimeSpecialThemeCard extends StatelessWidget {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Expanded(child: Text(entry.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: cream))),
+                        Expanded(child: Text(entry.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: cream))),
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
                           decoration: BoxDecoration(
@@ -776,7 +871,7 @@ class TimeSpecialThemeCard extends StatelessWidget {
                             borderRadius: BorderRadius.circular(99),
                             border: Border.all(color: amber.withValues(alpha: 0.45), width: 0.8),
                           ),
-                          child: Text('已完成 $pct', style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: amber)),
+                          child: Text('已完成 $pct', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: amber)),
                         ),
                       ],
                     ),
@@ -786,15 +881,15 @@ class TimeSpecialThemeCard extends StatelessWidget {
                         Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(comp.directionLabel, style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: amber)),
+                            Text(comp.directionLabel, style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: amber)),
                             const SizedBox(height: 2),
                             Row(
                               crossAxisAlignment: CrossAxisAlignment.end,
                               children: [
                                 digitBoxes(27, 40, 29),
                                 const SizedBox(width: 4),
-                                const Padding(
-                                  padding: EdgeInsets.only(bottom: 3),
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 3),
                                   child: Text('天', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: amber)),
                                 ),
                               ],
@@ -812,8 +907,8 @@ class TimeSpecialThemeCard extends StatelessWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text('已走 $elapsed 天', style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: cream)),
-                              Text(targetDays > 0 ? '总目标 $targetDays 天' : '自动阶梯', style: const TextStyle(fontSize: 8.8, color: muted)),
+                              Text('已走 $elapsed 天', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: cream)),
+                              Text(targetDays > 0 ? '总目标 $targetDays 天' : '自动阶梯', style: TextStyle(fontSize: 8.8, color: muted)),
                             ],
                           ),
                         ),
@@ -826,8 +921,8 @@ class TimeSpecialThemeCard extends StatelessWidget {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(entry.anchorDate, style: const TextStyle(fontSize: 9, color: muted, fontFamily: 'monospace')),
-                            Text(targetDateStr, style: const TextStyle(fontSize: 9, color: muted, fontFamily: 'monospace')),
+                            Text(entry.anchorDate, style: TextStyle(fontSize: 9, color: muted, fontFamily: 'monospace')),
+                            Text(targetDateStr, style: TextStyle(fontSize: 9, color: muted, fontFamily: 'monospace')),
                           ],
                         ),
                       ],
@@ -845,15 +940,15 @@ class TimeSpecialThemeCard extends StatelessWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(entry.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: cream)),
-                              Text(targetDays > 0 ? '总程 $targetDays 天 · 已走 $elapsed 天' : '已走 $elapsed 天', style: const TextStyle(fontSize: 10, color: muted)),
+                              Text(entry.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: cream)),
+                              Text(targetDays > 0 ? '总程 $targetDays 天 · 已走 $elapsed 天' : '已走 $elapsed 天', style: TextStyle(fontSize: 10, color: muted)),
                             ],
                           ),
                         ),
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                           decoration: BoxDecoration(color: amber.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(99), border: Border.all(color: amber.withValues(alpha: 0.45))),
-                          child: Text('已完成 $pct', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: amber)),
+                          child: Text('已完成 $pct', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: amber)),
                         ),
                       ],
                     ),
@@ -861,15 +956,15 @@ class TimeSpecialThemeCard extends StatelessWidget {
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(comp.directionLabel, style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: amber)),
+                        Text(comp.directionLabel, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: amber)),
                         const SizedBox(height: 4),
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
                             digitBoxes(34, 48, 36),
                             const SizedBox(width: 6),
-                            const Padding(
-                              padding: EdgeInsets.only(bottom: 4),
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 4),
                               child: Text('天', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: amber)),
                             ),
                           ],
@@ -880,7 +975,7 @@ class TimeSpecialThemeCard extends StatelessWidget {
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text('进度灯阵 (1 格 = 1%，共 100 格)', style: TextStyle(fontSize: 9.5, color: muted)),
+                        Text('进度灯阵 (1 格 = 1%，共 100 格)', style: TextStyle(fontSize: 9.5, color: muted)),
                         const SizedBox(height: 6),
                         _HundredGridMatrix(litCount: (ratio * 100).floor().clamp(0, 100), amber: amber),
                       ],
@@ -888,8 +983,8 @@ class TimeSpecialThemeCard extends StatelessWidget {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text('起点 ${entry.anchorDate}', style: const TextStyle(fontSize: 10, color: muted, fontFamily: 'monospace')),
-                        Text('达成 $targetDateStr', style: const TextStyle(fontSize: 10, color: amber, fontFamily: 'monospace')),
+                        Text('起点 ${entry.anchorDate}', style: TextStyle(fontSize: 10, color: muted, fontFamily: 'monospace')),
+                        Text('达成 $targetDateStr', style: TextStyle(fontSize: 10, color: amber, fontFamily: 'monospace')),
                       ],
                     ),
                   ],

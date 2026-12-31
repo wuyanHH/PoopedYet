@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../calendar/calendar_math.dart';
 import '../../data/database.dart';
 import '../../data/note_template_actions.dart';
 import '../../data/queries.dart';
@@ -18,6 +19,7 @@ import '../../state/data_refresh.dart';
 import '../../state/sync_state.dart';
 import '../../theme/tokens.dart';
 import '../widgets/app_notice.dart';
+import '../widgets/poop_date_bounds.dart';
 import '../widgets/pooper_picker.dart';
 import '../widgets/settings_widgets.dart';
 import '../widgets/sheet_shell.dart';
@@ -482,17 +484,31 @@ class _Body extends ConsumerWidget {
   }
 
   Future<void> _editStart(BuildContext context, WidgetRef ref) async {
-    final at = await pickDateTime(context, initial: detail.record.startedAt);
+    final at = await pickDateTime(
+      context,
+      initial: detail.record.startedAt,
+      bounds: _editBounds(),
+    );
     if (at == null || !context.mounted) return;
     final res = await ref.read(databaseProvider).updateStartedAt(recordId, at);
     if (!context.mounted) return;
     _handle(context, res, ref);
   }
 
+  /// 编辑开始/结束时间时的日期边界：近 5 年（若记录更早则放宽到记录所在年）至明天，
+  /// 与「新建记录」一级选择器口径一致，并显式透传到二级「换日期」弹窗。
+  PoopDateBounds _editBounds() {
+    final now = DateTime.now();
+    final recordYear = detail.record.startedAt.year;
+    final firstYear = recordYear < now.year - 5 ? recordYear : now.year - 5;
+    return PoopDateBounds(first: DateTime(firstYear), last: addDays(now, 1));
+  }
+
   Future<void> _editEnd(BuildContext context, WidgetRef ref) async {
     final at = await pickDateTime(
       context,
       initial: detail.record.endedAt ?? DateTime.now(),
+      bounds: _editBounds(),
       baseStartTime: detail.record.startedAt,
       onClear: detail.record.endedAt != null
           ? () => _clearEnd(context, ref)

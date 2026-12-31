@@ -3,12 +3,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../../calendar/calendar_math.dart' show WeekStart, dayKey;
 import '../../data/export/csv_exporter.dart';
 import '../../data/queries.dart';
 import '../../domain/bristol_scale.dart';
 import '../../domain/poop_stats.dart';
-import '../../state/calendar_view.dart';
 import '../../state/history.dart';
 import '../../state/settings.dart';
 import '../../theme/tokens.dart';
@@ -54,15 +52,8 @@ class HistoryStatsView extends ConsumerStatefulWidget {
 
 class _HistoryStatsViewState extends ConsumerState<HistoryStatsView> {
   // 旧值缓存：切换人员/周期期间保持整屏卡片稳定，数据到达后原地翻页与补间过渡
-  List<RecordDetail>? _cachedRecords;
-  bool _wasEmpty = false;
-
-  // 聚合结果缓存：避免无关重建（如动画/滚动）反复重算 computePoopStats
-  List<RecordDetail>? _summaryRecordsRef;
-  StatsRange? _summaryRange;
-  String? _summaryTodayKey;
-  WeekStart? _summaryWeekStart;
   PoopStatsSummary? _cachedSummary;
+  bool _wasEmpty = false;
 
   // 路由推入动画门控：无缓存冷进页时先让 260ms 转场满帧落稳，再一次性展开重型图表卡片
   Animation<double>? _routeAnim;
@@ -97,34 +88,6 @@ class _HistoryStatsViewState extends ConsumerState<HistoryStatsView> {
     super.dispose();
   }
 
-  PoopStatsSummary _resolveSummary({
-    required List<RecordDetail> records,
-    required StatsRange range,
-    required DateTime today,
-    required WeekStart weekStart,
-  }) {
-    final todayKey = dayKey(today);
-    if (_cachedSummary != null &&
-        identical(_summaryRecordsRef, records) &&
-        _summaryRange == range &&
-        _summaryTodayKey == todayKey &&
-        _summaryWeekStart == weekStart) {
-      return _cachedSummary!;
-    }
-    final computed = computePoopStats(
-      records,
-      range: range,
-      now: today,
-      weekStart: weekStart,
-    );
-    _summaryRecordsRef = records;
-    _summaryRange = range;
-    _summaryTodayKey = todayKey;
-    _summaryWeekStart = weekStart;
-    _cachedSummary = computed;
-    return computed;
-  }
-
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
@@ -134,26 +97,21 @@ class _HistoryStatsViewState extends ConsumerState<HistoryStatsView> {
       range: widget.range,
       weekStart: weekStart,
     );
-    final recordsAsync = ref.watch(historyStatsRecordsProvider(query));
-    if (recordsAsync.hasValue) {
-      _cachedRecords = recordsAsync.value;
+    final summaryAsync = ref.watch(historyStatsSummaryProvider(query));
+    if (summaryAsync.hasValue) {
+      _cachedSummary = summaryAsync.value;
     }
-    final records =
-        recordsAsync.value ?? _cachedRecords ?? const <RecordDetail>[];
-    final isInitialLoading = _cachedRecords == null && recordsAsync.isLoading;
+    final summary = summaryAsync.value ?? _cachedSummary;
+    final isInitialLoading = _cachedSummary == null && summaryAsync.isLoading;
     final deferForTransition =
-        _routeTransitioning && _cachedRecords == null && !recordsAsync.hasValue;
-    final today = ref.watch(todayProvider);
-    final summary = _resolveSummary(
-      records: records,
-      range: widget.range,
-      today: today,
-      weekStart: weekStart,
-    );
+        _routeTransitioning && _cachedSummary == null && !summaryAsync.hasValue;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
 
     // 从有数据切换至无数据周期时自动滚回顶部，确保空态卡片立即稳稳出现在视口上方
-    if (!isInitialLoading && !deferForTransition && summary.isEmpty && !_wasEmpty) {
+    if (!isInitialLoading &&
+        !deferForTransition &&
+        (summary?.isEmpty ?? true) &&
+        !_wasEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         final ctrl = widget.scrollController;
@@ -162,10 +120,21 @@ class _HistoryStatsViewState extends ConsumerState<HistoryStatsView> {
         }
       });
     }
-    _wasEmpty = summary.isEmpty;
+    _wasEmpty = summary?.isEmpty ?? true;
 
     final Widget bodyContent;
-    if (deferForTransition || isInitialLoading) {
+    // 【A4】首次聚合失败且没有任何旧数据时，展示带「重试」的错误卡，而不是永远转圈；
+    // 已有旧数据而刷新失败时保留旧数据，并在顶部给一条轻提示，避免静默展示过期口径。
+    final hasError = summaryAsync.hasError && !summaryAsync.isLoading;
+    // 缓存 `_cachedSummary` 可能属于上一个筛选（其他成员/周期），当前查询自身失败且无自己的数据时
+    // 必须显示错误卡，不能拿上一个筛选的旧数字冒充当前结果。
+    final queryFailed = hasError && !summaryAsync.hasValue;
+    if (queryFailed) {
+      bodyContent = _StatsErrorCard(
+        key: const ValueKey('stats_body_error'),
+        onRetry: () => ref.invalidate(historyStatsSummaryProvider(query)),
+      );
+    } else if (deferForTransition || isInitialLoading || summary == null) {
       bodyContent = const Padding(
         key: ValueKey('stats_body_loading'),
         padding: EdgeInsets.symmetric(vertical: 64),
@@ -181,6 +150,8 @@ class _HistoryStatsViewState extends ConsumerState<HistoryStatsView> {
         key: const ValueKey('stats_body_data'),
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (hasError)
+            const _StatsStaleHint(key: ValueKey('stats_stale_hint')),
           _CoreMetricsGrid(range: widget.range, summary: summary),
           const SizedBox(height: 14),
           _BristolDistributionCard(summary: summary),
@@ -1370,6 +1341,75 @@ class _HorizontalRankBar extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// 统计聚合失败且无可用数据时的错误卡（带「重试」）。
+class _StatsErrorCard extends StatelessWidget {
+  const _StatsErrorCard({super.key, required this.onRetry});
+
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.tokens;
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 24),
+      decoration: BoxDecoration(
+        color: t.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: t.lineSoft),
+      ),
+      child: Column(
+        children: [
+          Icon(LucideIcons.alertTriangle, size: 30, color: t.ink3),
+          const SizedBox(height: 12),
+          Text(
+            '统计数据加载失败',
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+              color: t.ink,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '请稍后重试，你的记录数据不会受影响。',
+            style: TextStyle(fontSize: 12, color: t.ink3),
+          ),
+          const SizedBox(height: 16),
+          TextButton(
+            key: const ValueKey('stats_retry_btn'),
+            onPressed: onRetry,
+            style: TextButton.styleFrom(
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              foregroundColor: t.brandInk,
+            ),
+            child: const Text(
+              '重试',
+              style: TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 刷新失败但仍展示上一次成功数据时的顶部轻提示。
+class _StatsStaleHint extends StatelessWidget {
+  const _StatsStaleHint({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.tokens;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Text(
+        '最新统计刷新失败，当前展示的是上一次结果，下拉可重试。',
+        style: TextStyle(fontSize: 11.5, color: t.ink3),
+      ),
     );
   }
 }

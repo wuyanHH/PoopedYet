@@ -300,33 +300,42 @@ class SheetGhostButton extends StatelessWidget {
     final color = danger ? t.danger : t.ink2;
     final enabled = onTap != null;
 
-    return GestureDetector(
-      onTap: onTap,
-      child: Opacity(
-        opacity: enabled ? 1 : 0.4,
-        child: Container(
-          height: 46,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: danger ? t.danger : t.line),
-          ),
-          alignment: Alignment.center,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              if (icon != null) ...[
-                Icon(icon, size: 15, color: color),
-                const SizedBox(width: 7),
-              ],
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
-                  color: color,
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: label,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Opacity(
+          opacity: enabled ? 1 : 0.4,
+          child: Container(
+            height: 46,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: danger ? t.danger : t.line),
+            ),
+            alignment: Alignment.center,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (icon != null) ...[
+                  Icon(icon, size: 15, color: color),
+                  const SizedBox(width: 7),
+                ],
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: color,
+                    ),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -342,6 +351,8 @@ Future<bool?> showPoopConfirmDialog(
   String cancelLabel = '取消',
   String confirmLabel = '确定',
   bool destructive = false,
+  IconData? icon,
+  bool confirmEnabled = true,
 }) {
   final t = context.tokens;
   return showDialog<bool>(
@@ -352,55 +363,97 @@ Future<bool?> showPoopConfirmDialog(
         borderRadius: BorderRadius.circular(20),
         side: BorderSide(color: t.lineSoft, width: 1),
       ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(22, 20, 22, 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              title,
-              style: displayStyle(size: 17, color: t.ink),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              content,
-              style: TextStyle(
-                fontSize: 13.5,
-                color: t.ink2,
-                height: 1.5,
-              ),
-            ),
-            const SizedBox(height: 18),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                TextButton(
-                  onPressed: () => Navigator.of(ctx).pop(false),
-                  child: Text(
-                    cancelLabel,
-                    style: TextStyle(color: t.ink3, fontWeight: FontWeight.w600),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                TextButton(
-                  style: TextButton.styleFrom(
-                    backgroundColor: destructive ? t.danger : t.brandFill,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 320),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(22, 20, 22, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  if (icon != null) ...[
+                    Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        color: destructive
+                            ? t.danger.withValues(alpha: 0.12)
+                            : t.brandSoft,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(
+                        icon,
+                        size: 18,
+                        color: destructive ? t.danger : t.brandInk,
+                      ),
+                    ),
+                    const SizedBox(width: 11),
+                  ],
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: displayStyle(size: 17, color: t.ink),
                     ),
                   ),
-                  onPressed: () => Navigator.of(ctx).pop(true),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Flexible(
+                child: SingleChildScrollView(
                   child: Text(
-                    confirmLabel,
-                    style: const TextStyle(fontWeight: FontWeight.w700),
+                    content,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      color: t.ink2,
+                      height: 1.5,
+                    ),
                   ),
                 ),
-              ],
-            ),
-          ],
+              ),
+              const SizedBox(height: 18),
+              Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.of(ctx).pop(false),
+                    child: Text(
+                      cancelLabel,
+                      style: TextStyle(
+                        color: t.ink3,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      backgroundColor: destructive ? t.danger : t.brandFill,
+                      foregroundColor: Colors.white,
+                      disabledBackgroundColor: t.line,
+                      disabledForegroundColor: t.ink3,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 8,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onPressed: confirmEnabled
+                        ? () => Navigator.of(ctx).pop(true)
+                        : null,
+                    child: Text(
+                      confirmLabel,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     ),

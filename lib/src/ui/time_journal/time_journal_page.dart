@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -19,7 +20,7 @@ import '../../widget/widget_snapshot_service.dart';
 import '../settings/widget_manager_page.dart';
 import '../widgets/app_notice.dart';
 import '../widgets/manual_sync_helper.dart';
-import '../widgets/pooper_avatar.dart';
+import '../widgets/native_widget_preview.dart';
 import '../widgets/settings_widgets.dart';
 import '../widgets/sheet_shell.dart';
 import '../widgets/smooth_page_route.dart';
@@ -53,7 +54,7 @@ class _PreparedTimeEntry {
 }
 
 class _TimeJournalPageState extends ConsumerState<TimeJournalPage>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   static const _tabs = <(String label, String kind)>[
     ('全部', 'all'),
     ('重要日子', 'event'),
@@ -65,16 +66,52 @@ class _TimeJournalPageState extends ConsumerState<TimeJournalPage>
   bool _smartSort = true;
   bool _handledAutoConfirm = false;
 
-  // 预计算缓存（按条目指纹 + 今日日期 Key 失效）
+  // 预计算缓存（按条目指纹 + 今日日期 Key [+ 存在 dh 条目时的分钟桶] 失效）
   String? _cacheFingerprint;
   Map<String, _PreparedTimeEntry> _preparedById = const {};
   Map<String, int> _kindCounts = const {};
   bool? _cachedListsSmartSort;
   Map<String, List<_PreparedTimeEntry>> _sortedListsByKind = const {};
 
+  // 【A10】仅当列表存在 displayFormat == 'dh' 条目时才启动对齐整分的定时器
+  Timer? _dhMinuteTimer;
+  bool _hasDhEntry = false;
+  bool _isForeground = true;
+
+  // 置顶主卡原图背景异步加载状态（防竞态、防无图闪变）
+  final _mediaStore = MediaStore();
+  String? _heroLoadedHash;
+  File? _heroBgFile;
+  bool _heroBgResolved = true;
+
+  void _ensureHeroBgLoaded(String? hash) {
+    if (hash == _heroLoadedHash) return;
+    _heroLoadedHash = hash;
+    // 切换新 hash 时立即清空旧图引用，防止新图读盘完成前兜底卡闪出旧原图
+    _heroBgFile = null;
+    if (hash == null || hash.isEmpty) {
+      _heroBgResolved = true;
+      return;
+    }
+    _heroBgResolved = false;
+    _mediaStore.findFileByHash(hash).then((f) {
+      if (mounted && _heroLoadedHash == hash) {
+        setState(() {
+          _heroBgFile = f;
+          _heroBgResolved = true;
+        });
+      }
+    }).catchError((Object _) {
+      if (mounted && _heroLoadedHash == hash) {
+        setState(() => _heroBgResolved = true);
+      }
+    });
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _tabController = TabController(length: _tabs.length, vsync: this);
     final autoId = widget.autoConfirmMeetingEntryId;
     if (autoId != null && autoId.isNotEmpty) {
@@ -90,15 +127,68 @@ class _TimeJournalPageState extends ConsumerState<TimeJournalPage>
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _isForeground = state == AppLifecycleState.resumed;
+    if (!_isForeground) {
+      _dhMinuteTimer?.cancel();
+      _dhMinuteTimer = null;
+    } else if (_hasDhEntry) {
+      // 回到前台立即重算一次并重新对齐整分
+      if (mounted) setState(() => _cacheFingerprint = null);
+      _scheduleNextDhTick();
+    }
+  }
+
+  void _syncDhTicker(bool hasDh) {
+    _hasDhEntry = hasDh;
+    if (!hasDh || !_isForeground) {
+      _dhMinuteTimer?.cancel();
+      _dhMinuteTimer = null;
+      return;
+    }
+    if (_dhMinuteTimer == null) {
+      _scheduleNextDhTick();
+    }
+  }
+
+  void _scheduleNextDhTick() {
+    _dhMinuteTimer?.cancel();
+    _dhMinuteTimer = null;
+    if (!mounted || !_hasDhEntry || !_isForeground) return;
+    final now = DateTime.now();
+    // 对齐下一整分（+200ms 缓冲避免落回上一分钟）
+    final nextMinute = DateTime(now.year, now.month, now.day, now.hour, now.minute + 1);
+    final delay = nextMinute.difference(now) + const Duration(milliseconds: 200);
+    _dhMinuteTimer = Timer(delay, () {
+      _dhMinuteTimer = null;
+      if (!mounted || !_hasDhEntry || !_isForeground) return;
+      setState(() {});
+      _scheduleNextDhTick();
+    });
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _dhMinuteTimer?.cancel();
+    _dhMinuteTimer = null;
     _tabController.dispose();
     super.dispose();
   }
 
-  /// 确保当前 `allEntries` 与 `today` 对应的预计算结果与分组排序列表已缓存。
-  void _ensurePrepared(List<TimeEntry> allEntries, DateTime today) {
-    final todayKeyStr = dayKey(today);
+  /// 确保当前 `allEntries` 与真实时刻 `now` 对应的预计算结果与分组排序列表已缓存。
+  ///
+  /// 【A10】必须使用带真实时分秒的 `now`（不能用零点 `todayProvider`），
+  /// 否则 `displayFormat == 'dh'` 条目会永远按 00:00 算小时数，与详情页和桌面小组件分叉。
+  void _ensurePrepared(List<TimeEntry> allEntries, DateTime now) {
+    final hasDh = allEntries.any((e) => e.displayFormat == 'dh');
+    _syncDhTicker(hasDh);
+    final todayKeyStr = dayKey(now);
+    final minuteBucket =
+        hasDh ? '${now.hour}:${now.minute}' : 'day';
     final fingerprint = StringBuffer(todayKeyStr)
+      ..write('|')
+      ..write(minuteBucket)
       ..write('|')
       ..write(allEntries.length);
     for (final e in allEntries) {
@@ -116,7 +206,7 @@ class _TimeJournalPageState extends ConsumerState<TimeJournalPage>
       for (final e in allEntries) {
         prepared[e.id] = _PreparedTimeEntry(
           entry: e,
-          comp: computeTimeEntry(e, now: today),
+          comp: computeTimeEntry(e, now: now),
           extras: TimeWidgetStyle.parse(e.widgetStyleJson).extras,
         );
         counts[e.kind] = (counts[e.kind] ?? 0) + 1;
@@ -177,16 +267,43 @@ class _TimeJournalPageState extends ConsumerState<TimeJournalPage>
     final entriesAsync = ref.watch(timeEntriesProvider);
     final allEntries = entriesAsync.value ?? const <TimeEntry>[];
     final isInitialLoading = entriesAsync.isLoading && !entriesAsync.hasValue;
-    final poopers = ref.watch(allPoopersProvider).value ?? const <Pooper>[];
+    final poopersAsync = ref.watch(allPoopersProvider);
+    final poopers = poopersAsync.value ?? const <Pooper>[];
+    final poopersReady = poopersAsync.hasValue || poopersAsync.hasError;
     final pooperMap = {for (final p in poopers) p.id: p};
-    final today = ref.watch(todayProvider);
+    // 监听 todayProvider 确保跨午夜触发重建，但计算 dh 时传入带真实时分秒的 DateTime.now()
+    ref.watch(todayProvider);
+    final now = DateTime.now();
 
     if (!isInitialLoading && allEntries.isNotEmpty) {
-      _ensurePrepared(allEntries, today);
+      _ensurePrepared(allEntries, now);
+    } else {
+      _syncDhTicker(false);
     }
 
     final hero = ref.watch(pinnedTimeEntryProvider);
-    final heroPrepared = hero != null ? _preparedById[hero.id] : null;
+    final heroLinked = hero == null
+        ? const <Pooper>[]
+        : decodeMemberIds(hero.memberIdsJson)
+            .map((id) => pooperMap[id])
+            .whereType<Pooper>()
+            .toList();
+    final heroStyle = hero == null
+        ? null
+        : normalizeTimeWidgetStyle(
+            kind: hero.kind,
+            style: TimeWidgetStyle.parse(
+              hero.widgetStyleJson,
+              defaultTemplate: defaultTemplateForKind(
+                hero.kind,
+                memberCount: heroLinked.length,
+              ),
+            ),
+            memberCount: heroLinked.length,
+          );
+    if (heroStyle != null) {
+      _ensureHeroBgLoaded(heroStyle.bgMediaHash);
+    }
 
     return Scaffold(
       backgroundColor: t.paper,
@@ -296,24 +413,30 @@ class _TimeJournalPageState extends ConsumerState<TimeJournalPage>
                     )
                   : NestedScrollView(
                       headerSliverBuilder: (context, innerBoxIsScrolled) => [
-                        if (hero != null && heroPrepared != null)
+                        if (hero != null && heroStyle != null)
                           SliverToBoxAdapter(
                             child: Padding(
                               padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
                               child: RepaintBoundary(
                                 child: _HeroCard(
                                   entry: hero,
-                                  comp: heroPrepared.comp,
-                                  pooperMap: pooperMap,
+                                  style: heroStyle,
+                                  linkedPoopers: heroLinked,
+                                  bgFile: _heroBgFile,
+                                  bgResolved: _heroBgResolved,
+                                  poopersReady: poopersReady,
                                   onTap: () => Navigator.of(context).push(
                                     smoothPageRoute(TimeEntryDetailPage(entryId: hero.id)),
                                   ),
                                   onOpenStudio: () => Navigator.of(context).push(
                                     smoothPageRoute(WidgetStudioPage(entry: hero)),
                                   ),
-                                  onUnpin: () async {
-                                    await ref.read(databaseProvider).setTimeEntryPinned(hero.id, false);
-                                  },
+                                  onUnpin: () => confirmAndUnpinTimeEntry(
+                                    context,
+                                    ref,
+                                    hero,
+                                    noticeTitle: '已移除置顶主卡',
+                                  ),
                                 ),
                               ),
                             ),
@@ -403,11 +526,12 @@ class _TimeJournalPageState extends ConsumerState<TimeJournalPage>
                                         physics: const AlwaysScrollableScrollPhysics(
                                           parent: BouncingScrollPhysics(),
                                         ),
-                                        padding: EdgeInsets.fromLTRB(
+                                        padding: const EdgeInsets.fromLTRB(
                                           14,
                                           12,
                                           14,
-                                          92 + MediaQuery.paddingOf(context).bottom,
+                                          // 页面已有 bottomNavigationBar 的 SafeArea 托管手势条高度，此处仅保留舒适呼吸留白
+                                          24,
                                         ),
                                         itemCount: items.length,
                                         separatorBuilder: (_, _) => const SizedBox(height: 10),
@@ -565,16 +689,23 @@ class _TimeJournalTabHeaderDelegate extends SliverPersistentHeaderDelegate {
 class _HeroCard extends StatelessWidget {
   const _HeroCard({
     required this.entry,
-    required this.comp,
-    required this.pooperMap,
+    required this.style,
+    required this.linkedPoopers,
+    required this.bgFile,
+    required this.bgResolved,
+    required this.poopersReady,
     required this.onTap,
     required this.onOpenStudio,
     this.onUnpin,
   });
 
   final TimeEntry entry;
-  final TimeEntryComputation comp;
-  final Map<String, Pooper> pooperMap;
+  final TimeWidgetStyle style;
+  final List<Pooper> linkedPoopers;
+  final File? bgFile;
+  final bool bgResolved;
+  /// 关联成员列表是否已就绪（未就绪前暂缓原生渲染，避免先出无头像版本再二次重绘）。
+  final bool poopersReady;
   final VoidCallback onTap;
   final VoidCallback onOpenStudio;
   final VoidCallback? onUnpin;
@@ -582,136 +713,140 @@ class _HeroCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
-    final fmt = entry.displayFormat;
-    final linked = decodeMemberIds(entry.memberIdsJson)
-        .map((id) => pooperMap[id])
-        .whereType<Pooper>()
-        .toList();
+    final needsBackdrop = style.skinId == 'glass' || style.template == 'ticket';
+    final bgHash = style.bgMediaHash;
+    final bgReady =
+        style.skinId != 'photo' || bgHash == null || bgHash.isEmpty || bgResolved;
+    final readyToRender = poopersReady && bgReady;
 
-    final subText = switch (fmt) {
-      'ymd' => '${formatYmdText(comp)} · 始于 ${entry.anchorDate}',
-      'dh' => comp.hours != null
-          ? '${comp.dhDays ?? comp.primaryDays} 天 ${comp.hours} 小时'
-          : '${formatYmdText(comp)} · ${entry.anchorDate}',
-      _ => '${formatYmdText(comp)} · ${entry.anchorDate}',
-    };
-
-    return InkWell(
-      borderRadius: BorderRadius.circular(20),
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: t.isDark
-                ? [const Color(0xFF2E211D), const Color(0xFF241A18)]
-                : [const Color(0xFFFFF8F3), const Color(0xFFFBEAE1)],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: t.brand.withValues(alpha: 0.6)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                if (linked.isNotEmpty) ...[
-                  for (var i = 0; i < linked.length; i++) ...[
-                    if (i > 0)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: Icon(LucideIcons.heart, size: 12, color: t.brandInk),
-                      ),
-                    PooperAvatar(pooper: linked[i], size: 24),
-                  ],
-                  const SizedBox(width: 8),
-                ],
-                Expanded(
-                  child: Text(
-                    entry.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: t.ink),
-                  ),
+    // 顶部极简控制行 + 下方完整无遮挡的同源主题卡，避免压住邮戳火漆/登机牌/原图人像等细节
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 0, 2, 6),
+          child: Row(
+            children: [
+              Icon(LucideIcons.pin, size: 12.5, color: t.brandInk),
+              const SizedBox(width: 4),
+              Text(
+                '置顶主卡',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                  color: t.brandInk,
                 ),
-                InkWell(
-                  borderRadius: BorderRadius.circular(99),
-                  onTap: onUnpin,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: t.brandFill,
-                      borderRadius: BorderRadius.circular(99),
-                    ),
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          '置顶主卡',
-                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Colors.white),
-                        ),
-                        SizedBox(width: 2),
-                        Icon(LucideIcons.x, size: 10, color: Colors.white),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+              ),
+              const Spacer(),
+              InkWell(
+                borderRadius: BorderRadius.circular(99),
+                onTap: onOpenStudio,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.baseline,
-                        textBaseline: TextBaseline.alphabetic,
-                        children: [
-                          Text('${comp.primaryDays}', style: displayStyle(size: 40, color: t.ink)),
-                          const SizedBox(width: 4),
-                          Text('天', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: t.brandInk)),
-                        ],
-                      ),
+                      Icon(LucideIcons.palette, size: 12.5, color: t.ink2),
+                      const SizedBox(width: 3),
                       Text(
-                        subText,
+                        '装扮',
                         style: TextStyle(
-                          fontSize: 11.5,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
                           color: t.ink2,
-                          fontFeatures: const [FontFeature.tabularFigures()],
                         ),
                       ),
                     ],
                   ),
                 ),
-                TextButton.icon(
-                  onPressed: onOpenStudio,
-                  icon: Icon(LucideIcons.layoutGrid, size: 14, color: t.brandInk),
-                  label: Text('装扮组件', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: t.brandInk)),
-                ),
-              ],
-            ),
-            if (comp.nextMilestoneLabel != null) ...[
-              const SizedBox(height: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: t.surface.withValues(alpha: 0.72),
-                  borderRadius: BorderRadius.circular(99),
-                ),
-                child: Text(
-                  comp.nextMilestoneLabel!,
-                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: t.brandInk),
+              ),
+              const SizedBox(width: 4),
+              InkWell(
+                borderRadius: BorderRadius.circular(99),
+                onTap: onUnpin,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(LucideIcons.x, size: 12.5, color: t.ink3),
+                      const SizedBox(width: 2),
+                      Text(
+                        '移除',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: t.ink3,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ],
-          ],
+          ),
         ),
-      ),
+        Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(needsBackdrop ? 20 : 24),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(needsBackdrop ? 20 : 24),
+            onTap: onTap,
+            child: LayoutBuilder(
+            builder: (context, constraints) {
+              final availW = constraints.maxWidth.isFinite
+                  ? constraints.maxWidth
+                  : 316.0;
+              final cardW = needsBackdrop
+                  ? (availW - 20.0).clamp(220.0, 380.0)
+                  : availW.clamp(220.0, 420.0);
+              // 严格对齐桌面宽卡基准比例 316 : 152，保证预览与装扮台/桌面小组件零形变
+              final cardH = cardW * 152.0 / 316.0;
+              final preview = NativeTimeWidgetPreview(
+                slotKey: 'journal_hero_${entry.id}',
+                entry: entry,
+                style: style,
+                linkedPoopers: linkedPoopers,
+                bgFile: bgFile,
+                isWide: true,
+                width: cardW,
+                height: cardH,
+                showConfigButton: false,
+                readyToRender: readyToRender,
+              );
+              if (!needsBackdrop) {
+                return Center(child: preview);
+              }
+              return Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: t.line),
+                  gradient: LinearGradient(
+                    colors: t.isDark
+                        ? const [
+                            Color(0xFF1F2B38),
+                            Color(0xFF2D2433),
+                            Color(0xFF1B2E2B),
+                          ]
+                        : const [
+                            Color(0xFFCDE0F0),
+                            Color(0xFFEBD9D3),
+                            Color(0xFFD2E5DC),
+                          ],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                ),
+                child: Center(child: preview),
+              );
+            },
+          ),
+        ),
+        ),
+      ],
     );
   }
 }
@@ -946,6 +1081,10 @@ class _TimeJournalPreferencesSheet extends ConsumerWidget {
               onTap: () async {
                 final refs = await ref.read(databaseProvider).collectReferencedMediaHashes();
                 final res = await MediaStore().pruneOrphanMedia(refs);
+                // 同步清理小组件管理页会话级缓存，避免残留已删除的旧原图文件引用
+                if (res.removedCount > 0) {
+                  WidgetManagerPage.invalidateCache();
+                }
                 if (!context.mounted) return;
                 Navigator.of(context).pop();
                 showAppNotice(

@@ -9,6 +9,7 @@ import '../../domain/time_entry_calculator.dart';
 import '../../providers.dart';
 import '../../theme/tokens.dart';
 import '../widgets/app_notice.dart';
+import '../widgets/poop_date_bounds.dart';
 import '../widgets/poop_date_picker_sheet.dart';
 import '../widgets/settings_widgets.dart';
 import '../widgets/sheet_shell.dart';
@@ -98,8 +99,7 @@ class _MeetingCheckInSheetState extends ConsumerState<_MeetingCheckInSheet> {
     final picked = await showPoopDatePickerSheet(
       context,
       initialDate: _metDate,
-      firstDate: DateTime(1900, 1, 1),
-      lastDate: DateTime.now(),
+      bounds: PoopDateBounds(first: DateTime(1900, 1, 1), last: DateTime.now()),
       title: '选择见面日期',
     );
     if (picked != null && mounted) {
@@ -111,8 +111,7 @@ class _MeetingCheckInSheetState extends ConsumerState<_MeetingCheckInSheet> {
     final picked = await showPoopDatePickerSheet(
       context,
       initialDate: _nextDate ?? addCivilDays(DateTime.now(), 14),
-      firstDate: DateTime(1900, 1, 1),
-      lastDate: DateTime(2100, 12, 31),
+      bounds: PoopDateBounds.history,
       title: '约定下次重逢日期',
     );
     if (picked != null && mounted) {
@@ -124,6 +123,8 @@ class _MeetingCheckInSheetState extends ConsumerState<_MeetingCheckInSheet> {
   }
 
   Future<void> _submit() async {
+    // 防止同帧双击重复提交或重复归档票根
+    if (_saving) return;
     if (_scheduleOnly && !widget.backfillMode && _nextDate == null) {
       showAppNotice(context, tone: AppNoticeTone.warning, title: '先选一个下次见面的日期吧');
       return;
@@ -138,8 +139,10 @@ class _MeetingCheckInSheetState extends ConsumerState<_MeetingCheckInSheet> {
           : (fromCity.isNotEmpty ? fromCity : (toCity.isNotEmpty ? toCity : null));
 
       if (widget.backfillMode) {
+        // 保存瞬间从库里读取最新行再追加票根，防止覆盖伴侣同步来的新票根/备注
+        final latest = await db.getTimeEntryById(widget.entry.id) ?? widget.entry;
         final style = TimeWidgetStyle.parse(
-          widget.entry.widgetStyleJson,
+          latest.widgetStyleJson,
           defaultTemplate: 'ticket',
         );
         final nowMs = DateTime.now().millisecondsSinceEpoch;
@@ -158,8 +161,10 @@ class _MeetingCheckInSheetState extends ConsumerState<_MeetingCheckInSheet> {
           style.extras.copyWith(meetingHistory: updated),
         );
       } else if (_scheduleOnly) {
+        // 基于最新行合并车次与下次见面日期，防止覆盖停留期间同步进来的其它字段与票根
+        final latest = await db.getTimeEntryById(widget.entry.id) ?? widget.entry;
         final baseStyle = TimeWidgetStyle.parse(
-          widget.entry.widgetStyleJson,
+          latest.widgetStyleJson,
           defaultTemplate: 'ticket',
         );
         final nextStyle = baseStyle.copyWith(
@@ -167,25 +172,25 @@ class _MeetingCheckInSheetState extends ConsumerState<_MeetingCheckInSheet> {
         );
         await db.upsertTimeEntry(
           TimeEntriesCompanion(
-            id: Value(widget.entry.id),
-            title: Value(widget.entry.title),
-            kind: Value(widget.entry.kind),
-            calendarType: Value(widget.entry.calendarType),
-            anchorDate: Value(widget.entry.anchorDate),
-            anchorTime: Value(widget.entry.anchorTime),
-            lunarYear: Value(widget.entry.lunarYear),
-            lunarMonth: Value(widget.entry.lunarMonth),
-            lunarDay: Value(widget.entry.lunarDay),
-            lunarIsLeap: Value(widget.entry.lunarIsLeap),
-            repeatRule: Value(widget.entry.repeatRule),
-            includeStartDay: Value(widget.entry.includeStartDay),
-            targetDays: Value(widget.entry.targetDays),
-            lastMetDate: Value(widget.entry.lastMetDate),
+            id: Value(latest.id),
+            title: Value(latest.title),
+            kind: Value(latest.kind),
+            calendarType: Value(latest.calendarType),
+            anchorDate: Value(latest.anchorDate),
+            anchorTime: Value(latest.anchorTime),
+            lunarYear: Value(latest.lunarYear),
+            lunarMonth: Value(latest.lunarMonth),
+            lunarDay: Value(latest.lunarDay),
+            lunarIsLeap: Value(latest.lunarIsLeap),
+            repeatRule: Value(latest.repeatRule),
+            includeStartDay: Value(latest.includeStartDay),
+            targetDays: Value(latest.targetDays),
+            lastMetDate: Value(latest.lastMetDate),
             nextMeetDate: Value(formatIsoDate(_nextDate!)),
             locationNote: Value(composedRoute),
-            memberIdsJson: Value(widget.entry.memberIdsJson),
-            displayFormat: Value(widget.entry.displayFormat),
-            isPinned: Value(widget.entry.isPinned),
+            memberIdsJson: Value(latest.memberIdsJson),
+            displayFormat: Value(latest.displayFormat),
+            isPinned: Value(latest.isPinned),
             widgetStyleJson: Value(nextStyle.toJsonString()),
           ),
         );
@@ -241,6 +246,7 @@ class _MeetingCheckInSheetState extends ConsumerState<_MeetingCheckInSheet> {
       scrollable: true,
       bottomBar: FilledButton(
         style: FilledButton.styleFrom(
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           backgroundColor: t.brandFill,
           foregroundColor: Colors.white,
           minimumSize: const Size.fromHeight(44),

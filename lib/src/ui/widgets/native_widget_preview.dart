@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../../core/format.dart';
 import '../../data/database.dart';
 import '../../domain/time_entry_calculator.dart';
 import '../../theme/tokens.dart';
@@ -18,12 +19,9 @@ import '../time_journal/time_card_preview.dart';
 /// `dh`（天+小时）模式精确到小时（`YYYY-MM-DD-HH`），防止跨午夜或整点后误命中旧缓存。
 String _currentTimeBucket({required bool hourly, DateTime? now}) {
   final dt = now ?? DateTime.now();
-  final y = dt.year.toString().padLeft(4, '0');
-  final m = dt.month.toString().padLeft(2, '0');
-  final d = dt.day.toString().padLeft(2, '0');
-  if (!hourly) return '$y-$m-$d';
-  final h = dt.hour.toString().padLeft(2, '0');
-  return '$y-$m-$d-$h';
+  final ymd = formatYmd(dt);
+  if (!hourly) return ymd;
+  return '$ymd-${pad2(dt.hour)}';
 }
 
 /// 原生小组件预览图有界 LRU 内存缓存。
@@ -55,23 +53,41 @@ class NativeWidgetPreviewCache {
     return hit;
   }
 
+  /// 淘汰时顺带驱逐 ImageCache 中对应的 MemoryImage 解码纹理，避免旧位图残留显存。
+  static void _evictBytes(Uint8List bytes) {
+    try {
+      MemoryImage(bytes).evict();
+    } catch (_) {
+      // 纯 Dart 单测环境无 WidgetsBinding 时静默忽略
+    }
+  }
+
   /// 写入缓存并按最久未使用顺序淘汰超出数量或总字节上限的条目。
   static void put(String key, Uint8List bytes) {
     if (bytes.isEmpty || bytes.length > maxTotalBytes) return;
     final old = _entries.remove(key);
-    if (old != null) _totalBytes -= old.length;
+    if (old != null) {
+      _totalBytes -= old.length;
+      if (!identical(old, bytes)) _evictBytes(old);
+    }
     _entries[key] = bytes;
     _totalBytes += bytes.length;
 
     while (_entries.length > maxEntries || _totalBytes > maxTotalBytes) {
       final oldestKey = _entries.keys.first;
       final removed = _entries.remove(oldestKey);
-      if (removed != null) _totalBytes -= removed.length;
+      if (removed != null) {
+        _totalBytes -= removed.length;
+        _evictBytes(removed);
+      }
     }
   }
 
   /// 清理全部缓存（如单测重置或主动强制刷新）。
   static void clear() {
+    for (final bytes in _entries.values) {
+      _evictBytes(bytes);
+    }
     _entries.clear();
     _totalBytes = 0;
   }
@@ -82,7 +98,10 @@ class NativeWidgetPreviewCache {
         _entries.keys.where((k) => k.startsWith('poop|')).toList();
     for (final k in keysToRemove) {
       final removed = _entries.remove(k);
-      if (removed != null) _totalBytes -= removed.length;
+      if (removed != null) {
+        _totalBytes -= removed.length;
+        _evictBytes(removed);
+      }
     }
   }
 }
@@ -126,6 +145,8 @@ class NativeTimeWidgetPreview extends StatefulWidget {
     this.readyNotifier,
     this.renderLoader,
     this.clock,
+    this.deferDuringRouteTransition = true,
+    this.readyToRender = true,
   });
 
   final TimeEntry entry;
@@ -147,6 +168,12 @@ class NativeTimeWidgetPreview extends StatefulWidget {
   /// 可选时钟注入（默认 `DateTime.now`），便于单测验证跨午夜 / `dh` 整点缓存失效。
   final DateTime Function()? clock;
 
+  /// 路由推入动画进行中且未命中 LRU 缓存时，暂缓发起原生渲染以避免与转场动画抢占主线程。
+  final bool deferDuringRouteTransition;
+
+  /// 前置异步依赖（如原图本地路径、覆盖配置）是否已就绪；为 `false` 时暂不发起原生请求。
+  final bool readyToRender;
+
   @override
   State<NativeTimeWidgetPreview> createState() =>
       _NativeTimeWidgetPreviewState();
@@ -162,9 +189,22 @@ class _NativeTimeWidgetPreviewState extends State<NativeTimeWidgetPreview> {
   String? _loadedKey;
   /// 当前正在防抖等待或在途请求的目标缓存键。
   String? _pendingKey;
+  /// 最近一次原生返回 null 或抛错的键：同一键不再反复发起无效 IPC，直接回退 Dart 兜底卡。
+  String? _failedKey;
   Uint8List? _bytes;
   bool _nativeUnavailable = false;
   String _lastThemeKey = '';
+  /// 按文件路径缓存最近一次读取的修改时间，避免每次 didChangeDependencies 都阻塞磁盘 stat。
+  String? _cachedStampPath;
+  String _cachedStampValue = '';
+
+  // 路由推入动画门控：未命中缓存时等 260ms 进页动画落稳后再发起原生渲染
+  Animation<double>? _routeAnim;
+  bool _waitingRouteComplete = false;
+  bool _deferredForceImmediate = false;
+  bool _routeCheckScheduled = false;
+  int _routeRecheckCount = 0;
+  static const int _maxRouteRecheckFrames = 120;
 
   bool get _canUseNative {
     if (widget.renderLoader != null) return true;
@@ -175,12 +215,24 @@ class _NativeTimeWidgetPreviewState extends State<NativeTimeWidgetPreview> {
       widget.isLarge ? 'lg' : (widget.isWide ? 'wide' : 'sq');
 
   String _safeFileStamp(File? file) {
-    if (file == null) return '';
-    try {
-      return '${file.path}@${file.lastModifiedSync().millisecondsSinceEpoch}';
-    } catch (_) {
-      return file.path;
+    if (file == null) {
+      _cachedStampPath = null;
+      _cachedStampValue = '';
+      return '';
     }
+    if (_cachedStampPath == file.path) return _cachedStampValue;
+    _cachedStampPath = file.path;
+    _cachedStampValue = file.path;
+    // 异步刷新文件修改时间，避免在 build/didChangeDependencies 里同步阻塞主线程
+    file.lastModified().then((mt) {
+      if (!mounted || _cachedStampPath != file.path) return;
+      final next = '${file.path}@${mt.millisecondsSinceEpoch}';
+      if (next != _cachedStampValue) {
+        _cachedStampValue = next;
+        _scheduleLoad(context, forceImmediate: true);
+      }
+    }).catchError((Object _) {});
+    return _cachedStampValue;
   }
 
   String _avatarFingerprint(List<Pooper> poopers) {
@@ -196,11 +248,30 @@ class _NativeTimeWidgetPreviewState extends State<NativeTimeWidgetPreview> {
   }
 
   String _buildThemeJson(PoopTokens t) {
-    final hex =
-        '#${(t.brand.toARGB32() & 0x00FFFFFF).toRadixString(16).padLeft(6, '0')}';
+    String hex(Color c) =>
+        '#${(c.toARGB32() & 0x00FFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
+    final tokMap = {
+      'isDark': t.isDark,
+      'paper': hex(t.paper),
+      'paperDeep': hex(t.paperDeep),
+      'surface': hex(t.surface),
+      'surface2': hex(t.surface2),
+      'ink': hex(t.ink),
+      'ink2': hex(t.ink2),
+      'ink3': hex(t.ink3),
+      'line': hex(t.line),
+      'brand': hex(t.brand),
+      'brandFill': hex(t.brandFill),
+      'brandInk': hex(t.brandInk),
+      'brandSoft': hex(t.brandSoft),
+      'live': hex(t.live),
+      'liveSoft': hex(t.liveSoft),
+    };
     return jsonEncode({
-      'primaryHex': hex,
+      'primaryHex': hex(t.brand),
       'themeMode': t.isDark ? 'dark' : 'light',
+      'tokens': tokMap,
+      if (t.isDark) 'tokensDark': tokMap else 'tokensLight': tokMap,
     });
   }
 
@@ -272,7 +343,88 @@ class _NativeTimeWidgetPreviewState extends State<NativeTimeWidgetPreview> {
     } catch (_) {}
   }
 
-  void _scheduleLoad(BuildContext context, {bool forceImmediate = false}) {
+  bool get _isRouteEntering {
+    // push 第 1 帧 Flutter 会将新路由置于 offstage=true，此时 animation 被代理为 kAlwaysCompleteAnimation
+    final route = ModalRoute.of(context);
+    if (route != null && route.offstage) return true;
+    final anim = _routeAnim;
+    if (anim == null) return false;
+    final status = anim.status;
+    return status == AnimationStatus.forward ||
+        (status == AnimationStatus.dismissed && anim.value == 0.0);
+  }
+
+  /// 若首帧因 route.offstage 挂起，则下一帧重新核查真实动画状态，防止动画未触发或已 completed 时永久等待。
+  void _scheduleRouteRecheck() {
+    if (_routeCheckScheduled) return;
+    _routeCheckScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _routeCheckScheduled = false;
+      if (!mounted || !_waitingRouteComplete) return;
+      final route = ModalRoute.of(context);
+      final status = _routeAnim?.status;
+      if (route != null && route.offstage) {
+        if (++_routeRecheckCount <= _maxRouteRecheckFrames) {
+          _scheduleRouteRecheck();
+        } else {
+          // 防止后台长期 offstage 路由无限每帧空转
+          _waitingRouteComplete = false;
+          _routeRecheckCount = 0;
+        }
+        return;
+      }
+      _routeRecheckCount = 0;
+      if (status == AnimationStatus.completed) {
+        final force = _deferredForceImmediate;
+        _waitingRouteComplete = false;
+        _deferredForceImmediate = false;
+        if (widget.readyToRender) {
+          _scheduleLoad(
+            context,
+            forceImmediate: force,
+            fromAsyncCallback: true,
+          );
+        }
+      }
+    });
+  }
+
+  void _bindRouteAnimation(BuildContext context) {
+    final nextAnim = ModalRoute.of(context)?.animation;
+    if (nextAnim == _routeAnim) return;
+    _routeAnim?.removeStatusListener(_onRouteAnimStatus);
+    _routeAnim = nextAnim;
+    _routeAnim?.addStatusListener(_onRouteAnimStatus);
+  }
+
+  void _onRouteAnimStatus(AnimationStatus status) {
+    if (!_waitingRouteComplete || !mounted) return;
+    if (status == AnimationStatus.reverse ||
+        status == AnimationStatus.dismissed) {
+      // 用户已发起返回，直接丢弃尚未发出的原生渲染请求
+      _waitingRouteComplete = false;
+      _deferredForceImmediate = false;
+      return;
+    }
+    if (status == AnimationStatus.completed) {
+      final force = _deferredForceImmediate;
+      _waitingRouteComplete = false;
+      _deferredForceImmediate = false;
+      if (widget.readyToRender) {
+        _scheduleLoad(
+          context,
+          forceImmediate: force,
+          fromAsyncCallback: true,
+        );
+      }
+    }
+  }
+
+  void _scheduleLoad(
+    BuildContext context, {
+    bool forceImmediate = false,
+    bool fromAsyncCallback = false,
+  }) {
     final t = context.tokens;
     final themeJson = _buildThemeJson(t);
     _lastThemeKey = themeJson;
@@ -284,9 +436,19 @@ class _NativeTimeWidgetPreviewState extends State<NativeTimeWidgetPreview> {
 
     if (!_canUseNative) {
       _debounceTimer?.cancel();
+      _waitingRouteComplete = false;
       _loadedKey = null;
       _pendingKey = null;
       _setReady(true);
+      return;
+    }
+
+    // 前置依赖（如本地原图或小组件覆写配置）尚未就绪时暂不发请求，且不提前标记就绪
+    if (!widget.readyToRender) {
+      _debounceTimer?.cancel();
+      _waitingRouteComplete = false;
+      _pendingKey = null;
+      _setReady(false);
       return;
     }
 
@@ -294,8 +456,17 @@ class _NativeTimeWidgetPreviewState extends State<NativeTimeWidgetPreview> {
       effectiveStyle: effectiveStyle,
       themeKey: themeJson,
     );
+    if (key == _failedKey) {
+      _debounceTimer?.cancel();
+      _waitingRouteComplete = false;
+      _pendingKey = null;
+      _nativeUnavailable = true;
+      _setReady(true);
+      return;
+    }
     if (key == _loadedKey && _bytes != null) {
       _debounceTimer?.cancel();
+      _waitingRouteComplete = false;
       _pendingKey = null;
       _setReady(true);
       return;
@@ -308,15 +479,26 @@ class _NativeTimeWidgetPreviewState extends State<NativeTimeWidgetPreview> {
       // 滑块松手时若同一目标 key 仍在防抖等待，立即取消定时器并抢先发帧
     }
 
-    // 命中 LRU 内存缓存：0ms 同步切换，零 IPC 开销
+    // 命中 LRU 内存缓存：0ms 同步切换，零 IPC 开销（即使路由仍在推入也直接展示）
     final cached = NativeWidgetPreviewCache.get(key);
     if (cached != null) {
       _debounceTimer?.cancel();
+      _waitingRouteComplete = false;
       final mySeq = ++_requestSeq;
-      _loadedKey = key;
-      _pendingKey = null;
-      _nativeUnavailable = false;
-      _bytes = cached;
+      if (fromAsyncCallback) {
+        // 异步回调（如路由动画完成）命中缓存时必须触发重建，否则界面会停留在兜底卡
+        setState(() {
+          _loadedKey = key;
+          _pendingKey = null;
+          _nativeUnavailable = false;
+          _bytes = cached;
+        });
+      } else {
+        _loadedKey = key;
+        _pendingKey = null;
+        _nativeUnavailable = false;
+        _bytes = cached;
+      }
       if (widget.readyNotifier != null) {
         _setReady(false);
         _precacheIfNeeded(cached).then((_) {
@@ -326,6 +508,18 @@ class _NativeTimeWidgetPreviewState extends State<NativeTimeWidgetPreview> {
       }
       return;
     }
+
+    // 未命中缓存且当前路由正在推入中（含 push 首帧 offstage / dismissed 态）：先挂起请求
+    if (widget.deferDuringRouteTransition && _isRouteEntering) {
+      _debounceTimer?.cancel();
+      _pendingKey = null;
+      _waitingRouteComplete = true;
+      _deferredForceImmediate = forceImmediate;
+      _setReady(false);
+      _scheduleRouteRecheck();
+      return;
+    }
+    _waitingRouteComplete = false;
 
     _pendingKey = key;
     _nativeUnavailable = false;
@@ -360,9 +554,13 @@ class _NativeTimeWidgetPreviewState extends State<NativeTimeWidgetPreview> {
       loader(req).then((result) async {
         if (!mounted || mySeq != _requestSeq) return;
         if (result == null || result.isEmpty) {
+          // 失败时清除旧图引用，切回 Dart 兜底卡展示当前新参数，并记录 _failedKey 避免重复无效 IPC
           setState(() {
             _pendingKey = null;
-            _nativeUnavailable = _bytes == null;
+            _failedKey = key;
+            _loadedKey = null;
+            _bytes = null;
+            _nativeUnavailable = true;
           });
           _setReady(true);
           return;
@@ -375,6 +573,7 @@ class _NativeTimeWidgetPreviewState extends State<NativeTimeWidgetPreview> {
           _bytes = result;
           _loadedKey = key;
           _pendingKey = null;
+          _failedKey = null;
           _nativeUnavailable = false;
         });
         _setReady(true);
@@ -382,7 +581,10 @@ class _NativeTimeWidgetPreviewState extends State<NativeTimeWidgetPreview> {
         if (!mounted || mySeq != _requestSeq) return;
         setState(() {
           _pendingKey = null;
-          _nativeUnavailable = _bytes == null;
+          _failedKey = key;
+          _loadedKey = null;
+          _bytes = null;
+          _nativeUnavailable = true;
         });
         _setReady(true);
       });
@@ -398,6 +600,7 @@ class _NativeTimeWidgetPreviewState extends State<NativeTimeWidgetPreview> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _bindRouteAnimation(context);
     final nextTheme = _buildThemeJson(context.tokens);
     if (nextTheme != _lastThemeKey) {
       final isThemeSwitch = _lastThemeKey.isNotEmpty;
@@ -408,14 +611,16 @@ class _NativeTimeWidgetPreviewState extends State<NativeTimeWidgetPreview> {
   @override
   void didUpdateWidget(covariant NativeTimeWidgetPreview oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // 松手结束滑块拖动（debounce 从非零切回 zero）时立刻发精确帧
+    // 松手结束滑块拖动（debounce 从非零切回 zero）或前置依赖刚就绪时立刻发精确帧
     final endedDrag =
         oldWidget.debounce > Duration.zero && widget.debounce == Duration.zero;
-    _scheduleLoad(context, forceImmediate: endedDrag);
+    final becameReady = !oldWidget.readyToRender && widget.readyToRender;
+    _scheduleLoad(context, forceImmediate: endedDrag || becameReady);
   }
 
   @override
   void dispose() {
+    _routeAnim?.removeStatusListener(_onRouteAnimStatus);
     _debounceTimer?.cancel();
     _requestSeq++;
     super.dispose();
@@ -435,12 +640,7 @@ class _NativeTimeWidgetPreviewState extends State<NativeTimeWidgetPreview> {
     final bytes = _bytes;
     if (_canUseNative && bytes != null && !_nativeUnavailable) {
       final isTicketOrSpecial = effectiveStyle.template == 'ticket' ||
-          const {
-            'love_letter',
-            'love_vinyl',
-            'journal_calendar',
-            'milestone_odometer',
-          }.contains(effectiveStyle.skinId);
+          isSpecialArtTimeSkin(effectiveStyle.skinId);
       final img = Image.memory(
         bytes,
         width: w,
@@ -450,35 +650,46 @@ class _NativeTimeWidgetPreviewState extends State<NativeTimeWidgetPreview> {
         filterQuality: FilterQuality.medium,
       );
       if (isTicketOrSpecial) {
-        return SizedBox(width: w, height: h, child: img);
+        return RepaintBoundary(
+          child: SizedBox(width: w, height: h, child: img),
+        );
       }
-      return Container(
-        width: w,
-        height: h,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(24),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.14),
-              blurRadius: 16,
-              offset: const Offset(0, 8),
+      // 收轻卡片外阴影以降低 Impeller 滚动与退场时的光栅化开销
+      return RepaintBoundary(
+        child: Container(
+          width: w,
+          height: h,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(
+              color: Colors.black.withValues(alpha: 0.06),
+              width: 0.5,
             ),
-          ],
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.10),
+                blurRadius: 8,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: img,
         ),
-        child: img,
       );
     }
 
-    return TimeCardPreview(
-      entry: widget.entry,
-      style: widget.style,
-      linkedPoopers: widget.linkedPoopers,
-      isWide: widget.isWide,
-      isLarge: widget.isLarge,
-      bgFile: widget.bgFile,
-      width: w,
-      height: h,
-      targetDaysOverride: widget.targetDaysOverride,
+    return RepaintBoundary(
+      child: TimeCardPreview(
+        entry: widget.entry,
+        style: widget.style,
+        linkedPoopers: widget.linkedPoopers,
+        isWide: widget.isWide,
+        isLarge: widget.isLarge,
+        bgFile: widget.bgFile,
+        width: w,
+        height: h,
+        targetDaysOverride: widget.targetDaysOverride,
+      ),
     );
   }
 }
@@ -495,10 +706,12 @@ class NativePoopWidgetPreview extends StatefulWidget {
     required this.fallbackAsset,
     required this.slotKey,
     this.pooperId,
+    this.skinId,
     this.scale = 2.0,
     this.refreshToken = 0,
     this.renderLoader,
     this.clock,
+    this.deferDuringRouteTransition = true,
   });
 
   final String type;
@@ -507,12 +720,17 @@ class NativePoopWidgetPreview extends StatefulWidget {
   final String fallbackAsset;
   final String slotKey;
   final String? pooperId;
+  /// 可选皮肤 ID（传入后会纳入缓存键并透传原生 `renderPoopWidgetPreview`）。
+  final String? skinId;
   final double scale;
   final int refreshToken;
   final PoopPreviewLoader? renderLoader;
 
   /// 可选时钟注入（默认 `DateTime.now`），便于单测验证跨午夜缓存失效。
   final DateTime Function()? clock;
+
+  /// 路由推入动画进行中且未命中 LRU 缓存时，暂缓发起原生渲染以避免与转场抢帧。
+  final bool deferDuringRouteTransition;
 
   @override
   State<NativePoopWidgetPreview> createState() =>
@@ -527,15 +745,93 @@ class _NativePoopWidgetPreviewState extends State<NativePoopWidgetPreview> {
   String? _loadedKey;
   /// 当前正在途请求的目标缓存键。
   String? _pendingKey;
+  /// 最近一次失败的目标键，防止同键反复发起注定失败的原生渲染。
+  String? _failedKey;
   Brightness? _lastBrightness;
+  int _lastThemeSig = 0;
   Uint8List? _bytes;
+
+  // 路由推入动画门控
+  Animation<double>? _routeAnim;
+  bool _waitingRouteComplete = false;
+  bool _routeCheckScheduled = false;
+  int _routeRecheckCount = 0;
+  static const int _maxRouteRecheckFrames = 120;
+
+  bool get _isRouteEntering {
+    final route = ModalRoute.of(context);
+    if (route != null && route.offstage) return true;
+    final anim = _routeAnim;
+    if (anim == null) return false;
+    final status = anim.status;
+    return status == AnimationStatus.forward ||
+        (status == AnimationStatus.dismissed && anim.value == 0.0);
+  }
+
+  void _scheduleRouteRecheck() {
+    if (_routeCheckScheduled) return;
+    _routeCheckScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _routeCheckScheduled = false;
+      if (!mounted || !_waitingRouteComplete) return;
+      final route = ModalRoute.of(context);
+      final status = _routeAnim?.status;
+      if (route != null && route.offstage) {
+        if (++_routeRecheckCount <= _maxRouteRecheckFrames) {
+          _scheduleRouteRecheck();
+        } else {
+          _waitingRouteComplete = false;
+          _routeRecheckCount = 0;
+        }
+        return;
+      }
+      _routeRecheckCount = 0;
+      if (status == AnimationStatus.completed) {
+        _waitingRouteComplete = false;
+        final brightness =
+            _lastBrightness ?? MediaQuery.platformBrightnessOf(context);
+        _ensureLoaded(brightness, _lastThemeSig, fromAsyncCallback: true);
+      }
+    });
+  }
+
+  void _bindRouteAnimation(BuildContext context) {
+    final nextAnim = ModalRoute.of(context)?.animation;
+    if (nextAnim == _routeAnim) return;
+    _routeAnim?.removeStatusListener(_onRouteAnimStatus);
+    _routeAnim = nextAnim;
+    _routeAnim?.addStatusListener(_onRouteAnimStatus);
+  }
+
+  void _onRouteAnimStatus(AnimationStatus status) {
+    if (!_waitingRouteComplete || !mounted) return;
+    if (status == AnimationStatus.reverse ||
+        status == AnimationStatus.dismissed) {
+      _waitingRouteComplete = false;
+      return;
+    }
+    if (status == AnimationStatus.completed) {
+      _waitingRouteComplete = false;
+      final brightness =
+          _lastBrightness ?? MediaQuery.platformBrightnessOf(context);
+      _ensureLoaded(brightness, _lastThemeSig, fromAsyncCallback: true);
+    }
+  }
 
   bool get _canUseNative {
     if (widget.renderLoader != null) return true;
     return !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
   }
 
-  String _buildKey(Brightness brightness) {
+  int _themeSignature(PoopTokens t) => Object.hash(
+        t.isDark,
+        t.brandFill,
+        t.paper,
+        t.paperDeep,
+        t.surface,
+      );
+
+  String _buildKey(Brightness brightness, int themeSig) {
     final bucket = _currentTimeBucket(
       hourly: false,
       now: (widget.clock ?? DateTime.now)(),
@@ -544,41 +840,82 @@ class _NativePoopWidgetPreviewState extends State<NativePoopWidgetPreview> {
       'poop',
       bucket,
       brightness.name,
+      themeSig.toRadixString(16),
       widget.type,
       widget.pooperId ?? '',
+      widget.skinId ?? '',
       widget.scale.toStringAsFixed(2),
       widget.refreshToken,
     ].join('|');
   }
 
-  void _ensureLoaded(Brightness brightness) {
+  void _ensureLoaded(
+    Brightness brightness,
+    int themeSig, {
+    bool fromAsyncCallback = false,
+  }) {
     _lastBrightness = brightness;
+    _lastThemeSig = themeSig;
     if (!_canUseNative) return;
-    final key = _buildKey(brightness);
+    final key = _buildKey(brightness, themeSig);
+    if (key == _failedKey) return;
     if (key == _loadedKey && _bytes != null) return;
     if (key == _pendingKey) return;
 
     final cached = NativeWidgetPreviewCache.get(key);
     if (cached != null) {
       _requestSeq++;
-      _loadedKey = key;
-      _pendingKey = null;
-      _bytes = cached;
+      _waitingRouteComplete = false;
+      if (fromAsyncCallback) {
+        setState(() {
+          _loadedKey = key;
+          _pendingKey = null;
+          _failedKey = null;
+          _bytes = cached;
+        });
+      } else {
+        _loadedKey = key;
+        _pendingKey = null;
+        _failedKey = null;
+        _bytes = cached;
+      }
       return;
     }
 
+    // 未命中缓存且路由正在推入中（含 push 首帧 offstage / dismissed 态）：先挂起
+    if (widget.deferDuringRouteTransition && _isRouteEntering) {
+      _pendingKey = null;
+      _waitingRouteComplete = true;
+      _scheduleRouteRecheck();
+      return;
+    }
+    _waitingRouteComplete = false;
+
     _pendingKey = key;
     final mySeq = ++_requestSeq;
-    final loader = widget.renderLoader ?? _binding.renderPoopWidgetPreview;
-    loader(
-      type: widget.type,
-      pooperId: widget.pooperId,
-      slotKey: widget.slotKey,
-      scale: widget.scale,
-    ).then((result) {
+    final future = widget.renderLoader != null
+        ? widget.renderLoader!(
+            type: widget.type,
+            pooperId: widget.pooperId,
+            slotKey: widget.slotKey,
+            scale: widget.scale,
+          )
+        : _binding.renderPoopWidgetPreview(
+            type: widget.type,
+            pooperId: widget.pooperId,
+            skinId: widget.skinId,
+            slotKey: widget.slotKey,
+            scale: widget.scale,
+          );
+    future.then((result) {
       if (!mounted || mySeq != _requestSeq) return;
       if (result == null || result.isEmpty) {
-        _pendingKey = null;
+        setState(() {
+          _pendingKey = null;
+          _failedKey = key;
+          _loadedKey = null;
+          _bytes = null;
+        });
         return;
       }
       NativeWidgetPreviewCache.put(key, result);
@@ -586,19 +923,27 @@ class _NativePoopWidgetPreviewState extends State<NativePoopWidgetPreview> {
         _bytes = result;
         _loadedKey = key;
         _pendingKey = null;
+        _failedKey = null;
       });
     }).catchError((Object _) {
       if (!mounted || mySeq != _requestSeq) return;
-      _pendingKey = null;
+      setState(() {
+        _pendingKey = null;
+        _failedKey = key;
+        _loadedKey = null;
+        _bytes = null;
+      });
     });
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _bindRouteAnimation(context);
     final brightness = MediaQuery.platformBrightnessOf(context);
-    if (brightness != _lastBrightness) {
-      _ensureLoaded(brightness);
+    final themeSig = _themeSignature(context.tokens);
+    if (brightness != _lastBrightness || themeSig != _lastThemeSig) {
+      _ensureLoaded(brightness, themeSig);
     }
   }
 
@@ -607,17 +952,20 @@ class _NativePoopWidgetPreviewState extends State<NativePoopWidgetPreview> {
     super.didUpdateWidget(oldWidget);
     final brightness =
         _lastBrightness ?? MediaQuery.platformBrightnessOf(context);
+    final themeSig = _lastThemeSig;
     if (oldWidget.type != widget.type ||
         oldWidget.pooperId != widget.pooperId ||
+        oldWidget.skinId != widget.skinId ||
         oldWidget.scale != widget.scale ||
         oldWidget.refreshToken != widget.refreshToken ||
         oldWidget.clock != widget.clock) {
-      _ensureLoaded(brightness);
+      _ensureLoaded(brightness, themeSig);
     }
   }
 
   @override
   void dispose() {
+    _routeAnim?.removeStatusListener(_onRouteAnimStatus);
     _requestSeq++;
     super.dispose();
   }
@@ -626,20 +974,24 @@ class _NativePoopWidgetPreviewState extends State<NativePoopWidgetPreview> {
   Widget build(BuildContext context) {
     final bytes = _bytes;
     if (_canUseNative && bytes != null) {
-      return Image.memory(
-        bytes,
+      return RepaintBoundary(
+        child: Image.memory(
+          bytes,
+          width: widget.width,
+          height: widget.height,
+          fit: BoxFit.contain,
+          gaplessPlayback: true,
+          filterQuality: FilterQuality.medium,
+        ),
+      );
+    }
+    return RepaintBoundary(
+      child: Image.asset(
+        widget.fallbackAsset,
         width: widget.width,
         height: widget.height,
         fit: BoxFit.contain,
-        gaplessPlayback: true,
-        filterQuality: FilterQuality.medium,
-      );
-    }
-    return Image.asset(
-      widget.fallbackAsset,
-      width: widget.width,
-      height: widget.height,
-      fit: BoxFit.contain,
+      ),
     );
   }
 }

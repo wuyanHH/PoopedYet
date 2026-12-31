@@ -117,6 +117,22 @@ class _PoopParallaxPredictiveTransitionState<T>
   double _maxProgress = 0.0;
   bool _noProgressGesture = false;
 
+  // 缓存缓动动画与位移插值对象，彻底消除转场每帧重建、CurvedAnimation 泄漏，
+  // 以及在 build() 阶段切换 ProxyAnimation.parent 引发的同步 notifyListeners() 风险。
+  static const Animation<Offset> _zeroOffset =
+      AlwaysStoppedAnimation<Offset>(Offset.zero);
+  static final Tween<Offset> _primaryTween =
+      Tween<Offset>(begin: const Offset(1.0, 0.0), end: Offset.zero);
+  static final Tween<Offset> _secondaryTween =
+      Tween<Offset>(begin: Offset.zero, end: const Offset(-0.24, 0.0));
+
+  late CurvedAnimation _primaryCurved;
+  late CurvedAnimation _secondaryCurved;
+  late Animation<Offset> _primaryCurvedOffset;
+  late Animation<Offset> _secondaryCurvedOffset;
+  late Animation<Offset> _primaryLinearOffset;
+  late Animation<Offset> _secondaryLinearOffset;
+
   bool get _canHandleBack =>
       widget.route.isCurrent &&
       !widget.route.isFirst &&
@@ -126,6 +142,46 @@ class _PoopParallaxPredictiveTransitionState<T>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _primaryCurved = CurvedAnimation(
+      parent: widget.animation,
+      curve: const Cubic(0.22, 1.0, 0.36, 1.0),
+      reverseCurve: Curves.easeOutCubic,
+    );
+    _secondaryCurved = CurvedAnimation(
+      parent: widget.secondaryAnimation,
+      curve: const Cubic(0.22, 1.0, 0.36, 1.0),
+      reverseCurve: Curves.easeOutCubic,
+    );
+    _primaryCurvedOffset = _primaryTween.animate(_primaryCurved);
+    _secondaryCurvedOffset = _secondaryTween.animate(_secondaryCurved);
+    _primaryLinearOffset = _primaryTween.animate(widget.animation);
+    _secondaryLinearOffset = _secondaryTween.animate(widget.secondaryAnimation);
+  }
+
+  @override
+  void didUpdateWidget(covariant _PoopParallaxPredictiveTransition<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.animation != widget.animation) {
+      _primaryCurved.dispose();
+      _primaryCurved = CurvedAnimation(
+        parent: widget.animation,
+        curve: const Cubic(0.22, 1.0, 0.36, 1.0),
+        reverseCurve: Curves.easeOutCubic,
+      );
+      _primaryCurvedOffset = _primaryTween.animate(_primaryCurved);
+      _primaryLinearOffset = _primaryTween.animate(widget.animation);
+    }
+    if (oldWidget.secondaryAnimation != widget.secondaryAnimation) {
+      _secondaryCurved.dispose();
+      _secondaryCurved = CurvedAnimation(
+        parent: widget.secondaryAnimation,
+        curve: const Cubic(0.22, 1.0, 0.36, 1.0),
+        reverseCurve: Curves.easeOutCubic,
+      );
+      _secondaryCurvedOffset = _secondaryTween.animate(_secondaryCurved);
+      _secondaryLinearOffset =
+          _secondaryTween.animate(widget.secondaryAnimation);
+    }
   }
 
   @override
@@ -134,6 +190,8 @@ class _PoopParallaxPredictiveTransitionState<T>
     if (_predictiveBackActive) {
       widget.route.handleCancelBackGesture();
     }
+    _primaryCurved.dispose();
+    _secondaryCurved.dispose();
     super.dispose();
   }
 
@@ -193,138 +251,122 @@ class _PoopParallaxPredictiveTransitionState<T>
     final isDark = t.isDark;
     final screenWidth = MediaQuery.sizeOf(context).width;
 
-    // 1. 系统预测性返回手势进行中：24dp 圆角 + 暖调投影 + 缩放偏移浮卡（底页已真实唤醒可见）
-    if (_predictiveBackActive) {
-      final p = _backProgress.clamp(0.0, 1.0);
-      final scale = 1.0 - 0.12 * p;
-      final dir = _swipeEdge == SwipeEdge.left ? 1.0 : -1.0;
-      final dx = dir * screenWidth * 0.10 * p;
-      final radius = 24.0 * p;
-
-      return Transform.translate(
-        offset: Offset(dx, 0),
-        child: Transform.scale(
-          scale: scale,
-          alignment: Alignment.center,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(radius),
-              boxShadow: [
-                BoxShadow(
-                  color: (isDark ? Colors.black : const Color(0xFF2E2622))
-                      .withValues(alpha: (isDark ? 0.52 : 0.20) * p),
-                  blurRadius: 28.0 * p,
-                  spreadRadius: 2.0 * p,
-                  offset: Offset(0, 6.0 * p),
-                ),
-              ],
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(radius),
-              child: widget.child,
-            ),
-          ),
-        ),
-      );
-    }
-
-    // 2. 常规进出转场：
-    //    系统手势返回中直接使用线性 animation 保证 1:1 跟手；常规进出使用柔顺缓动曲线。
     final linearMode = widget.route.popGestureInProgress && !_noProgressGesture;
-    final primaryCurve = linearMode
-        ? widget.animation
-        : CurvedAnimation(
-            parent: widget.animation,
-            curve: const Cubic(0.22, 1.0, 0.36, 1.0),
-            reverseCurve: Curves.easeOutCubic,
-          );
-    final secondaryCurve = linearMode
-        ? widget.secondaryAnimation
-        : CurvedAnimation(
-            parent: widget.secondaryAnimation,
-            curve: const Cubic(0.22, 1.0, 0.36, 1.0),
-            reverseCurve: Curves.easeOutCubic,
-          );
+    final Animation<double> activePrimary = _predictiveBackActive
+        ? kAlwaysCompleteAnimation
+        : (linearMode ? widget.animation : _primaryCurved);
+    final Animation<double> activeSecondary = _predictiveBackActive
+        ? kAlwaysDismissedAnimation
+        : (linearMode ? widget.secondaryAnimation : _secondaryCurved);
+    final Animation<Offset> activePrimaryOffset = _predictiveBackActive
+        ? _zeroOffset
+        : (linearMode ? _primaryLinearOffset : _primaryCurvedOffset);
+    final Animation<Offset> activeSecondaryOffset = _predictiveBackActive
+        ? _zeroOffset
+        : (linearMode ? _secondaryLinearOffset : _secondaryCurvedOffset);
 
     final shadowColor =
         isDark ? const Color(0x3D000000) : const Color(0x162E2622);
     final scrimColor =
         isDark ? const Color(0x42000000) : const Color(0x142E2622);
 
-    // 使用 RepaintBoundary 隔离前景页子树，避免转场每一帧重复光栅化；
-    // 同时以 14px 窄条线性渐变软阴影替代整屏 BoxShadow(blurRadius: 18)，
-    // 彻底消除 Impeller 后端下每帧整屏离屏高斯模糊造成的进页掉帧。
-    Widget transitionChild = AnimatedBuilder(
-      animation: Listenable.merge([primaryCurve, secondaryCurve]),
-      builder: (context, child) {
-        final showEdgeShadow =
-            primaryCurve.value > 0.0 && primaryCurve.value < 1.0;
-        final showScrim = secondaryCurve.value > 0.0;
+    // 预测性返回手势参数（未激活时恒为恒等变换，不改变 Widget 树结构）
+    final p = _predictiveBackActive ? _backProgress.clamp(0.0, 1.0) : 0.0;
+    final scale = 1.0 - 0.12 * p;
+    final dir = _swipeEdge == SwipeEdge.left ? 1.0 : -1.0;
+    final dx = _predictiveBackActive ? dir * screenWidth * 0.10 * p : 0.0;
+    final radius = 24.0 * p;
+    final clipActive = _predictiveBackActive && p > 0.001;
 
-        Widget content = child!;
-        if (showEdgeShadow) {
-          content = Stack(
-            clipBehavior: Clip.none,
-            fit: StackFit.passthrough,
-            children: [
-              Positioned(
-                left: -14,
-                top: 0,
-                bottom: 0,
-                width: 14,
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.centerLeft,
-                        end: Alignment.centerRight,
-                        colors: [
-                          Colors.transparent,
-                          shadowColor,
-                        ],
+    // 保持绝对恒定的 Widget 树拓扑与 Stack 槽位顺序，彻底消除进退场与预测性返回时的
+    // GlobalKey Reparenting 及 RepaintBoundary 纹理缓存销毁重建。
+    return SlideTransition(
+      position: activeSecondaryOffset,
+      child: SlideTransition(
+        position: activePrimaryOffset,
+        child: Transform.translate(
+          offset: Offset(dx, 0),
+          child: Transform.scale(
+            scale: scale,
+            alignment: Alignment.center,
+            child: Stack(
+              clipBehavior: Clip.none,
+              fit: StackFit.passthrough,
+              children: [
+                // 槽位 0（恒定）：14px 左侧软渐变边缘阴影，由独立 AnimatedBuilder 局部驱动
+                Positioned(
+                  left: -14,
+                  top: 0,
+                  bottom: 0,
+                  width: 14,
+                  child: IgnorePointer(
+                    child: AnimatedBuilder(
+                      animation: activePrimary,
+                      builder: (context, child) {
+                        final v = activePrimary.value;
+                        if (_predictiveBackActive || v <= 0.0 || v >= 1.0) {
+                          return const SizedBox.shrink();
+                        }
+                        return child!;
+                      },
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.centerLeft,
+                            end: Alignment.centerRight,
+                            colors: [Colors.transparent, shadowColor],
+                          ),
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-              content,
-            ],
-          );
-        }
-
-        if (showScrim) {
-          content = Stack(
-            fit: StackFit.passthrough,
-            children: [
-              content,
-              IgnorePointer(
-                child: ColoredBox(
-                  color: scrimColor.withValues(
-                    alpha: scrimColor.a * secondaryCurve.value,
+                // 槽位 1（恒定）：页面本体，永久固定在此槽位；非手势态 Clip.none 零开销
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(radius),
+                  clipBehavior: clipActive ? Clip.antiAlias : Clip.none,
+                  child: RepaintBoundary(child: widget.child),
+                ),
+                // 槽位 2（恒定）：预测性返回时的轻量描边边界（替代整屏高斯模糊阴影）
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: clipActive
+                        ? DecoratedBox(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(radius),
+                              border: Border.all(
+                                color: (isDark
+                                        ? Colors.white
+                                        : const Color(0xFF2E2622))
+                                    .withValues(
+                                        alpha: (isDark ? 0.14 : 0.12) * p),
+                                width: 1.0,
+                              ),
+                            ),
+                          )
+                        : const SizedBox.shrink(),
                   ),
                 ),
-              ),
-            ],
-          );
-        }
-
-        return SlideTransition(
-          position: Tween<Offset>(
-            begin: Offset.zero,
-            end: const Offset(-0.24, 0.0),
-          ).animate(secondaryCurve),
-          child: SlideTransition(
-            position: Tween<Offset>(
-              begin: const Offset(1.0, 0.0),
-              end: Offset.zero,
-            ).animate(primaryCurve),
-            child: content,
+                // 槽位 3（恒定）：底页 Warm Scrim 压暗层，由独立 AnimatedBuilder 局部驱动
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: AnimatedBuilder(
+                      animation: activeSecondary,
+                      builder: (context, _) {
+                        final v = activeSecondary.value;
+                        if (v <= 0.0) return const SizedBox.shrink();
+                        return ColoredBox(
+                          color: scrimColor.withValues(alpha: scrimColor.a * v),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
-        );
-      },
-      child: RepaintBoundary(child: widget.child),
+        ),
+      ),
     );
-
-    return transitionChild;
   }
 }

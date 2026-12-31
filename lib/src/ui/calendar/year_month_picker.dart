@@ -7,6 +7,7 @@ import '../../calendar/calendar_math.dart';
 import '../../state/calendar_data.dart';
 import '../../state/settings.dart';
 import '../../theme/tokens.dart';
+import '../widgets/poop_date_bounds.dart';
 import '../widgets/settings_widgets.dart';
 import '../widgets/sheet_shell.dart';
 
@@ -16,20 +17,22 @@ import '../widgets/sheet_shell.dart';
 
 /// 年月快速选择弹窗（月模式专属，无任何 Tab）。
 ///
-/// 可选传入 [minYear] / [maxYear] 以解锁历史出生日或远期纪念日选择；
+/// 可选传入 [bounds]（推荐）或兼容参数 [minYear] / [maxYear] 以解锁历史出生日或远期纪念日选择；
 /// 省略时沿用首页排便日历默认的 `[2015, 当前年+6]`。
 Future<DateTime?> showYearMonthPickerSheet(
   BuildContext context, {
   required DateTime current,
+  PoopDateBounds? bounds,
   int? minYear,
   int? maxYear,
 }) {
+  final normalized = bounds?.normalize();
   return showPoopSheet<DateTime>(
     context,
     builder: (_) => _YearMonthPickerSheet(
       current: current,
-      minYear: minYear,
-      maxYear: maxYear,
+      minYear: normalized?.minYear ?? minYear,
+      maxYear: normalized?.maxYear ?? maxYear,
     ),
   );
 }
@@ -66,12 +69,21 @@ class _YearMonthPickerSheet extends ConsumerStatefulWidget {
 }
 
 class _YearMonthPickerSheetState extends ConsumerState<_YearMonthPickerSheet> {
-  late int _year = widget.current.year;
+  // 初始年份必须夹到 [_minYear, _maxYear]：当前视图年份可能落在边界之外
+  // （如历史边界下传入 2015 以前的月份、或默认边界下传入很远的年份），
+  // 否则「上一年/下一年」按钮与年份网格会处于越界且无法恢复的状态。
+  late int _year = _clampYear(widget.current.year);
   bool _showYearGrid = false;
   late int _yearGridPageBase = (_year ~/ 12) * 12;
 
   int get _minYear => widget.minYear ?? 2015;
-  int get _maxYear => widget.maxYear ?? (DateTime.now().year + 6);
+  // 保证 maxYear 不小于 minYear，避免 clamp 抛错
+  int get _maxYear {
+    final max = widget.maxYear ?? (DateTime.now().year + 6);
+    return max < _minYear ? _minYear : max;
+  }
+
+  int _clampYear(int y) => y.clamp(_minYear, _maxYear);
 
   void _changeYear(int y) {
     if (y < _minYear || y > _maxYear) return;
@@ -235,9 +247,10 @@ class _YearMonthPickerSheetState extends ConsumerState<_YearMonthPickerSheet> {
   Widget _buildYearsGrid(PoopTokens t, DateTime today) {
     final years = List.generate(12, (i) => _yearGridPageBase + i);
     final showDecades = (_maxYear - _minYear) >= 30;
+    // 年代快捷条按实际 [minYear, maxYear] 动态生成（历史边界下可覆盖 1900s ~ 2100s），
+    // 不再硬编码 1950~2020，避免 1900 前后与 2030 以后无快捷入口。
     final decades = <int>[
-      for (final d in const [1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020])
-        if (d + 9 >= _minYear && d <= _maxYear) d,
+      for (var d = (_minYear ~/ 10) * 10; d <= _maxYear; d += 10) d,
     ];
 
     return Column(

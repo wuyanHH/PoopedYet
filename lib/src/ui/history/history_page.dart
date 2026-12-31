@@ -28,25 +28,51 @@ import 'history_stats_view.dart';
 /// - 明细态：按日分组的时间线，右上角进入筛选页；
 /// - 统计态：多周期健康仪表盘 + 布里斯托分布 + 高峰时段 + 右上角一键导出 CSV。
 class HistoryPage extends ConsumerStatefulWidget {
-  const HistoryPage({super.key});
+  const HistoryPage({super.key, this.focusDay});
+
+  /// 【A6】从桌面「本周热力条」点击格子进入时携带的目标日期。
+  ///
+  /// 非 null 时：直接停在「明细」页，并临时把筛选器设为这一天（from=to=该日）；
+  /// 退出历史页时恢复进入前的筛选条件，避免污染用户已有的筛选状态。
+  final DateTime? focusDay;
 
   @override
   ConsumerState<HistoryPage> createState() => _HistoryPageState();
 }
 
 class _HistoryPageState extends ConsumerState<HistoryPage> {
-  HistoryTab _tab = HistoryTab.stats;
+  late HistoryTab _tab =
+      widget.focusDay != null ? HistoryTab.timeline : HistoryTab.stats;
   bool _exportingCsv = false;
-  late final PageController _pageController = PageController(initialPage: 0);
+  late final PageController _pageController = PageController(
+    initialPage: widget.focusDay != null ? HistoryTab.timeline.index : 0,
+  );
   final ValueNotifier<double> _pageProgress = ValueNotifier<double>(0.0);
   late final ScrollController _timelineScrollCtrl = ScrollController();
   late final ScrollController _statsScrollCtrl = ScrollController();
   int? _programmaticTargetPage;
 
+  /// 进入定位模式前的筛选快照（仅 focusDay 非 null 时使用）。
+  HistoryFilter? _savedFilter;
+
+  /// 提前捕获筛选 Notifier：dispose 阶段不能再安全使用 ref。
+  late final HistoryFilterNotifier _filterNotifier;
+
   @override
   void initState() {
     super.initState();
     _pageController.addListener(_syncPageProgress);
+    _filterNotifier = ref.read(historyFilterProvider.notifier);
+    final day = widget.focusDay;
+    if (day != null) {
+      _savedFilter = ref.read(historyFilterProvider);
+      final target = DateTime(day.year, day.month, day.day);
+      // Riverpod 不允许在 build 阶段修改 provider，推迟到首帧后应用单日筛选
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _filterNotifier.apply(HistoryFilter(from: target, to: target));
+      });
+    }
   }
 
   void _syncPageProgress() {
@@ -58,6 +84,12 @@ class _HistoryPageState extends ConsumerState<HistoryPage> {
 
   @override
   void dispose() {
+    // 【A6】退出定位模式时恢复进入前的筛选；dispose 期间不能修改 provider，改用微任务延后。
+    final saved = _savedFilter;
+    if (saved != null) {
+      final notifier = _filterNotifier;
+      Future.microtask(() => notifier.apply(saved));
+    }
     _pageController.removeListener(_syncPageProgress);
     _pageController.dispose();
     _pageProgress.dispose();

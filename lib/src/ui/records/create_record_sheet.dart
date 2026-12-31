@@ -18,6 +18,7 @@ import '../../state/sync_state.dart';
 import '../../theme/tokens.dart';
 import '../../widget/widget_snapshot_service.dart';
 import '../widgets/app_notice.dart';
+import '../widgets/poop_date_bounds.dart';
 import '../widgets/poop_date_picker_sheet.dart';
 import '../widgets/pooper_picker.dart';
 import '../widgets/sheet_shell.dart';
@@ -168,14 +169,11 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: t.isDark
-                      ? const Color(0xFF331F12)
-                      : const Color(0xFFFFF7ED),
+                  // 统一改用 PoopTokens.pending 派生色，随 8 色主题与深浅材质自适应（B15）
+                  color: t.pending.withValues(alpha: t.isDark ? 0.16 : 0.10),
                   borderRadius: BorderRadius.circular(14),
                   border: Border.all(
-                    color: t.isDark
-                        ? const Color(0xFF6E3E1C)
-                        : const Color(0xFFFDBA74),
+                    color: t.pending.withValues(alpha: t.isDark ? 0.48 : 0.36),
                   ),
                 ),
                 child: Column(
@@ -186,9 +184,7 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
                         Icon(
                           LucideIcons.triangleAlert,
                           size: 16,
-                          color: t.isDark
-                              ? const Color(0xFFFB923C)
-                              : const Color(0xFFEA580C),
+                          color: t.pending,
                         ),
                         const SizedBox(width: 8),
                         Expanded(
@@ -197,9 +193,7 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
                             style: TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w700,
-                              color: t.isDark
-                                  ? const Color(0xFFFDBA74)
-                                  : const Color(0xFF9A3412),
+                              color: t.pending,
                             ),
                           ),
                         ),
@@ -216,9 +210,7 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
                                 ? LucideIcons.circleCheck
                                 : LucideIcons.circle,
                             size: 16,
-                            color: t.isDark
-                                ? const Color(0xFFFB923C)
-                                : const Color(0xFFEA580C),
+                            color: t.pending,
                           ),
                           const SizedBox(width: 6),
                           Expanded(
@@ -226,9 +218,7 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
                               '本次新建时自动结束上一条记录（推荐）',
                               style: TextStyle(
                                 fontSize: 12,
-                                color: t.isDark
-                                    ? const Color(0xFFFDBA74)
-                                    : const Color(0xFF9A3412),
+                                color: t.pending,
                               ),
                             ),
                           ),
@@ -523,15 +513,10 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
   }
 
   Future<void> _pickDay() async {
-    final now = DateTime.now();
-    final first = DateTime(now.year - 5);
-    // 使用 addDays 而非 Duration(days: 1)，避免 DST 切换日产生小时偏移
-    final last = addDays(now, 1);
     final picked = await showPoopDatePickerSheet(
       context,
       initialDate: _day,
-      firstDate: first,
-      lastDate: last,
+      bounds: _dateBounds(),
       title: '选择记录日期',
     );
     if (picked == null || !mounted) return;
@@ -547,12 +532,21 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
     });
   }
 
+  /// 新建记录统一的日期边界：近 5 年 ~ 明天。
+  /// 一级「选择记录日期」与二级时间选择器共用，避免二级「换日期」静默回落到未来 2 年。
+  /// 使用 addDays 而非 Duration(days: 1)，避免 DST 切换日产生小时偏移。
+  PoopDateBounds _dateBounds() {
+    final now = DateTime.now();
+    return PoopDateBounds(first: DateTime(now.year - 5), last: addDays(now, 1));
+  }
+
   Future<void> _pickTime({required bool isStart}) async {
     final at = await pickDateTime(
       context,
       initial: isStart
           ? _start
           : (_end ?? _start.add(const Duration(minutes: 10))),
+      bounds: _dateBounds(),
       baseStartTime: isStart ? null : _start,
     );
     if (at == null || !mounted) return;
@@ -609,23 +603,28 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
 
     try {
       if (_isLiveNow) {
-        // 当前实时开屙
-        final res = await db.startPoop(
-          pooperId: pooperId,
-          at: _start,
-          bristolType: _bristolType,
-          autoSettlePrevious: _autoSettlePrevious,
-        );
+        // 当前实时开屙：主记录与备注包入同一事务，避免备注失败重试时重复打卡（B10）
+        final res = await db.transaction(() async {
+          final startRes = await db.startPoop(
+            pooperId: pooperId,
+            at: _start,
+            bristolType: _bristolType,
+            autoSettlePrevious: _autoSettlePrevious,
+          );
+          if (startRes is StartPoopOk) {
+            for (final tag in _selectedTags) {
+              await db.addNote(startRes.record.id, tag, syncWidget: false);
+              await db.bumpNoteTemplate(tag);
+            }
+            final customNote = _noteCtrl.text.trim();
+            if (customNote.isNotEmpty) {
+              await db.addNote(startRes.record.id, customNote, syncWidget: false);
+            }
+          }
+          return startRes;
+        });
 
         if (res is StartPoopOk) {
-          for (final tag in _selectedTags) {
-            await db.addNote(res.record.id, tag, syncWidget: false);
-            await db.bumpNoteTemplate(tag);
-          }
-          final customNote = _noteCtrl.text.trim();
-          if (customNote.isNotEmpty) {
-            await db.addNote(res.record.id, customNote, syncWidget: false);
-          }
           ref
               .read(autoSyncCoordinatorProvider)
               .requestImmediatePush('开始打卡');
@@ -647,25 +646,27 @@ class _CreateRecordSheetState extends ConsumerState<CreateRecordSheet> {
           return;
         }
       } else {
-        // 补记或带结束时间记录：统一走 addHistoricalRecord 确保纳入 syncOutbox 并统一按分钟对齐入库
+        // 补记或带结束时间记录：统一走 addHistoricalRecord 并与备注同事务提交
         final cleanStart = toMinutePrecision(_start);
         final cleanEnd = _end == null ? null : toMinutePrecision(_end!);
-        final rec = await db.addHistoricalRecord(
-          pooperId: pooperId,
-          startedAt: cleanStart,
-          endedAt: cleanEnd,
-          endUnknown: cleanEnd == null,
-          bristolType: _bristolType,
-        );
+        await db.transaction(() async {
+          final rec = await db.addHistoricalRecord(
+            pooperId: pooperId,
+            startedAt: cleanStart,
+            endedAt: cleanEnd,
+            endUnknown: cleanEnd == null,
+            bristolType: _bristolType,
+          );
 
-        for (final tag in _selectedTags) {
-          await db.addNote(rec.id, tag, syncWidget: false);
-          await db.bumpNoteTemplate(tag);
-        }
-        final customNote = _noteCtrl.text.trim();
-        if (customNote.isNotEmpty) {
-          await db.addNote(rec.id, customNote, syncWidget: false);
-        }
+          for (final tag in _selectedTags) {
+            await db.addNote(rec.id, tag, syncWidget: false);
+            await db.bumpNoteTemplate(tag);
+          }
+          final customNote = _noteCtrl.text.trim();
+          if (customNote.isNotEmpty) {
+            await db.addNote(rec.id, customNote, syncWidget: false);
+          }
+        });
       }
 
       if (!mounted) return;
