@@ -1,3 +1,4 @@
+import '../core/format.dart';
 import '../data/database.dart';
 
 /// 一次记录的四副面孔。
@@ -144,14 +145,12 @@ String endLabel(PoopRecord r, {required DateTime now}) {
       return '未记结束';
     case RecordState.done:
       final e = r.endedAt!;
-      return '${e.hour.toString().padLeft(2, '0')}:'
-          '${e.minute.toString().padLeft(2, '0')}';
+      return formatHm(e);
   }
 }
 
 /// `HH:mm`
-String hhmm(DateTime d) =>
-    '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+String hhmm(DateTime d) => formatHm(d);
 
 /// 为跨天结束时间添加真实日期偏移前缀（同天无前缀、差 1 天「次日 」、差 N 天「+N天 」）。
 String endLabelWithDayOffset(

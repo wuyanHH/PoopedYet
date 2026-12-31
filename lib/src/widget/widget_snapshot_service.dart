@@ -6,6 +6,8 @@ import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../calendar/calendar_math.dart';
+import '../calendar/lunar_calendar.dart';
+import '../core/format.dart';
 import '../data/database.dart';
 import '../data/media/media_store.dart';
 import '../data/queries.dart';
@@ -26,7 +28,7 @@ class WidgetSnapshotService {
   Future<WidgetSnapshot> buildSnapshot({DateTime? nowOverride}) async {
     final now = nowOverride ?? DateTime.now();
     final todayStart = startOfDay(now);
-    final tomorrowStart = todayStart.add(const Duration(days: 1));
+    final tomorrowStart = addDays(todayStart, 1); // addDays 免疫夏令时 23h/25h 偏移
 
     // 1. 获取成员：一次取全表，活跃的在前、归档的在后。
     //
@@ -147,7 +149,7 @@ class WidgetSnapshotService {
         : WeekStart.monday;
     final weekDaysList = weekDaysOf(now, weekStart);
     final weekFrom = startOfDay(weekDaysList.first);
-    final weekTo = startOfDay(weekDaysList.last).add(const Duration(days: 1));
+    final weekTo = addDays(startOfDay(weekDaysList.last), 1);
     final weekCountsMap = await _db.countsInRange(weekFrom, weekTo);
 
     // 查本周的节假日情况
@@ -232,7 +234,7 @@ class WidgetSnapshotService {
     // 这里同时算出「全家」与「每位成员各自」两套打卡日期集合：单人卡片上的
     // 「连续顺畅 N 天」必须是 TA 自己的，用全家口径会虚高 —— 一个人天天记、
     // 另一个人从没记过，两个人的组件却显示同一个数字。
-    final streakYearAgo = todayStart.subtract(const Duration(days: 366));
+    final streakYearAgo = addDays(todayStart, -366);
     final distinctDatesQuery = _db.selectOnly(_db.poopRecords, distinct: true)
       ..addColumns([_db.poopRecords.startedAt, _db.poopRecords.pooperId])
       ..where(_db.poopRecords.startedAt.isBiggerOrEqualValue(streakYearAgo));
@@ -302,8 +304,9 @@ class WidgetSnapshotService {
         lastDesc =
             '今日 ${memberTodayRecords.length} 次 · ${DateFormat('HH:mm').format(memberMostRecent.startedAt)}';
       } else if (memberMostRecent != null) {
+        // 用纯日期天数差代替 difference().inDays，避免夏令时切换日把「昨天」误判为「今天」
         final diffDays =
-            todayStart.difference(startOfDay(memberMostRecent.startedAt)).inDays;
+            civilDaysBetween(memberMostRecent.startedAt, todayStart);
         lastDesc = switch (diffDays) {
           <= 0 => '今天',
           1 => '昨天',
@@ -348,6 +351,10 @@ class WidgetSnapshotService {
             todayHasRecord: memberTodayRecords.isNotEmpty,
             todayStart: todayStart,
           ),
+          lastBristolType: memberMostRecent?.bristolType,
+          weekCounts: [
+            for (final d in widgetWeekDays) d.pooperCounts[pooper.id] ?? 0,
+          ],
         ),
       );
     }
@@ -415,21 +422,71 @@ class WidgetSnapshotService {
       final prefs = await SharedPreferences.getInstance();
       final themeColorName = prefs.getString('settings.themeColor') ?? AppThemeColor.caramel.name;
       final themeModeName = prefs.getString('settings.themeMode') ?? AppThemeMode.system.name;
+      final paperMaterialName =
+          prefs.getString('settings.paperMaterial') ?? AppPaperMaterial.warm.name;
       final themeColor = AppThemeColor.values.firstWhere(
         (c) => c.name == themeColorName,
         orElse: () => AppThemeColor.caramel,
       );
+      final paperMaterial = AppPaperMaterial.values.firstWhere(
+        (m) => m.name == paperMaterialName,
+        orElse: () => AppPaperMaterial.warm,
+      );
+      Map<String, Object> encodeTokens(PoopTokens tok) {
+        String hex(Color c) =>
+            '#${(c.toARGB32() & 0x00FFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
+        return {
+          'isDark': tok.isDark,
+          'paper': hex(tok.paper),
+          'paperDeep': hex(tok.paperDeep),
+          'surface': hex(tok.surface),
+          'surface2': hex(tok.surface2),
+          'ink': hex(tok.ink),
+          'ink2': hex(tok.ink2),
+          'ink3': hex(tok.ink3),
+          'line': hex(tok.line),
+          'brand': hex(tok.brand),
+          'brandFill': hex(tok.brandFill),
+          'brandInk': hex(tok.brandInk),
+          'brandSoft': hex(tok.brandSoft),
+          'live': hex(tok.live),
+          'liveSoft': hex(tok.liveSoft),
+        };
+      }
+      final tokensLight = PoopTokens.create(
+        color: themeColor,
+        isDark: false,
+        material: paperMaterial,
+      );
+      final tokensDark = PoopTokens.create(
+        color: themeColor,
+        isDark: true,
+        material: paperMaterial,
+      );
+      final effectiveDark = themeModeName == AppThemeMode.dark.name;
       map['appTheme'] = {
         'colorName': themeColor.name,
         'primaryHex': '#${(themeColor.primaryColor.toARGB32() & 0x00FFFFFF).toRadixString(16).padLeft(6, '0')}',
         'themeMode': themeModeName,
+        'material': paperMaterial.name,
+        // 下发双套完整令牌，确保 themeMode=system 时原生端可按实时夜间模式精确选用
+        'tokens': encodeTokens(effectiveDark ? tokensDark : tokensLight),
+        'tokensLight': encodeTokens(tokensLight),
+        'tokensDark': encodeTokens(tokensDark),
       };
       map['weekStartsOnSunday'] =
           prefs.getString('settings.weekStart') == WeekStart.sunday.name;
       // 同步全局桌面角落编辑按钮（三点）默认显隐，供各时光小组件在 follow 模式下读取
       map['showWidgetConfigButton'] =
           prefs.getBool('settings.showWidgetConfigButton') ?? true;
-      map['timeEntries'] = await _buildTimeEntriesPayload();
+      // 预计算未来 400 天节日/季节限定自动换肤窗口（供原生 SeasonResolver 零依赖直读）
+      // 所有基于「现在」的计算统一使用快照生成时刻，避免跨午夜时同一份 JSON 内时间基准撕裂；
+      // 时光手帐列表只查一次库，同时供「快照载荷」与「本地提醒调度」复用。
+      final snapshotNow = DateTime.tryParse(snapshot.updatedAt) ?? DateTime.now();
+      map['seasonCalendar'] = buildSeasonCalendar(now: snapshotNow);
+      final timeRows = await _db.getAllTimeEntries();
+      map['timeEntries'] =
+          await _buildTimeEntriesPayload(rows: timeRows, now: snapshotNow);
       final jsonStr = jsonEncode(map);
       await _channel.invokeMethod('updateSnapshot', {
         'snapshotJson': jsonStr,
@@ -437,8 +494,7 @@ class WidgetSnapshotService {
       });
       // 同步调度未来 30 天内的时光手帐本地精准提醒（非 Android 平台静默忽略）
       try {
-        final rows = await _db.getAllTimeEntries();
-        final reminders = buildUpcomingTimeReminders(rows);
+        final reminders = buildUpcomingTimeReminders(timeRows);
         await _channel.invokeMethod('scheduleTimeReminders', {
           'remindersJson': jsonEncode(reminders.map((e) => e.toJson()).toList()),
         });
@@ -452,12 +508,13 @@ class WidgetSnapshotService {
     }
   }
 
-  Future<List<Map<String, dynamic>>> _buildTimeEntriesPayload() async {
-    final rows = await _db.getAllTimeEntries();
+  Future<List<Map<String, dynamic>>> _buildTimeEntriesPayload({
+    required List<TimeEntry> rows,
+    required DateTime now,
+  }) async {
     if (rows.isEmpty) return const [];
     final mediaStore = MediaStore();
     final localFiles = await mediaStore.listLocalFiles();
-    final now = DateTime.now();
 
     return [
       for (final row in rows)
@@ -488,6 +545,101 @@ class WidgetSnapshotService {
         }(),
     ];
   }
+}
+
+/// 基于公历与农历换算预计算未来 400 天内的节日/季节限定皮肤窗口列表。
+///
+/// 涵盖：
+/// - `season_spring_festival`：正月初一前 3 天 ~ 后 14 天；
+/// - `season_mid_autumn`：八月十五前 2 天 ~ 后 2 天；
+/// - `season_christmas`：公历 12-20 ~ 12-26；
+/// - `season_sakura`：公历 03-20 ~ 04-15。
+List<Map<String, String>> buildSeasonCalendar({DateTime? now}) {
+  final today = startOfDay(now ?? DateTime.now());
+  // 使用 addDays 而非 Duration(days:)，避免跨夏令时日产生 ±1 小时偏移（INV-CAL-2）
+  final horizon = addDays(today, 400);
+  final windows = <Map<String, String>>[];
+
+  void addIfOverlaps(
+    String skinId,
+    String label,
+    DateTime start,
+    DateTime end,
+  ) {
+    if (end.isBefore(today) || start.isAfter(horizon)) return;
+    windows.add({
+      'skinId': skinId,
+      'label': label,
+      'start': formatYmd(start),
+      'end': formatYmd(end),
+    });
+  }
+
+  // 1) 公历窗口（覆盖今年与明年）
+  for (var y = today.year; y <= horizon.year; y++) {
+    addIfOverlaps(
+      'season_sakura',
+      '樱花季',
+      DateTime(y, 3, 20),
+      DateTime(y, 4, 15),
+    );
+    addIfOverlaps(
+      'season_christmas',
+      '圣诞松红',
+      DateTime(y, 12, 20),
+      DateTime(y, 12, 26),
+    );
+  }
+
+  // 2) 农历窗口（从 today - 15 天起检索，防止正处春节或中秋期间遗漏当前窗口）
+  final lookback = addDays(today, -15);
+
+  /// 【A8】预测窗口为 400 天（> 13 个月），同一农历节日可能在窗口内出现两次
+  /// （例如 9 月初起算会同时覆盖当年与次年中秋），因此循环取「下一次出现」，
+  /// 直到该次出现的窗口起点已超过预测终点为止。
+  void addLunarFestival({
+    required int lunarMonth,
+    required int lunarDay,
+    required String skinId,
+    required String label,
+    required int daysBefore,
+    required int daysAfter,
+  }) {
+    var from = lookback;
+    // 400 天最多覆盖 2 次，留出余量到 4 次防止死循环
+    for (var i = 0; i < 4; i++) {
+      final occ = nextLunarOccurrence(
+        lunarMonth: lunarMonth,
+        lunarDay: lunarDay,
+        fromDate: from,
+      );
+      if (occ == null) break;
+      final start = addDays(occ, -daysBefore);
+      if (start.isAfter(horizon)) break;
+      addIfOverlaps(skinId, label, start, addDays(occ, daysAfter));
+      // 从本次出现的次日继续找下一次
+      from = addDays(occ, 1);
+    }
+  }
+
+  addLunarFestival(
+    lunarMonth: 1,
+    lunarDay: 1,
+    skinId: 'season_spring_festival',
+    label: '春节红金',
+    daysBefore: 3,
+    daysAfter: 14,
+  );
+  addLunarFestival(
+    lunarMonth: 8,
+    lunarDay: 15,
+    skinId: 'season_mid_autumn',
+    label: '中秋月夜',
+    daysBefore: 2,
+    daysAfter: 2,
+  );
+  windows.sort((a, b) => a['start']!.compareTo(b['start']!));
+  return windows;
 }
 
 /// 将单条时光手帐记录序列化为与 Android 原生 `TimeWidgetRenderer` 完全对齐的 JSON 契约。
@@ -646,11 +798,11 @@ int computeStreak(
   if (activeDateKeys.isEmpty) return 0;
 
   var days = 0;
-  var cursor = todayHasRecord ? todayStart : todayStart.subtract(const Duration(days: 1));
+  var cursor = todayHasRecord ? todayStart : addDays(todayStart, -1);
   while (days < 365) {
     if (!activeDateKeys.contains(dayKey(cursor))) break;
     days++;
-    cursor = cursor.subtract(const Duration(days: 1));
+    cursor = addDays(cursor, -1);
   }
   return days;
 }

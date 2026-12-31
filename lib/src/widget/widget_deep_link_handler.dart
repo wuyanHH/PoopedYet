@@ -6,7 +6,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/format.dart';
 import '../data/record_actions.dart';
+import '../domain/time_entry_calculator.dart' show parseIsoDate;
 import '../providers.dart';
 import '../state/calendar_view.dart';
 import '../state/data_refresh.dart';
@@ -21,6 +23,7 @@ enum WidgetUiAction {
   openTimeEntry,
   confirmTimeMeeting,
   openTimeStudio,
+  openHistory,
 }
 
 /// 桌面小组件成功钉到桌面时的递增信号（由原生 `WidgetPinReceiver` 经统一通道派发）。
@@ -45,15 +48,20 @@ class WidgetActionTriggerNotifier extends Notifier<WidgetUiAction?> {
   bool pendingAutoPickPhoto = false;
   int? pendingWidgetId;
 
+  /// 【A6】热力条深链携带的目标日期（已通过 parseIsoDate 校验合法）。
+  DateTime? pendingFocusDay;
+
   void trigger(
     WidgetUiAction action, {
     String? entryId,
     bool autoPickPhoto = false,
     int? widgetId,
+    DateTime? focusDay,
   }) {
     pendingTimeEntryId = entryId;
     pendingAutoPickPhoto = autoPickPhoto;
     pendingWidgetId = widgetId;
+    pendingFocusDay = focusDay;
     state = action;
   }
 
@@ -61,6 +69,7 @@ class WidgetActionTriggerNotifier extends Notifier<WidgetUiAction?> {
     pendingTimeEntryId = null;
     pendingAutoPickPhoto = false;
     pendingWidgetId = null;
+    pendingFocusDay = null;
     state = null;
   }
 }
@@ -84,6 +93,8 @@ class WidgetDeepLinkHandler with WidgetsBindingObserver {
   final Ref _ref;
   static const _channel = MethodChannel('com.poopedyet.app/widget');
   bool _initialized = false;
+  int? _lastExternalDataVersion;
+  String? _lastResumeDayKey;
 
   void init() {
     if (_initialized) return;
@@ -111,12 +122,38 @@ class WidgetDeepLinkHandler with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      // 回到前台时不仅检查排队的 DeepLink，还要主动失效本地记录与日历缓存：
-      // 桌面小组件的后台引擎（WidgetActionRunner）会绕过主进程直接修改 SQLite，
-      // 只有切回前台时重查一次，才能保证已结束的记录立即从「正在屙」变成「已完成」。
-      _invalidateDataProviders();
+      // 回到前台时通过 PRAGMA data_version 轻量判断是否真的存在跨连接写入（如小组件后台写库），
+      // 仅在版本变化、跨天或首次进入时才失效全量缓存，避免每次切回前台白白重查 14 个 Provider。
+      unawaited(_refreshOnResumeIfChanged());
       unawaited(_checkPendingLink());
     }
+  }
+
+  Future<void> _refreshOnResumeIfChanged() async {
+    final todayKey = formatYmd(DateTime.now());
+    try {
+      // 权衡说明：PRAGMA data_version 仅在「其他数据库连接」（如小组件后台引擎）写入后递增，
+      // 不响应本连接自身写入；前提是所有主进程写库入口均显式调用 invalidateScopes/invalidateAllRecordProviders。
+      final version = await _ref.read(databaseProvider).externalWriteVersion();
+      final unchanged = _lastExternalDataVersion != null &&
+          _lastResumeDayKey == todayKey &&
+          version == _lastExternalDataVersion;
+      _lastExternalDataVersion = version;
+      _lastResumeDayKey = todayKey;
+      if (unchanged) return;
+    } catch (e) {
+      if (kDebugMode) debugPrint('[WIDGET-DEEPLINK] 读取 data_version 失败，回退全量刷新: $e');
+    }
+    _invalidateDataProviders();
+  }
+
+  /// 记录当前外部写入游标（在 `poopedyet://sync` 已主动全量刷新后调用，防止紧接的 `resumed` 重复刷新）。
+  Future<void> _recordExternalWriteCursor() async {
+    try {
+      _lastExternalDataVersion =
+          await _ref.read(databaseProvider).externalWriteVersion();
+      _lastResumeDayKey = formatYmd(DateTime.now());
+    } catch (_) {}
   }
 
   Future<void> _checkPendingLink() async {
@@ -230,6 +267,18 @@ class WidgetDeepLinkHandler with WidgetsBindingObserver {
         _ref
             .read(widgetActionTriggerProvider.notifier)
             .trigger(WidgetUiAction.confirmTimeMeeting, entryId: entryId);
+      } else if (uri.host == 'history') {
+        // 本周热力条 (4×1) 点击：直达历史「明细」并筛出该日，同时定位首页日历
+        // 日期用 parseIsoDate 校验合法性（拒绝 2026-02-31 这类会被静默进位的非法值）
+        final targetDay = parseIsoDate(uri.queryParameters['date']);
+        if (targetDay != null) {
+          _ref
+              .read(calendarViewProvider.notifier)
+              .selectDay(targetDay, syncMonth: true);
+        }
+        _ref
+            .read(widgetActionTriggerProvider.notifier)
+            .trigger(WidgetUiAction.openHistory, focusDay: targetDay);
       } else if (uri.host == 'calendar') {
         // 定位日历某天（支持指定日期与默认今天）
         final dateStr = uri.queryParameters['date'];
@@ -257,6 +306,7 @@ class WidgetDeepLinkHandler with WidgetsBindingObserver {
         // 1. 失效数据缓存，不改变当前所在页签或日期；
         // 2. 先重载磁盘游标，若后台直传未完成再由主进程补推上云，避免重复推送或游标回退。
         _invalidateDataProviders();
+        unawaited(_recordExternalWriteCursor());
         unawaited(
           _ref.read(autoSyncCoordinatorProvider).handleExternalWidgetMutation(),
         );

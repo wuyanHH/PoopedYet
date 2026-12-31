@@ -1,7 +1,29 @@
 import 'dart:convert';
 
 import '../calendar/lunar_calendar.dart';
+import '../core/format.dart';
 import '../data/database.dart';
+import 'time_skins.g.dart';
+
+export 'time_skins.g.dart'
+    show
+        TimeSkinMeta,
+        TimeSkinPalette,
+        kAllTimeSkins,
+        kGeneralTimeWidgetSkins,
+        kJournalExclusiveSkins,
+        kLoveExclusiveSkins,
+        kMilestoneExclusiveSkins,
+        kSkinJournalCalendarLightPalette,
+        kSkinLoveLetterLightPalette,
+        kSkinLoveVinylLightPalette,
+        kSkinMilestoneOdometerLightPalette,
+        kSpecialArtTimeWidgetSkins,
+        kTicketExclusiveSkins,
+        kTimeSkinById,
+        isSpecialArtTimeSkin,
+        timeSkinLabel,
+        timeSkinPalette;
 
 /// 时光条目的方向状态。
 enum TimeDirection {
@@ -66,6 +88,10 @@ class TimeEntryExtras {
     this.reminderMessage = '',
     this.meetingBaseCount = 0,
     this.meetingHistory = const [],
+    this.skinAutoDark = false,
+    this.scrimAuto = false,
+    this.seasonalAuto = false,
+    this.density = 'standard',
   });
 
   /// 备注 / 心愿留言。
@@ -95,6 +121,18 @@ class TimeEntryExtras {
   /// 归档的历史见面票根列表（按时间倒序，最新在前）。
   final List<MeetingTicketRecord> meetingHistory;
 
+  /// 是否允许通用皮肤（paper / rose / matcha / glass）随系统深色模式自动切深色色板。
+  final bool skinAutoDark;
+
+  /// 是否按裁剪后照片亮度自动计算暗角遮罩强度（`clamp(0.25 + 0.5*L, 0.25, 0.75)`）。
+  final bool scrimAuto;
+
+  /// 是否在节日/季节窗口内自动覆盖展示对应限定皮肤。
+  final bool seasonalAuto;
+
+  /// 小组件信息密度：`compact` | `standard` | `large`。
+  final String density;
+
   /// 累计见面总次数 = 起点 + 已归档票根数。
   int get totalMeetingCount => meetingBaseCount + meetingHistory.length;
 
@@ -108,6 +146,10 @@ class TimeEntryExtras {
     String? reminderMessage,
     int? meetingBaseCount,
     List<MeetingTicketRecord>? meetingHistory,
+    bool? skinAutoDark,
+    bool? scrimAuto,
+    bool? seasonalAuto,
+    String? density,
   }) {
     return TimeEntryExtras(
       note: note ?? this.note,
@@ -119,6 +161,10 @@ class TimeEntryExtras {
       reminderMessage: reminderMessage ?? this.reminderMessage,
       meetingBaseCount: meetingBaseCount ?? this.meetingBaseCount,
       meetingHistory: meetingHistory ?? this.meetingHistory,
+      skinAutoDark: skinAutoDark ?? this.skinAutoDark,
+      scrimAuto: scrimAuto ?? this.scrimAuto,
+      seasonalAuto: seasonalAuto ?? this.seasonalAuto,
+      density: density ?? this.density,
     );
   }
 
@@ -133,6 +179,10 @@ class TimeEntryExtras {
         if (meetingBaseCount > 0) 'meetingBaseCount': meetingBaseCount,
         if (meetingHistory.isNotEmpty)
           'meetingHistory': meetingHistory.map((e) => e.toJson()).toList(),
+        if (skinAutoDark) 'skinAutoDark': true,
+        if (scrimAuto) 'scrimAuto': true,
+        if (seasonalAuto) 'seasonalAuto': true,
+        if (density != 'standard') 'density': density,
       };
 
   factory TimeEntryExtras.fromJson(Map<String, dynamic> json) {
@@ -147,6 +197,9 @@ class TimeEntryExtras {
             .map(MeetingTicketRecord.fromJson)
             .toList()
         : const <MeetingTicketRecord>[];
+    final rawDensity = (json['density'] as String?) ?? 'standard';
+    final safeDensity =
+        (rawDensity == 'compact' || rawDensity == 'large') ? rawDensity : 'standard';
     return TimeEntryExtras(
       note: (json['note'] as String?) ?? '',
       trainNo: (json['trainNo'] as String?) ?? '',
@@ -157,6 +210,10 @@ class TimeEntryExtras {
       reminderMessage: (json['reminderMessage'] as String?) ?? '',
       meetingBaseCount: ((json['meetingBaseCount'] as num?)?.toInt() ?? 0).clamp(0, 99999),
       meetingHistory: hist,
+      skinAutoDark: json['skinAutoDark'] == true,
+      scrimAuto: json['scrimAuto'] == true,
+      seasonalAuto: json['seasonalAuto'] == true,
+      density: safeDensity,
     );
   }
 }
@@ -281,40 +338,6 @@ class TimeWidgetStyle {
   }
 }
 
-/// 通用氛围皮肤（所有模板均可用）。
-const List<String> kGeneralTimeWidgetSkins = [
-  'follow_app',
-  'paper',
-  'rose',
-  'matcha',
-  'starry',
-  'glass',
-  'photo',
-];
-
-/// 相恋时光专属主题皮肤（情书邮戳 / 黑胶情歌，仅限 `love` 模板使用）。
-const List<String> kLoveExclusiveSkins = [
-  'love_letter',
-  'love_vinyl',
-];
-
-/// 手帐倒数专属主题皮肤（复古撕页日历，仅限 `journal` 模板使用）。
-const List<String> kJournalExclusiveSkins = [
-  'journal_calendar',
-];
-
-/// 里程碑进度专属主题皮肤（机械里程表，仅限 `milestone` 模板使用）。
-const List<String> kMilestoneExclusiveSkins = [
-  'milestone_odometer',
-];
-
-/// 交通票根专属皮肤（火车票 / 航空机票，仅限 `ticket` 见面票根模板使用，严禁跨模板泄漏）。
-const List<String> kTicketExclusiveSkins = [
-  'ticket_modern',
-  'ticket_vintage',
-  'ticket_boarding',
-];
-
 /// 全部桌面小组件槽位模板 ID。
 const List<String> kAllTimeWidgetTemplates = [
   'love',
@@ -365,13 +388,8 @@ bool supportsTargetDaysOverrideForTemplate(String template) =>
     template == 'milestone';
 
 /// 指定模板允许选用的皮肤列表（各模板专属皮肤置顶推荐，严格隔离避免跨模板错配）。
-List<String> allowedSkinsForTemplate(String template) => switch (template) {
-      'love' => const [...kLoveExclusiveSkins, ...kGeneralTimeWidgetSkins],
-      'journal' => const [...kJournalExclusiveSkins, ...kGeneralTimeWidgetSkins],
-      'milestone' => const [...kMilestoneExclusiveSkins, ...kGeneralTimeWidgetSkins],
-      'ticket' => const [...kTicketExclusiveSkins, ...kGeneralTimeWidgetSkins],
-      _ => kGeneralTimeWidgetSkins,
-    };
+List<String> allowedSkinsForTemplate(String template) =>
+    generatedAllowedSkinsForTemplate(template);
 
 /// 指定模板的默认兜底皮肤。
 String defaultSkinForTemplate(String template) =>
@@ -480,12 +498,7 @@ class TimeEntryComputation {
 }
 
 /// 格式化无时区纯日期为 `yyyy-MM-dd`。
-String formatIsoDate(DateTime d) {
-  final y = d.year.toString().padLeft(4, '0');
-  final m = d.month.toString().padLeft(2, '0');
-  final day = d.day.toString().padLeft(2, '0');
-  return '$y-$m-$day';
-}
+String formatIsoDate(DateTime d) => formatYmd(d);
 
 /// 解析 `yyyy-MM-dd` 为本地纯日期（忽略时间与时区）。
 DateTime? parseIsoDate(String? raw) {
@@ -497,7 +510,11 @@ DateTime? parseIsoDate(String? raw) {
   final d = int.tryParse(parts[2]);
   if (y == null || m == null || d == null) return null;
   if (m < 1 || m > 12 || d < 1 || d > 31) return null;
-  return DateTime(y, m, d);
+  final parsed = DateTime(y, m, d);
+  // `DateTime` 构造会把 2026-02-31 静默进位成 2026-03-03；
+  // 这里回读年/月/日，不一致即视为非法日期并返回 null（B7）。
+  if (parsed.year != y || parsed.month != m || parsed.day != d) return null;
+  return parsed;
 }
 
 /// 解析 `HH:mm`。
@@ -589,6 +606,34 @@ List<int> decodeIntList(String? raw) {
     }
   } catch (_) {}
   return const [];
+}
+
+/// 默认「第 N 天」里程碑阶梯（含起点 0），与 Kotlin `TimeLiveMetrics.parseMilestonePresets` 的默认值一致。
+const List<int> _kDefaultMilestoneLadderWithZero = [
+  0,
+  100,
+  200,
+  300,
+  520,
+  600,
+  1000,
+  1314,
+  2000,
+  3000,
+  5000,
+  10000,
+];
+
+/// 解析条目自定义里程碑阶梯，返回「含 0 起点、升序去重」的列表。
+///
+/// 口径与 Android 原生 `TimeLiveMetrics.parseMilestonePresets` 严格一致（A7）：
+/// - 先过滤掉所有 `<= 0` 的值（`[0]`、`[-5]` 视为无有效自定义档位）；
+/// - 过滤后为空（含空数组、非法 JSON、空串）一律回退默认阶梯，
+///   避免 Dart 端出现「仅 0 档」导致里程碑目标/进度与桌面小组件分叉。
+List<int> resolveMilestoneLadderWithZero(String? autoMilestonesJson) {
+  final positives = decodeIntList(autoMilestonesJson).where((v) => v > 0);
+  if (positives.isEmpty) return _kDefaultMilestoneLadderWithZero;
+  return ({0, ...positives}.toList()..sort());
 }
 
 /// 解析 JSON 字符串数组为字符串列表。
@@ -917,10 +962,8 @@ TimeEntryComputation computeTimeEntry(TimeEntry entry, {DateTime? now}) {
     primaryDays = rawDiff + (entry.includeStartDay ? 1 : 0);
     label = '已经';
     // 与 Android 原生 TimeWidgetRenderer.kt 100% 同构的阶梯里程碑算法
-    final presets = decodeIntList(entry.autoMilestonesJson);
-    final rawList = presets.isNotEmpty
-        ? ({0, ...presets}.toList()..sort())
-        : const [0, 100, 200, 300, 520, 600, 1000, 1314, 2000, 3000, 5000, 10000];
+    // 过滤 `<=0` 后为空则回退默认阶梯（A7，与 Kotlin 同口径）
+    final rawList = resolveMilestoneLadderWithZero(entry.autoMilestonesJson);
     final nextIdx = rawList.indexWhere((t) => t > primaryDays);
     final int targetN;
     final int prevN;
@@ -1213,10 +1256,10 @@ List<ScheduledTimeReminder> buildUpcomingTimeReminders(
           }
         }
         // 2) 推导下一个重要整数里程碑日（优先使用条目自定义阶梯）
-        final customPresets = decodeIntList(e.autoMilestonesJson);
-        final presets = customPresets.isNotEmpty
-            ? (customPresets.where((p) => p > 0).toSet().toList()..sort())
-            : const [100, 200, 300, 520, 600, 1000, 1314, 2000, 3000, 5000, 10000];
+        // 与 computeTimeEntry 共用同一阶梯解析（去掉起点 0），保证过滤后为空也回退默认阶梯
+        final presets = resolveMilestoneLadderWithZero(e.autoMilestonesJson)
+            .where((p) => p > 0)
+            .toList();
         final primary = comp.primaryDays;
         final nextPreset = presets.firstWhere(
           (p) => p > primary,

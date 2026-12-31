@@ -1,4 +1,5 @@
 import '../calendar/calendar_math.dart';
+import '../core/format.dart';
 import '../data/database.dart';
 import '../data/queries.dart';
 import 'bristol_scale.dart';
@@ -159,6 +160,308 @@ class PoopStatsSummary {
   bool get isEmpty => totalCount == 0;
 }
 
+/// 统计专用轻量记录标量行（避免为 5 万条记录实例化完整 [RecordDetail] 与备注列表）。
+class PoopStatsRow {
+  const PoopStatsRow({
+    required this.pooperId,
+    required this.startedAtMs,
+    this.endedAtMs,
+    required this.endUnknown,
+    this.bristolType,
+  });
+
+  final String pooperId;
+  final int startedAtMs;
+  final int? endedAtMs;
+  final bool endUnknown;
+  final int? bristolType;
+}
+
+/// 统计聚合所需的纯标量快照（由 SQL 标量查询 + 备注 `GROUP BY` 一次拉回）。
+class PoopStatsQueryResult {
+  const PoopStatsQueryResult({
+    required this.rowsAsc,
+    required this.poopersById,
+    required this.topNotes,
+  });
+
+  final List<PoopStatsRow> rowsAsc;
+  final Map<String, Pooper> poopersById;
+  final List<StatsNoteCount> topNotes;
+}
+
+/// 使用轻量标量行计算统计汇总（零字符串日期键哈希、零多余排序），
+/// 在 5 万条记录场景下显著降低查询与 GC 耗时。
+PoopStatsSummary computePoopStatsFromRows(
+  PoopStatsQueryResult data, {
+  required StatsRange range,
+  required DateTime now,
+  required WeekStart weekStart,
+}) {
+  final rows = data.rowsAsc;
+  final today = startOfDay(now);
+  final totalCount = rows.length;
+
+  // 1. 相邻两次排便的平均间隔（rows 已按 startedAtMs 升序）
+  double? avgIntervalDays;
+  if (totalCount >= 2) {
+    var totalGapMinutes = 0;
+    for (var i = 1; i < totalCount; i++) {
+      final gapMin = (rows[i].startedAtMs - rows[i - 1].startedAtMs) ~/ 60000;
+      if (gapMin > 0) totalGapMinutes += gapMin;
+    }
+    avgIntervalDays = (totalGapMinutes / (totalCount - 1)) / 1440.0;
+  }
+
+  // 2. 单次耗时、活跃自然日整数序号（epoch day，避免构造 String dayKey）、24h、布里斯托与成员分布
+  var durSumMinutes = 0.0;
+  var durCount = 0;
+  final activeEpochDays = <int>{};
+  final hourly = List<int>.filled(24, 0);
+  final periods = List<int>.filled(4, 0);
+  final bristol = <int, int>{for (var i = 1; i <= 7; i++) i: 0};
+  var bristolTagged = 0;
+  var dryCount = 0;
+  var idealCount = 0;
+  var looseCount = 0;
+  final pooperCountMap = <String, int>{};
+
+  // 趋势桶预分配（零二次遍历）
+  final trendSpec = _prepareTrendBuckets(range: range, today: today, weekStart: weekStart);
+
+  for (var i = 0; i < totalCount; i++) {
+    final r = rows[i];
+    final localDt = DateTime.fromMillisecondsSinceEpoch(r.startedAtMs);
+    final epochDay =
+        DateTime.utc(localDt.year, localDt.month, localDt.day).millisecondsSinceEpoch ~/
+            86400000;
+    activeEpochDays.add(epochDay);
+
+    final endedMs = r.endedAtMs;
+    if (endedMs != null && !r.endUnknown && endedMs >= r.startedAtMs) {
+      durSumMinutes += ((endedMs - r.startedAtMs) / 1000.0) / 60.0;
+      durCount++;
+    }
+
+    final h = localDt.hour.clamp(0, 23);
+    hourly[h]++;
+    periods[h ~/ 6]++;
+
+    final bType = sanitizeBristolType(r.bristolType);
+    if (bType != null) {
+      bristol[bType] = (bristol[bType] ?? 0) + 1;
+      bristolTagged++;
+      switch (bristolInfoOf(bType)!.category) {
+        case BristolCategory.dry:
+          dryCount++;
+        case BristolCategory.ideal:
+          idealCount++;
+        case BristolCategory.loose:
+          looseCount++;
+      }
+    }
+
+    pooperCountMap[r.pooperId] = (pooperCountMap[r.pooperId] ?? 0) + 1;
+    trendSpec.add(localDt, epochDay);
+  }
+
+  // 3. 最长连续记录天数 & 当前连续记录天数（整数 epochDay 比较）
+  final sortedDays = activeEpochDays.toList()..sort();
+  var longestStreak = 0;
+  var runStreak = 0;
+  int? prevDay;
+  for (final d in sortedDays) {
+    if (prevDay != null && d - prevDay == 1) {
+      runStreak++;
+    } else {
+      runStreak = 1;
+    }
+    if (runStreak > longestStreak) longestStreak = runStreak;
+    prevDay = d;
+  }
+
+  final todayEpochDay =
+      DateTime.utc(today.year, today.month, today.day).millisecondsSinceEpoch ~/
+          86400000;
+  var currentStreak = 0;
+  var cursor = activeEpochDays.contains(todayEpochDay)
+      ? todayEpochDay
+      : todayEpochDay - 1;
+  while (activeEpochDays.contains(cursor) && currentStreak < 3650) {
+    currentStreak++;
+    cursor--;
+  }
+
+  // 4. 高峰两小时窗口
+  var peakLabel = '--';
+  if (totalCount > 0) {
+    var bestHour = 0;
+    var bestSum = -1;
+    for (var h = 0; h < 24; h++) {
+      final s = hourly[h] + hourly[(h + 1) % 24];
+      if (s > bestSum) {
+        bestSum = s;
+        bestHour = h;
+      }
+    }
+    peakLabel = '${pad2(bestHour)}:00–${pad2((bestHour + 2) % 24)}:00';
+  }
+
+  // 5. 成员对比（次数降序，同次按姓名升序）
+  final memberBreakdown = <StatsMemberCount>[
+    for (final e in pooperCountMap.entries)
+      if (data.poopersById[e.key] != null)
+        StatsMemberCount(pooper: data.poopersById[e.key]!, count: e.value),
+  ]..sort((a, b) {
+      final byCount = b.count.compareTo(a.count);
+      return byCount != 0 ? byCount : a.pooper.name.compareTo(b.pooper.name);
+    });
+
+  return PoopStatsSummary(
+    totalCount: totalCount,
+    activeDays: activeEpochDays.length,
+    avgIntervalDays: avgIntervalDays,
+    avgDurationMinutes: durCount > 0 ? durSumMinutes / durCount : null,
+    durationSampleCount: durCount,
+    longestStreakDays: longestStreak,
+    currentStreakDays: currentStreak,
+    hourlyCounts: hourly,
+    periodCounts: periods,
+    peakWindowLabel: peakLabel,
+    trendBuckets: trendSpec.build(),
+    bristolCounts: bristol,
+    bristolTaggedCount: bristolTagged,
+    dryCount: dryCount,
+    idealCount: idealCount,
+    looseCount: looseCount,
+    topNotes: data.topNotes,
+    memberBreakdown: memberBreakdown,
+  );
+}
+
+class _TrendAccumulator {
+  _TrendAccumulator(this.labels, this.currentIndex, this.onAdd)
+      : counts = List<int>.filled(labels.length, 0);
+
+  final List<String> labels;
+  final int currentIndex;
+  final List<int> counts;
+  final void Function(DateTime localDt, int epochDay, List<int> counts) onAdd;
+
+  void add(DateTime localDt, int epochDay) => onAdd(localDt, epochDay, counts);
+
+  List<StatsTrendBucket> build() => [
+        for (var i = 0; i < labels.length; i++)
+          StatsTrendBucket(
+            label: labels[i],
+            count: counts[i],
+            isCurrent: i == currentIndex,
+          ),
+      ];
+}
+
+_TrendAccumulator _prepareTrendBuckets({
+  required StatsRange range,
+  required DateTime today,
+  required WeekStart weekStart,
+}) {
+  switch (range) {
+    case StatsRange.week:
+      final days = weekDaysOf(today, weekStart);
+      final baseEpoch =
+          DateTime.utc(days.first.year, days.first.month, days.first.day)
+                  .millisecondsSinceEpoch ~/
+              86400000;
+      final todayEpoch =
+          DateTime.utc(today.year, today.month, today.day).millisecondsSinceEpoch ~/
+              86400000;
+      return _TrendAccumulator(
+        [for (final day in days) '周${weekdayCn(day)}'],
+        todayEpoch - baseEpoch,
+        (_, epochDay, counts) {
+          final idx = epochDay - baseEpoch;
+          if (idx >= 0 && idx < counts.length) counts[idx]++;
+        },
+      );
+
+    case StatsRange.month:
+      final daysInMonth = DateTime(today.year, today.month + 1, 0).day;
+      const bucketSize = 5;
+      final bucketCount = (daysInMonth / bucketSize).ceil();
+      final labels = [
+        for (var i = 0; i < bucketCount; i++)
+          () {
+            final s = i * bucketSize + 1;
+            final e = (s + bucketSize - 1 > daysInMonth)
+                ? daysInMonth
+                : s + bucketSize - 1;
+            return s == e ? '$s' : '$s-$e';
+          }(),
+      ];
+      return _TrendAccumulator(
+        labels,
+        ((today.day - 1) ~/ bucketSize).clamp(0, bucketCount - 1),
+        (localDt, _, counts) {
+          if (localDt.year == today.year && localDt.month == today.month) {
+            final idx = ((localDt.day - 1) ~/ bucketSize).clamp(0, bucketCount - 1);
+            counts[idx]++;
+          }
+        },
+      );
+
+    case StatsRange.days90:
+      const weeks = 13;
+      final startWindow = addDays(today, -(weeks * 7 - 1));
+      final startEpoch =
+          DateTime.utc(startWindow.year, startWindow.month, startWindow.day)
+                  .millisecondsSinceEpoch ~/
+              86400000;
+      final labels = [
+        for (var i = 0; i < weeks; i++)
+          () {
+            final bStart = addDays(startWindow, i * 7);
+            return i == weeks - 1
+                ? '本周'
+                : (i.isEven ? '${bStart.month}/${bStart.day}' : '');
+          }(),
+      ];
+      return _TrendAccumulator(
+        labels,
+        weeks - 1,
+        (_, epochDay, counts) {
+          final diff = epochDay - startEpoch;
+          if (diff >= 0 && diff < weeks * 7) counts[diff ~/ 7]++;
+        },
+      );
+
+    case StatsRange.year:
+      return _TrendAccumulator(
+        [for (var m = 1; m <= 12; m++) '$m月'],
+        today.month - 1,
+        (localDt, _, counts) {
+          if (localDt.year == today.year) counts[localDt.month - 1]++;
+        },
+      );
+
+    case StatsRange.all:
+      final months = [
+        for (var i = 11; i >= 0; i--) DateTime(today.year, today.month - i, 1),
+      ];
+      final keyToIdx = <int, int>{
+        for (var i = 0; i < months.length; i++)
+          months[i].year * 12 + months[i].month: i,
+      };
+      return _TrendAccumulator(
+        [for (final m in months) '${m.month}月'],
+        months.length - 1,
+        (localDt, _, counts) {
+          final idx = keyToIdx[localDt.year * 12 + localDt.month];
+          if (idx != null) counts[idx]++;
+        },
+      );
+  }
+}
+
 /// 计算指定记录集合的全维度统计汇总。
 PoopStatsSummary computePoopStats(
   List<RecordDetail> records, {
@@ -286,7 +589,6 @@ PoopStatsSummary computePoopStats(
         bestHour = h;
       }
     }
-    String pad2(int v) => v.toString().padLeft(2, '0');
     peakLabel = '${pad2(bestHour)}:00–${pad2((bestHour + 2) % 24)}:00';
   }
 

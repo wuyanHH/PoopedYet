@@ -691,13 +691,34 @@ class AppDatabase extends _$AppDatabase {
     return savedId;
   }
 
-  /// 切换某条时光手帐的置顶状态。
+  /// 切换某条时光手帐的置顶状态；开启置顶时自动取消其余旧置顶，保证全局唯一主卡。
   Future<void> setTimeEntryPinned(String id, bool pinned) async {
+    var changed = false;
     await transaction(() async {
       final existing = await (select(timeEntries)
             ..where((t) => t.id.equals(id)))
           .getSingleOrNull();
-      if (existing == null || existing.isPinned == pinned) return;
+      if (existing == null) return;
+
+      if (pinned) {
+        // 清理其他仍处于置顶状态的旧记录，确保点击图钉后顶部主卡必然切换为当前目标记录
+        final otherPinned = await (select(timeEntries)
+              ..where((t) => t.isPinned.equals(true) & t.id.equals(id).not()))
+            .get();
+        for (final old in otherPinned) {
+          final oldTs = nextUpdatedAtMs(old.updatedAtMs);
+          await (update(timeEntries)..where((t) => t.id.equals(old.id))).write(
+            TimeEntriesCompanion(
+              isPinned: const Value(false),
+              updatedAtMs: Value(oldTs),
+            ),
+          );
+          await markSyncOutbox(SyncEntityTypes.timeEntry, old.id, atMs: oldTs);
+          changed = true;
+        }
+      }
+
+      if (existing.isPinned == pinned) return;
       final ts = nextUpdatedAtMs(existing.updatedAtMs);
       await (update(timeEntries)..where((t) => t.id.equals(id))).write(
         TimeEntriesCompanion(
@@ -706,8 +727,11 @@ class AppDatabase extends _$AppDatabase {
         ),
       );
       await markSyncOutbox(SyncEntityTypes.timeEntry, id, atMs: ts);
+      changed = true;
     });
-    unawaited(WidgetSyncManager.sync(this));
+    if (changed) {
+      unawaited(WidgetSyncManager.sync(this));
+    }
   }
 
   /// 见面打卡：更新 `lastMetDate` / 可选下次见面日期，并将本次重逢归档为一张历史票根。
@@ -827,8 +851,18 @@ class AppDatabase extends _$AppDatabase {
       if (existing == null) return;
       final ts = nextUpdatedAtMs(existing.updatedAtMs);
       final latestExtras = TimeWidgetStyle.parse(existing.widgetStyleJson).extras;
+      // 【P0 修复】装扮台里可编辑的「外观类」自动开关同样存放在 extras 内，
+      // 若直接用库中旧 extras 整体覆盖，这三个开关会被静默还原。
+      // 因此：票根历史 / 备注 / 提醒等并发业务字段仍以库中最新为准，
+      // 而外观类开关以本次装扮台提交的值为准。
+      // ⚠ 今后在 TimeEntryExtras 中新增「外观类」字段，必须同步加进下面这个合并。
+      final mergedExtras = latestExtras.copyWith(
+        skinAutoDark: appearance.extras.skinAutoDark,
+        scrimAuto: appearance.extras.scrimAuto,
+        seasonalAuto: appearance.extras.seasonalAuto,
+      );
       final nextStyleJson =
-          appearance.copyWith(extras: latestExtras).toJsonString();
+          appearance.copyWith(extras: mergedExtras).toJsonString();
       await (update(timeEntries)..where((t) => t.id.equals(id))).write(
         TimeEntriesCompanion(
           widgetStyleJson: Value(nextStyleJson),
@@ -892,6 +926,13 @@ class AppDatabase extends _$AppDatabase {
       } catch (_) {}
     }
     return hashes;
+  }
+
+  /// 读取 SQLite `PRAGMA data_version`：当其他数据库连接（如桌面小组件后台引擎）
+  /// 提交了写入时，该整数值会自动递增，用于回前台时判断是否需要失效 UI 缓存。
+  Future<int> externalWriteVersion() async {
+    final row = await customSelect('PRAGMA data_version').getSingle();
+    return row.data.values.first as int;
   }
 
   static List<String> _decodeStringList(String raw) {

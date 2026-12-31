@@ -1,3 +1,5 @@
+import 'dart:isolate';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -6,6 +8,7 @@ import '../data/queries.dart';
 import '../domain/history_filter.dart';
 import '../domain/poop_stats.dart';
 import '../providers.dart';
+import 'calendar_view.dart';
 
 /// 统计与明细页顶部双视图切换枚举：健康统计（默认首屏） / 明细时间线。
 enum HistoryTab {
@@ -57,7 +60,7 @@ class HistoryStatsQuery {
       );
 }
 
-/// 统计视图使用的全量记录（不受明细 500 条分页上限截断）。
+/// 统计视图使用的全量记录（不受明细 500 条分页上限截断；新代码优先使用 [historyStatsSummaryProvider]）。
 final historyStatsRecordsProvider =
     FutureProvider.autoDispose.family<List<RecordDetail>, HistoryStatsQuery>(
   (ref, query) {
@@ -68,6 +71,42 @@ final historyStatsRecordsProvider =
       to: bounds.to,
     );
     return ref.watch(databaseProvider).searchRecordsAll(filter);
+  },
+);
+
+/// 统计视图专用轻量聚合 Provider（SQL 标量查询 + 备注 GROUP BY + 整数日期键计算）。
+///
+/// - 监听 [todayProvider]，确保跨午夜后自动重算 `currentStreakDays`、`trendBuckets` 与统计区间；
+/// - 样本量超过 2000 条时自动交由 [Isolate.run] 后台计算，保持 UI 主线程零阻塞。
+final historyStatsSummaryProvider =
+    FutureProvider.autoDispose.family<PoopStatsSummary, HistoryStatsQuery>(
+  (ref, query) async {
+    final today = ref.watch(todayProvider);
+    final bounds = resolveStatsRange(query.range, today, query.weekStart);
+    final filter = HistoryFilter(
+      pooperIds: query.pooperIds,
+      from: bounds.from,
+      to: bounds.to,
+    );
+    final data = await ref.watch(databaseProvider).queryStatsData(filter);
+    final range = query.range;
+    final weekStart = query.weekStart;
+    if (data.rowsAsc.length > 2000) {
+      return Isolate.run(
+        () => computePoopStatsFromRows(
+          data,
+          range: range,
+          now: today,
+          weekStart: weekStart,
+        ),
+      );
+    }
+    return computePoopStatsFromRows(
+      data,
+      range: range,
+      now: today,
+      weekStart: weekStart,
+    );
   },
 );
 

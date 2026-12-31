@@ -64,6 +64,23 @@ class WidgetPinRequestResult {
 ///
 /// 每个实例各自绑定一位屙屎人：同一个「2×2 撕历」放两个，
 /// 一个看我、一个看咪咪，互不干扰。
+/// 设备原生能力快照，用于隐藏当前系统版本不支持的皮肤（例如 Android 12 以下隐藏动态取色）。
+@immutable
+class WidgetDeviceCaps {
+  const WidgetDeviceCaps({
+    required this.sdkInt,
+    required this.supportsMaterialYou,
+  });
+
+  final int sdkInt;
+  final bool supportsMaterialYou;
+
+  static const fallback = WidgetDeviceCaps(
+    sdkInt: 0,
+    supportsMaterialYou: false,
+  );
+}
+
 @immutable
 class WidgetBinding {
   const WidgetBinding({
@@ -73,6 +90,7 @@ class WidgetBinding {
     this.pooperId,
     required this.pooperName,
     required this.isFollowingDefault,
+    this.skinId = 'classic',
   });
 
   factory WidgetBinding.fromJson(Map<String, dynamic> json) {
@@ -86,6 +104,9 @@ class WidgetBinding {
           : null,
       pooperName: json['pooperName'] as String? ?? '我',
       isFollowingDefault: json['isFollowingDefault'] as bool? ?? true,
+      skinId: (json['skinId'] as String?)?.isNotEmpty == true
+          ? json['skinId'] as String
+          : 'classic',
     );
   }
 
@@ -105,6 +126,9 @@ class WidgetBinding {
   final String pooperName;
 
   final bool isFollowingDefault;
+
+  /// 当前实例使用的打卡小组件皮肤 ID（默认 `classic`）。
+  final String skinId;
 }
 
 /// 请求 Android 原生渲染引擎离屏生成时光小组件预览图的参数快照。
@@ -193,6 +217,39 @@ class WidgetBindingService {
     } catch (e) {
       if (kDebugMode) debugPrint('[WIDGET-BINDING] 写入小组件绑定失败: $e');
       return false;
+    }
+  }
+
+  /// 设置指定打卡小组件实例的皮肤（`classic` / `follow_app` / `material_you` 等）。
+  Future<bool> setWidgetSkin({
+    required int widgetId,
+    required String skinId,
+  }) async {
+    try {
+      await _channel.invokeMethod('setWidgetSkin', {
+        'widgetId': widgetId,
+        'skinId': skinId,
+      });
+      return true;
+    } catch (e) {
+      if (kDebugMode) debugPrint('[WIDGET-BINDING] 设置小组件皮肤失败: $e');
+      return false;
+    }
+  }
+
+  /// 读取原生设备能力（如 Android 12+ 动态取色支持状态）。
+  Future<WidgetDeviceCaps> getDeviceCaps() async {
+    try {
+      final raw = await _channel.invokeMethod<Object?>('getDeviceCaps');
+      if (raw is Map) {
+        return WidgetDeviceCaps(
+          sdkInt: (raw['sdkInt'] as num?)?.toInt() ?? 0,
+          supportsMaterialYou: raw['supportsMaterialYou'] as bool? ?? false,
+        );
+      }
+      return WidgetDeviceCaps.fallback;
+    } catch (_) {
+      return WidgetDeviceCaps.fallback;
     }
   }
 
@@ -306,6 +363,7 @@ class WidgetBindingService {
   Future<Uint8List?> renderPoopWidgetPreview({
     required String type,
     String? pooperId,
+    String? skinId,
     required String slotKey,
     double scale = 2.0,
   }) async {
@@ -314,6 +372,7 @@ class WidgetBindingService {
         'slotKey': slotKey,
         'type': type,
         if (pooperId != null && pooperId.isNotEmpty) 'pooperId': pooperId,
+        if (skinId != null && skinId.isNotEmpty) 'skinId': skinId,
         'scale': scale,
       });
     } on MissingPluginException {

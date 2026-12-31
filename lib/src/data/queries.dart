@@ -2,6 +2,7 @@ import 'package:drift/drift.dart';
 
 import '../calendar/calendar_math.dart';
 import '../domain/history_filter.dart';
+import '../domain/poop_stats.dart';
 import '../domain/record_state.dart';
 import '../state/settings.dart';
 import 'database.dart';
@@ -227,7 +228,81 @@ extension CalendarQueries on AppDatabase {
     return hydrate(recs);
   }
 
-  /// 不带分页上限的全量筛选查询，专供「统计视图」聚合与「CSV 导出」使用。
+  /// 统计专用轻量查询：直接拉取标量行 + SQL `GROUP BY` 聚合高频备注 Top 5，
+  /// 彻底避免 5 万条记录时实例化完整 [RecordDetail] 与备注对象导致的主线程卡顿。
+  Future<PoopStatsQueryResult> queryStatsData(HistoryFilter filter) async {
+    final (:whereSql, :vars) = _buildFilterClause(filter);
+
+    final rowResults = await customSelect(
+      'SELECT r.pooper_id, r.started_at, r.ended_at, r.end_unknown, r.bristol_type '
+      'FROM poop_records r '
+      'JOIN poopers p ON p.id = r.pooper_id '
+      '$whereSql '
+      'ORDER BY r.started_at ASC',
+      variables: vars,
+    ).get();
+
+    final rowsAsc = <PoopStatsRow>[
+      for (final row in rowResults)
+        () {
+          final endedSec = row.readNullable<int>('ended_at');
+          return PoopStatsRow(
+            pooperId: row.read<String>('pooper_id'),
+            startedAtMs: row.read<int>('started_at') * 1000,
+            endedAtMs: endedSec == null ? null : endedSec * 1000,
+            endUnknown: row.read<int>('end_unknown') != 0,
+            bristolType: row.readNullable<int>('bristol_type'),
+          );
+        }(),
+    ];
+
+    // 使用 char(9,10,13,32,12288) 同步裁剪 \t/\n/\r/ASCII空格/全角空格，
+    // 并在 Dart 侧对粗聚结果再执行一次 String.trim() 归并，彻底对齐旧口径（兼容 \u00A0 等空白）。
+    const trimExpr = 'TRIM(n.content, char(9,10,13,32,12288))';
+    final noteWhere = whereSql.isEmpty
+        ? "WHERE $trimExpr <> ''"
+        : "$whereSql AND $trimExpr <> ''";
+    final noteResults = await customSelect(
+      'SELECT content, COUNT(*) AS cnt FROM ('
+      '  SELECT DISTINCT n.record_id, $trimExpr AS content '
+      '  FROM poop_notes n '
+      '  JOIN poop_records r ON r.id = n.record_id '
+      '  JOIN poopers p ON p.id = r.pooper_id '
+      '  $noteWhere'
+      ') GROUP BY content '
+      'ORDER BY cnt DESC, content ASC '
+      // 提高粗聚候选上限至 200（B5）：防止含 \u00A0 等非常规空白的同词变体在 SQL 端分桶后被过早截断，
+      // 再统一在 Dart 侧执行 String.trim() 归并取 Top 5，保证与旧全量水合口径一致。
+      'LIMIT 200',
+      variables: vars,
+    ).get();
+    final mergedNotes = <String, int>{};
+    for (final row in noteResults) {
+      final cleaned = row.read<String>('content').trim();
+      if (cleaned.isEmpty) continue;
+      mergedNotes[cleaned] = (mergedNotes[cleaned] ?? 0) + row.read<int>('cnt');
+    }
+    final sortedNotes = mergedNotes.entries.toList()
+      ..sort((a, b) {
+        final byCnt = b.value.compareTo(a.value);
+        return byCnt != 0 ? byCnt : a.key.compareTo(b.key);
+      });
+    final topNotes = <StatsNoteCount>[
+      for (final e in sortedNotes.take(5))
+        StatsNoteCount(label: e.key, count: e.value),
+    ];
+
+    final allPooperRows = await select(poopers).get();
+    final poopersById = {for (final p in allPooperRows) p.id: p};
+
+    return PoopStatsQueryResult(
+      rowsAsc: rowsAsc,
+      poopersById: poopersById,
+      topNotes: topNotes,
+    );
+  }
+
+  /// 不带分页上限的全量筛选查询，专供「CSV 导出」等需要完整明细的场景使用。
   Future<List<RecordDetail>> searchRecordsAll(HistoryFilter filter) async {
     final ids = await _matchingRecordIds(filter, limit: null);
     if (ids.isEmpty) return const [];

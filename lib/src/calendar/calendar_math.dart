@@ -26,6 +26,8 @@
 /// 用刚好合适的数据去验证，等于没验证。
 library;
 
+import '../core/format.dart';
+
 /// 每周从哪天开始。设计里这是可配置项（见设计规范「每周起始日」）。
 enum WeekStart {
   monday(DateTime.monday),
@@ -48,10 +50,7 @@ DateTime startOfDay(DateTime d) => DateTime(d.year, d.month, d.day);
 /// 日历聚合、按天分组都用它做 map 的键。
 /// **必须用本地日期**：Drift 把 DateTime 存成 Unix 秒（UTC 基准），
 /// 直接对时间戳取模分组会按 UTC 切天，国内用户晚上 8 点之后的记录会被算到第二天。
-String dayKey(DateTime d) =>
-    '${d.year.toString().padLeft(4, '0')}-'
-    '${d.month.toString().padLeft(2, '0')}-'
-    '${d.day.toString().padLeft(2, '0')}';
+String dayKey(DateTime d) => formatYmd(d);
 
 /// [dayKey] 的逆运算。
 DateTime parseDayKey(String key) {

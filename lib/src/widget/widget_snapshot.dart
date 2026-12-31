@@ -289,6 +289,8 @@ class WidgetFamilyMember {
     this.liveRecordId,
     this.liveStartedAtMillis,
     this.streakDays = 0,
+    this.lastBristolType,
+    this.weekCounts = const [],
   });
 
   factory WidgetFamilyMember.fromJson(Map<String, dynamic> json) {
@@ -311,6 +313,10 @@ class WidgetFamilyMember {
       liveRecordId: json['liveRecordId'] as String?,
       liveStartedAtMillis: json['liveStartedAtMillis'] as int?,
       streakDays: json['streakDays'] as int? ?? 0,
+      lastBristolType: (json['lastBristolType'] as num?)?.toInt(),
+      weekCounts: (json['weekCounts'] as List<dynamic>? ?? const [])
+          .map((e) => (e as num?)?.toInt() ?? 0)
+          .toList(growable: false),
     );
   }
 
@@ -352,6 +358,12 @@ class WidgetFamilyMember {
   /// 两个人的组件却都显示同一个数字。
   final int streakDays;
 
+  /// 最近一次记录的布里斯托分型（1..7），供健康色带小组件皮肤渲染指示条。
+  final int? lastBristolType;
+
+  /// 本周 7 天该成员各自的打卡次数（顺序对齐 `WidgetSnapshot.weekDays`），供 4×1 热力条复用。
+  final List<int> weekCounts;
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
@@ -371,6 +383,8 @@ class WidgetFamilyMember {
         'liveRecordId': liveRecordId,
         'liveStartedAtMillis': liveStartedAtMillis,
         'streakDays': streakDays,
+        'lastBristolType': lastBristolType,
+        'weekCounts': weekCounts,
       };
 }
 

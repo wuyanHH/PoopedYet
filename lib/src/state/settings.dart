@@ -68,6 +68,7 @@ class Settings {
     this.calendarTextSize = CalendarTextSize.medium,
     this.themeMode = AppThemeMode.system,
     this.themeColor = AppThemeColor.caramel,
+    this.paperMaterial = AppPaperMaterial.warm,
     this.defaultCalendarMode = CalendarMode.month,
     this.recordSortOrder = RecordSortOrder.desc,
     this.liveIslandEnabled = true,
@@ -101,8 +102,11 @@ class Settings {
   /// 深浅色主题模式（跟随系统 / 浅色 / 深色）。
   final AppThemeMode themeMode;
 
-  /// 主题色彩方案（经典焦糖 / 抹茶森林 / 深海微风 / 烟雨丁香 / 落日陶土）。
+  /// 主题色彩方案（经典焦糖 / 抹茶森林 / 深海微风 / 烟雨丁香 / 落日陶土 / 樱粉 / 石墨灰 / 靛蓝）。
   final AppThemeColor themeColor;
+
+  /// 纸张材质维度（暖米 / 冷白 / 灰蓝 / 纯黑 OLED）。
+  final AppPaperMaterial paperMaterial;
 
   /// 默认展示视图（打开软件时默认以月历或周历展示）。
   final CalendarMode defaultCalendarMode;
@@ -138,6 +142,7 @@ class Settings {
     CalendarTextSize? calendarTextSize,
     AppThemeMode? themeMode,
     AppThemeColor? themeColor,
+    AppPaperMaterial? paperMaterial,
     CalendarMode? defaultCalendarMode,
     RecordSortOrder? recordSortOrder,
     bool? liveIslandEnabled,
@@ -156,6 +161,7 @@ class Settings {
       calendarTextSize: calendarTextSize ?? this.calendarTextSize,
       themeMode: themeMode ?? this.themeMode,
       themeColor: themeColor ?? this.themeColor,
+      paperMaterial: paperMaterial ?? this.paperMaterial,
       defaultCalendarMode: defaultCalendarMode ?? this.defaultCalendarMode,
       recordSortOrder: recordSortOrder ?? this.recordSortOrder,
       liveIslandEnabled: liveIslandEnabled ?? this.liveIslandEnabled,
@@ -180,6 +186,7 @@ const _kHideArchived = 'settings.hideArchivedPoopers';
 const _kCalTextSize = 'settings.calendarTextSize';
 const _kThemeMode = 'settings.themeMode';
 const _kThemeColor = 'settings.themeColor';
+const _kPaperMaterial = 'settings.paperMaterial';
 const _kDefaultCalMode = 'settings.defaultCalendarMode';
 const _kRecordSortOrder = 'settings.recordSortOrder';
 const _kLiveIslandEnabled = 'settings.liveIslandEnabled';
@@ -205,6 +212,7 @@ class SettingsNotifier extends Notifier<Settings> {
     final ts = p.getString(_kCalTextSize);
     final tm = p.getString(_kThemeMode);
     final tc = p.getString(_kThemeColor);
+    final pm = p.getString(_kPaperMaterial);
     final dcm = p.getString(_kDefaultCalMode);
     final rso = p.getString(_kRecordSortOrder);
     final lns = p.getString(_kLiveNotificationStyle);
@@ -230,6 +238,10 @@ class SettingsNotifier extends Notifier<Settings> {
       themeColor: AppThemeColor.values.firstWhere(
         (e) => e.name == tc,
         orElse: () => AppThemeColor.caramel,
+      ),
+      paperMaterial: AppPaperMaterial.values.firstWhere(
+        (e) => e.name == pm,
+        orElse: () => AppPaperMaterial.warm,
       ),
       defaultCalendarMode: CalendarMode.values.firstWhere(
         (e) => e.name == dcm,
@@ -305,6 +317,11 @@ class SettingsNotifier extends Notifier<Settings> {
   void setThemeColor(AppThemeColor v) {
     state = state.copyWith(themeColor: v);
     _p.setString(_kThemeColor, v.name);
+  }
+
+  void setPaperMaterial(AppPaperMaterial v) {
+    state = state.copyWith(paperMaterial: v);
+    _p.setString(_kPaperMaterial, v.name);
   }
 
   void setLiveIslandEnabled(bool v) {

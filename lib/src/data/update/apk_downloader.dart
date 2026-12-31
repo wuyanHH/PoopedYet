@@ -104,12 +104,15 @@ class UpdateDownloadState {
 
   int get percent => (progress * 100).round();
 
-  /// 预计剩余时间；速度未知时为 null。
+  /// 预计剩余时间；速度未知时为 null。极低速（< 1 B/s）时封顶 99 小时避免显示荒谬天文数字。
   Duration? get remaining {
     if (!isDownloading || speedBytesPerSec <= 0 || totalBytes <= 0) return null;
     final left = totalBytes - receivedBytes;
     if (left <= 0) return Duration.zero;
-    return Duration(seconds: (left / speedBytesPerSec).round());
+    final secs = left / speedBytesPerSec;
+    if (!secs.isFinite) return null;
+    const maxSecs = 99 * 3600;
+    return Duration(seconds: secs >= maxSecs ? maxSecs : secs.round());
   }
 
   String get formattedReceived =>
@@ -518,8 +521,11 @@ class UpdateDownloadController extends Notifier<UpdateDownloadState> {
             caseSensitive: false,
           ).firstMatch(cr.trim());
           final rangeStart = match != null ? int.tryParse(match.group(1)!) : null;
+          final rangeEnd = match != null ? int.tryParse(match.group(2)!) : null;
           final rangeTotal = match != null ? int.tryParse(match.group(3)!) : null;
           final mismatch = rangeStart == null ||
+              rangeEnd == null ||
+              rangeEnd < rangeStart ||
               rangeStart != received ||
               (rangeTotal != null &&
                   asset.sizeBytes > 0 &&
@@ -573,6 +579,11 @@ class UpdateDownloadController extends Notifier<UpdateDownloadState> {
           await for (final chunk
               in response.timeout(const Duration(seconds: 30))) {
             if (taskId != _taskSeq) break; // 已被取消或被新任务顶掉
+            // 超过声明文件大小时早停报错，防止服务端异常或劫持导致磁盘无限膨胀
+            if (asset.sizeBytes > 0 &&
+                received + chunk.length > asset.sizeBytes) {
+              throw const HttpException('下载数据超出预期文件大小，已中止以保护存储空间');
+            }
             sink.add(chunk);
             received += chunk.length;
 
